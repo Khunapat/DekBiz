@@ -2,7 +2,10 @@
 # One-shot setup for the DekBiz bot on YOUR Google Cloud project.
 # Run it in Google Cloud Shell (https://shell.cloud.google.com), from ~/dekbiz:
 #
-#   ./scripts/setup.sh
+#   ./scripts/setup.sh           set up / update (asks only for what is missing in .env)
+#   ./scripts/setup.sh --urls    only print the bot's web address and the redirect URLs
+#                                for the platform apps (works before the first deploy)
+#   NO_PROMPT=1 ./scripts/setup.sh   never ask: optional values missing from .env are skipped
 #
 # It asks for what is missing (secrets are typed hidden and kept in .env, never
 # committed), then: enables the APIs, creates the bot's OWN service account and
@@ -46,6 +49,10 @@ setenv() {
 ask() { # ask KEY "question" [secret] [optional]
   local key="$1" q="$2" secret="${3:-}" optional="${4:-}" val
   if [ -n "$(getenv "$key")" ]; then note "$key: already set"; return; fi
+  if [ -n "${NO_PROMPT:-}" ]; then
+    [ -n "$optional" ] && { note "$key: skipped"; return; }
+    die "$key is missing in .env"
+  fi
   if [ -n "$secret" ]; then read -r -s -p "   $q: " val; echo; else read -r -p "   $q: " val; fi
   if [ -z "$val" ] && [ -z "$optional" ]; then die "$key is required."; fi
   [ -n "$val" ] && setenv "$key" "$val" || true
@@ -58,6 +65,22 @@ if [ -z "$PROJECT" ]; then read -r -p "   Project ID: " PROJECT; fi
 [ -n "$PROJECT" ] || die "No project."
 gcloud config set project "$PROJECT" >/dev/null
 note "project: $PROJECT   service: $SERVICE"
+# Cloud Run's fixed address for this service: https://<service>-<project number>.<region>.run.app
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+[ -n "$PROJECT_NUMBER" ] || die "Could not read the project number of $PROJECT."
+[ -n "$(getenv PUBLIC_URL)" ] || setenv PUBLIC_URL "https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
+URL="$(getenv PUBLIC_URL)"
+if [ "${1:-}" = "--urls" ]; then
+  bold "DekBiz web address (before or after deploying)"
+  note "Bot:              $URL"
+  note "Privacy policy:   $URL/privacy"
+  note "Terms of service: $URL/terms"
+  note "LINE webhook:     $URL/webhook"
+  note "LIFF endpoint:    $URL/board"
+  for p in youtube tiktok instagram facebook; do note "Redirect $p:  $URL/oauth/$p"; done
+  note "Service account:  ${SERVICE}@${PROJECT}.iam.gserviceaccount.com"
+  exit 0
+fi
 BILLING="$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)' 2>/dev/null || true)"
 [ "$BILLING" = "True" ] || note "⚠ Billing looks OFF. Cloud Run needs a billing account even for the free tier: https://console.cloud.google.com/billing/linkedaccount?project=$PROJECT"
 
@@ -84,6 +107,7 @@ ask INSTAGRAM_APP_ID       "Instagram: Instagram app ID (Meta app > Instagram > 
 ask INSTAGRAM_APP_SECRET   "Instagram: Instagram app secret" secret optional
 ask META_APP_ID            "Facebook: Meta app ID (Meta app > Settings > Basic)" "" optional
 ask META_APP_SECRET        "Facebook: Meta app secret" secret optional
+ask META_LOGIN_CONFIG_ID   "Facebook: Login for Business configuration ID (only if Meta made you create one)" "" optional
 note "Web board (optional, see README > Web board):"
 ask LINE_LOGIN_CHANNEL_ID "LINE Login channel ID (numbers), Enter to skip" "" optional
 ask LIFF_ID "LIFF ID (looks like 2001234567-AbCdEfGh), Enter to skip" "" optional
@@ -136,7 +160,7 @@ deploy() {
       "REVIEW_HOUR","UPLOAD_TIME","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
       "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY","INSTAGRAM_APP_ID","INSTAGRAM_APP_SECRET",
-      "META_APP_ID","META_APP_SECRET","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
+      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
     const env = Object.fromEntries(fs.readFileSync(".env","utf8").split("\n").filter(l => l.includes("=") && !l.startsWith("#"))
       .map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     console.log(keep.filter(k => env[k]).map(k => k + ": " + JSON.stringify(env[k])).join("\n"));
@@ -148,12 +172,7 @@ deploy() {
   rm -f "$env_yaml"
 }
 deploy
-URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')"
-if [ "$(getenv PUBLIC_URL)" != "$URL" ]; then
-  setenv PUBLIC_URL "$URL"
-  gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars "PUBLIC_URL=$URL" --quiet >/dev/null
-fi
-note "URL: $URL"
+note "URL: $URL  (also: $(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)'))"
 
 bold "5/7  Hourly scheduler job (one job = free tier)"
 HDR="X-Cron-Secret=$(getenv CRON_SECRET)"

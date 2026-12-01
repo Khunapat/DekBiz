@@ -160,3 +160,13 @@ test('sendStream streams the body with an exact Content-Length', async () => {
     assert.deepEqual(got, { n: 5000, len: '5000', range: 'bytes 0-4999/5000' });
   } finally { server.close(); }
 });
+
+test('privacy and terms pages are public (the platform apps link to them)', async () => {
+  const { s } = await webWorld();
+  try {
+    const p = await fetch(`${s.base}/privacy`);
+    assert.equal(p.status, 200);
+    assert.match(await p.text(), /privacy policy/);
+    assert.equal((await fetch(`${s.base}/terms`)).status, 200);
+  } finally { s.close(); }
+});

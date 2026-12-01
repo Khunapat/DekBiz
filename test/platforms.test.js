@@ -180,3 +180,11 @@ test('Facebook: several Pages -> a choice; Reel start/upload/finish/ready', asyn
   assert.equal(finish.get('video_state'), 'PUBLISHED');
   assert.match(finish.get('description'), /She waited/);
 });
+
+test('Facebook: a Login for Business configuration replaces scopes when set', () => {
+  const c = loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', META_LOGIN_CONFIG_ID: '987' });
+  const u = new URL(makeFacebook({ cfg: c }).authUrl({ redirectUri: 'https://b/oauth/facebook', state: 's' }));
+  assert.equal(u.searchParams.get('config_id'), '987');
+  assert.equal(u.searchParams.get('scope'), null);
+  assert.match(makeFacebook({ cfg }).authUrl({ redirectUri: 'r', state: 's' }), /scope=pages_show_list/);
+});

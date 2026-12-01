@@ -4,7 +4,8 @@
 //   /media/file/:id    the video bytes from Drive, with Range support (signed link)
 //   /connect/:p/:c     start connecting a platform account to a channel (signed link from LINE)
 //   /oauth/:p          where the platform sends the person back; tokens go to Secret Manager
-// Nothing here is open without a valid, unexpired signature or OAuth state.
+//   /privacy, /terms   public pages the platform apps ask for
+// Nothing else here is open without a valid, unexpired signature or OAuth state.
 
 import express from 'express';
 import { randomBytes } from 'node:crypto';
@@ -20,8 +21,18 @@ h1{font-size:20px}a.btn{display:block;background:#8FD9C6;color:#0C1715;text-alig
 video{width:100%;max-height:70vh;background:#000;border-radius:12px}.muted{color:#8C9A98;font-size:14px}.tags{color:#8FD9C6}pre{white-space:pre-wrap;font:inherit}
 </style></head><body>${body}</body></html>`;
 
+const PRIVACY = (name) => `<h1>${esc(name)} privacy policy</h1>
+<p>${esc(name)} is a private tool used by one small team to publish its own videos to its own YouTube, TikTok, Instagram and Facebook accounts.</p>
+<p><b>What it stores:</b> the team's LINE user ids and display names, the team's video titles, captions and upload results (in the team's own Google Sheet), and the sign-in tokens of the team's own platform accounts (in Google Cloud Secret Manager). It does not collect data about anyone else, and it does not sell or share data.</p>
+<p><b>What it does with your platform account:</b> only uploads videos that a team member approved, to the account that was connected, and reads the account name to show which account is connected.</p>
+<p><b>Removing access:</b> disconnect the app in your platform account settings (Google: myaccount.google.com/permissions; TikTok, Instagram and Facebook: Settings &gt; Apps), and the tokens stop working. Ask the team to delete the stored rows and tokens at any time.</p>`;
+const TERMS = (name) => `<h1>${esc(name)} terms</h1>
+<p>${esc(name)} is a private publishing tool for one team. Only members of the team's LINE group can use it. Every upload needs a team member's approval. Users are responsible for the content they publish and for following each platform's rules, including labelling AI-generated content. The tool is provided as is, without warranty.</p>`;
+
 export function webRoutes({ cfg, init, library, drive, tokens, platforms, links, bot, base }) {
   const r = express.Router();
+  r.get('/privacy', (_req, res) => res.send(page('DekBiz privacy', PRIVACY(cfg.botName))));
+  r.get('/terms', (_req, res) => res.send(page('DekBiz terms', TERMS(cfg.botName))));
   const ready = async (_req, res, next) => { try { await init(); next(); } catch { res.status(503).send(page('Not ready', '<h1>The bot is starting, try again in a moment.</h1>')); } };
   const signed = (req, res, next) => (links.check(req.path, req.query) ? next() : res.status(403).send(page('Link expired', '<h1>This link has expired.</h1><p class="muted">Get a new one from the DekBiz card in LINE.</p>')));
 

@@ -44,6 +44,7 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   Approve/Reject/Time/Swap/Watch/Post now/Retry, uploads to YouTube, TikTok
   (inbox drafts until audit), Instagram Reels, Facebook Page Reels, report card,
   channels card, connect flow (OAuth → Secret Manager), web board.
+- Jai is redoing the setup under a new Google account; `setup.sh --urls` gives all URLs before deploy.
 - Not yet done live: LINE OA + channel, Google Cloud setup, platform developer apps,
   connecting accounts, the first real upload. The platform API details were checked from
   search snippets only (official docs were blocked); confirm them with the first real

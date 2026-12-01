@@ -16,7 +16,7 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
     configured: () => !!(c.appId && c.appSecret),
     authUrl: ({ redirectUri, state }) => `https://www.facebook.com/${V}/dialog/oauth?${new URLSearchParams({
       client_id: c.appId, redirect_uri: redirectUri, state, response_type: 'code',
-      scope: 'pages_show_list,pages_manage_posts,pages_read_engagement',
+      ...(c.configId ? { config_id: c.configId } : { scope: 'pages_show_list,pages_manage_posts,pages_read_engagement' }),
     })}`,
 
     /** Returns one Page, or `choices` when the person manages several Pages. */

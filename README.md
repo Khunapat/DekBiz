@@ -148,6 +148,12 @@ git clone https://github.com/khunapat/dekbiz ~/dekbiz && cd ~/dekbiz && ./script
 To update later: `cd ~/dekbiz && git pull && ./scripts/setup.sh`. Logs:
 `gcloud run services logs read dekbiz-bot --region asia-southeast1 --limit 80`.
 
+`./scripts/setup.sh --urls` prints the bot's fixed address (`https://dekbiz-bot-<project number>.asia-southeast1.run.app`)
+and every URL the platform apps ask for, even before the first deploy: privacy (`/privacy`),
+terms (`/terms`), LINE webhook, LIFF endpoint (`/board`) and the OAuth redirects. So all apps can
+be made first, their keys written into `~/dekbiz/.env` (with the Cloud Shell editor, never in a chat),
+and then `NO_PROMPT=1 ./scripts/setup.sh` runs without asking anything.
+
 `setup.sh` asks for missing values (secrets are typed hidden), enables the APIs, creates
 the service account and token secret, and deploys. It also creates the hourly job
 (`0 * * * *` Bangkok), sets the LINE webhook, asks LINE to validate every card, and
@@ -168,7 +174,7 @@ prints the redirect URLs for each platform app:
 - `src/publisher.js`: one video → every platform, results per platform
 - `src/platforms/`: `youtube.js`, `tiktok.js`, `instagram.js`, `facebook.js`, `http.js` (timeouts, streaming upload)
 - `src/tokens.js`: Secret Manager token store
-- `src/routes.js`: previews (`/media/*`), connecting accounts (`/connect`, `/oauth`)
+- `src/routes.js`: previews (`/media/*`), connecting accounts (`/connect`, `/oauth`), `/privacy`, `/terms`
 - `src/links.js`: signed expiring links and OAuth state
 - `src/members.js`: team group and people
 - `src/flex.js`: cards; `scripts/samples.mjs`: one of each (checked by LINE at setup)

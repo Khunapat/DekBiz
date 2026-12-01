@@ -81,6 +81,8 @@ export function loadConfig(env = process.env) {
       facebook: {
         appId: env.META_APP_ID || '',
         appSecret: env.META_APP_SECRET || '',
+        // "Facebook Login for Business" apps sign in with a configuration instead of scopes
+        configId: env.META_LOGIN_CONFIG_ID || '',
       },
       graphVersion: env.META_GRAPH_VERSION || 'v24.0',
     },
