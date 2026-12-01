@@ -1,4 +1,4 @@
-// The team Google Sheet is the database. Each tab is a table whose first row is
+// The DekBiz Google Sheet is the database. Each tab is a table whose first row is
 // the header; the bot creates missing tabs and columns on start and never
 // renames or removes anything people added. Values are written RAW (as typed),
 // so dates stay 'YYYY-MM-DD' strings.
@@ -13,14 +13,17 @@ google.options({ timeout: 20_000 });
 import { withLock } from './lock.js';
 
 export const SCHEMA = {
-  Members: ['nickname', 'aliases', 'role', 'line_user_id', 'linked_at', 'email', 'phone', 'line_id'],
-  // Same field names as the team board (title, owner, stream, status, ...).
-  Tasks: ['id', 'title', 'owner', 'stream', 'status', 'priority', 'start', 'due', 'blocker', 'notify',
-    'created', 'updated', 'created_by', 'done_at', 'source', 'reminded', 'overdue_tagged', 'extra'],
-  Milestones: ['id', 'title', 'date', 'stream', 'done', 'updated', 'extra'],
-  // Everything else the web board keeps (contacts, interviews, orders, canvas, settings...):
-  // one row per document, JSON split into parts when it is long.
-  Board: ['path', 'part', 'json', 'updated'],
+  // People in the team group (filled in automatically the first time they tap or type).
+  Members: ['line_user_id', 'name', 'role', 'first_seen', 'last_seen'],
+  // One row per top-level Drive folder. platforms: "youtube, tiktok, instagram, facebook".
+  // The <platform> columns show which account is connected (a name, never a token).
+  Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated'],
+  // One row per episode folder found in Drive.
+  Videos: ['id', 'folder_id', 'video_file_id', 'thumb_file_id', 'text_file_id', 'channel_id', 'channel', 'series',
+    'episode', 'sort', 'file_name', 'size', 'title', 'caption', 'hashtags', 'ai', 'status', 'plan_date', 'plan_time',
+    'proposed_at', 'decided_by', 'decided_at', 'note', 'found_at', 'updated'],
+  // One row per video x platform attempt result.
+  Uploads: ['video_id', 'platform', 'status', 'url', 'remote_id', 'privacy', 'error', 'started', 'finished', 'by'],
   Kv: ['key', 'value', 'updated'],
   Log: ['time', 'who', 'chat', 'action', 'detail'],
 };

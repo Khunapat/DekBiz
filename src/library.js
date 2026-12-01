@@ -1,0 +1,244 @@
+// Channels and videos on top of the Sheet, and the daily plan.
+//
+// Video status:
+//   queued     found in Drive, waiting its turn
+//   proposed   on today's review card (plan_date / plan_time set)
+//   approved   a team member tapped Approve; uploads at plan_date plan_time
+//   uploading  being sent to the platforms now
+//   posted     every platform worked   · partial  some failed   · failed  all failed
+//   rejected   a team member tapped Reject (never proposed again unless Undo)
+//   missing    the folder is no longer in Drive
+// A proposed video nobody approved goes back to queued the next morning.
+
+import { randomBytes } from 'node:crypto';
+import { scanLibrary, parsePost } from './drive.js';
+import { zonedClock, isDayKey, isTime } from './dates.js';
+import { withLock } from './lock.js';
+
+export const PLATFORMS = ['youtube', 'tiktok', 'instagram', 'facebook'];
+export const PLATFORM_NAME = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
+export const DONE = new Set(['posted', 'partial', 'failed']);
+const OPEN = new Set(['queued', 'proposed', 'approved']);
+
+export const newId = () => randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').toLowerCase();
+export const platformsOf = (ch) => String(ch?.platforms || '').toLowerCase().split(/[\s,]+/).filter((p) => PLATFORMS.includes(p));
+export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.active || '').trim());
+const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+
+export class Library {
+  constructor({ db, drive, cfg, now = () => new Date() }) {
+    Object.assign(this, { db, drive, cfg, now });
+    this.tz = cfg.timeZone;
+    this.locks = new Map();
+  }
+
+  clock() { return zonedClock(this.tz, this.now()); }
+  stamp() { return this.now().toISOString(); }
+
+  // ---- reading ---------------------------------------------------------------
+  async channels() {
+    return (await this.db.all('Channels')).filter((c) => c.id).map((c) => ({
+      ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
+    })).sort((a, b) => natural(a.name, b.name));
+  }
+  async channel(id) { return (await this.channels()).find((c) => c.id === id) || null; }
+  async channelByName(name) {
+    const n = String(name || '').trim().toLowerCase();
+    return (await this.channels()).find((c) => c.name.toLowerCase() === n) || null;
+  }
+  async videos() {
+    return (await this.db.all('Videos')).filter((v) => v.id).sort((a, b) => natural(a.channel, b.channel) || natural(a.sort, b.sort));
+  }
+  async video(id) { return (await this.videos()).find((v) => v.id === id) || null; }
+  async queueOf(channelId) { return (await this.videos()).filter((v) => v.channel_id === channelId && v.status === 'queued'); }
+  async uploads(videoId) { return (await this.db.all('Uploads')).filter((u) => !videoId || u.video_id === videoId); }
+
+  // ---- Drive -> Sheet ------------------------------------------------------
+  /** New channels and episodes are added; text of open videos is refreshed; vanished ones marked missing. */
+  async sync() {
+    if (!this.drive || !this.cfg.driveFolderId) return { skipped: 'no Drive folder set' };
+    const { channels, episodes } = await scanLibrary(this.drive, this.cfg.driveFolderId);
+    const stamp = this.stamp();
+    const haveCh = new Map((await this.db.all('Channels')).map((c) => [c.id, c]));
+    const newCh = channels.filter((c) => !haveCh.has(c.id));
+    if (newCh.length) {
+      await this.db.insert('Channels', newCh.map((c) => ({ id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp })));
+    }
+    for (const c of channels) {
+      const had = haveCh.get(c.id);
+      if (had && had.name !== c.name) await this.db.update('Channels', 'id', c.id, { name: c.name, updated: stamp }); // renamed in Drive
+    }
+
+    const have = new Map((await this.db.all('Videos')).map((v) => [v.folder_id, v]));
+    const seen = new Set();
+    const added = [];
+    for (const e of episodes) {
+      seen.add(e.folderId);
+      const v = have.get(e.folderId);
+      const base = {
+        video_file_id: e.video.id, thumb_file_id: e.thumb?.id || '', text_file_id: e.text?.id || '',
+        channel_id: e.channelId, channel: e.channel, series: e.series, episode: e.episode, sort: e.sort,
+        file_name: e.video.name, size: String(e.video.size || ''),
+      };
+      if (v && !OPEN.has(v.status) && v.status !== 'missing') continue; // posted / rejected: leave as is
+      const post = e.text ? parsePost(await this.drive.readText(e.text).catch(() => '')) : parsePost('');
+      const text = { title: post.title || e.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai };
+      if (!v) {
+        added.push({ id: newId(), folder_id: e.folderId, ...base, ...text, status: 'queued', found_at: stamp, updated: stamp });
+      } else {
+        const next = { ...base, ...text, ...(v.status === 'missing' ? { status: 'queued' } : {}) };
+        if (Object.entries(next).some(([k, val]) => String(v[k] ?? '') !== String(val))) {
+          await this.db.update('Videos', 'id', v.id, { ...next, updated: stamp });
+        }
+      }
+    }
+    if (added.length) await this.db.insert('Videos', added);
+    let missing = 0;
+    for (const v of have.values()) {
+      if (!seen.has(v.folder_id) && OPEN.has(v.status)) { missing++; await this.db.update('Videos', 'id', v.id, { status: 'missing', updated: stamp }); }
+    }
+    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing };
+  }
+
+  // ---- the daily plan --------------------------------------------------------
+  /**
+   * Morning: yesterday's unanswered proposals go back to the queue, then each active
+   * channel gets its next episode(s) for today (up to PER_CHANNEL_PER_DAY, counting
+   * ones already planned or posted today). Returns today's videos to review.
+   */
+  async planToday() {
+    const { day } = this.clock();
+    const stamp = this.stamp();
+    let skipped = 0;
+    for (const v of await this.videos()) {
+      if (v.status === 'proposed' && v.plan_date < day) {
+        skipped++;
+        await this.db.update('Videos', 'id', v.id, { status: 'queued', plan_date: '', plan_time: '', note: 'skipped: not approved', updated: stamp });
+      }
+      if (v.status === 'approved' && v.plan_date < day) {
+        // approved for a day that has passed without uploading (bot was down): post today
+        await this.db.update('Videos', 'id', v.id, { plan_date: day, updated: stamp });
+      }
+    }
+    const videos = await this.videos();
+    const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
+    for (const ch of (await this.channels()).filter((c) => c.isActive)) {
+      const mine = videos.filter((v) => v.channel_id === ch.id);
+      const taken = mine.filter((v) => v.plan_date === day && v.status !== 'rejected' && v.status !== 'queued').length;
+      const next = mine.filter((v) => v.status === 'queued').slice(0, Math.max(0, per - taken));
+      for (const v of next) {
+        await this.db.update('Videos', 'id', v.id, { status: 'proposed', plan_date: day, plan_time: ch.time, proposed_at: stamp, note: '', updated: stamp });
+      }
+    }
+    return { skipped, today: await this.today() };
+  }
+
+  /** Everything planned for today (any status), in channel order. */
+  async today() {
+    const { day } = this.clock();
+    return (await this.videos()).filter((v) => v.plan_date === day && v.status !== 'queued');
+  }
+
+  // ---- decisions (buttons) ---------------------------------------------------
+  /** Change one video under a lock; `fn(cur)` returns a patch or a string (why not). */
+  change(id, fn) {
+    return withLock(this.locks, 'video:' + id, async () => {
+      const cur = await this.video(id);
+      if (!cur) return { ok: false, why: 'gone' };
+      const patch = await fn(cur);
+      if (typeof patch === 'string') return { ok: false, why: patch, video: cur };
+      if (!patch) return { ok: true, video: cur, same: true };
+      const next = await this.db.update('Videos', 'id', id, { ...patch, updated: this.stamp() });
+      return { ok: true, video: next, before: cur };
+    });
+  }
+
+  approve(id, by) {
+    const { day, time } = this.clock();
+    return this.change(id, (v) => {
+      if (v.status === 'approved') return null;
+      if (!['proposed', 'queued'].includes(v.status)) return v.status;
+      const plan_date = isDayKey(v.plan_date) && v.plan_date >= day ? v.plan_date : day;
+      let plan_time = isTime(v.plan_time) ? v.plan_time : this.cfg.schedule.uploadTime;
+      if (plan_date === day && plan_time < time) plan_time = nextHour(time); // the planned time has passed
+      return { status: 'approved', plan_date, plan_time, decided_by: by, decided_at: this.stamp(), note: '' };
+    });
+  }
+
+  reject(id, by) {
+    return this.change(id, (v) => {
+      if (v.status === 'rejected') return null;
+      if (!['proposed', 'approved', 'queued'].includes(v.status)) return v.status;
+      return { status: 'rejected', decided_by: by, decided_at: this.stamp() };
+    });
+  }
+
+  /** Undo a reject: back to today's card (proposed), or to the queue if it was never planned. */
+  undo(id, by) {
+    const { day } = this.clock();
+    return this.change(id, (v) => {
+      if (!['rejected', 'approved'].includes(v.status)) return v.status;
+      if (v.plan_date && v.plan_date >= day) return { status: 'proposed', decided_by: by, decided_at: this.stamp() };
+      return { status: 'queued', plan_date: '', plan_time: '', decided_by: by, decided_at: this.stamp() };
+    });
+  }
+
+  setTime(id, date, time) {
+    const { day, time: nowTime } = this.clock();
+    return this.change(id, (v) => {
+      if (!['proposed', 'approved'].includes(v.status)) return v.status;
+      if (!isDayKey(date) || !isTime(time)) return 'bad time';
+      if (date < day || (date === day && time < nowTime)) return 'past';
+      return { plan_date: date, plan_time: time };
+    });
+  }
+
+  /** Swap a planned video for `otherId` (a queued episode of the same channel), keeping date and time. */
+  async swap(id, otherId, by) {
+    const cur = await this.video(id);
+    const other = await this.video(otherId);
+    if (!cur || !other) return { ok: false, why: 'gone' };
+    if (!['proposed', 'approved'].includes(cur.status)) return { ok: false, why: cur.status, video: cur };
+    if (other.status !== 'queued' || other.channel_id !== cur.channel_id) return { ok: false, why: 'taken', video: other };
+    const stamp = this.stamp();
+    await this.db.update('Videos', 'id', cur.id, { status: 'queued', plan_date: '', plan_time: '', note: `swapped by ${by}`, updated: stamp });
+    const next = await this.db.update('Videos', 'id', other.id, {
+      status: 'proposed', plan_date: cur.plan_date, plan_time: cur.plan_time, proposed_at: stamp, note: '', updated: stamp,
+    });
+    return { ok: true, video: next, before: cur };
+  }
+
+  /** Approved videos whose time has come (date+time <= now). */
+  async due() {
+    const { day, time } = this.clock();
+    return (await this.videos()).filter((v) => v.status === 'approved' && (v.plan_date < day || (v.plan_date === day && v.plan_time <= time)));
+  }
+
+  /** Take a video for uploading (only one worker wins). */
+  claim(id) {
+    return this.change(id, (v) => (['approved', 'partial', 'failed'].includes(v.status) ? { status: 'uploading' } : v.status));
+  }
+
+  // ---- channel settings ------------------------------------------------------
+  async updateChannel(id, patch) { return this.db.update('Channels', 'id', id, { ...patch, updated: this.stamp() }); }
+  async togglePlatform(id, platform) {
+    if (!PLATFORMS.includes(platform)) return null;
+    return this.db.update('Channels', 'id', id, (c) => {
+      const set = new Set(platformsOf(c));
+      if (set.has(platform)) set.delete(platform); else set.add(platform);
+      return { platforms: PLATFORMS.filter((p) => set.has(p)).join(', '), updated: this.stamp() };
+    });
+  }
+
+  // ---- upload results --------------------------------------------------------
+  async recordUpload(row) {
+    const hit = (await this.uploads(row.video_id)).find((u) => u.platform === row.platform);
+    if (hit) return this.db.replaceRows('Uploads', (u) => u.video_id === row.video_id && u.platform === row.platform, [{ ...hit, ...row }]);
+    return this.db.insert('Uploads', row);
+  }
+}
+
+function nextHour(time) {
+  const h = Number(time.slice(0, 2)) + 1;
+  return h > 23 ? '23:59' : `${String(h).padStart(2, '0')}:00`;
+}

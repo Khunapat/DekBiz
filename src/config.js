@@ -1,59 +1,94 @@
 // All settings come from environment variables (see .env.example).
+// Secrets (LINE, platform app secrets) come from .env through scripts/setup.sh;
+// the platform accounts' OAuth tokens live in Secret Manager (src/tokens.js).
 
 const list = (v, d = '') => String(v ?? d).split(',').map((s) => s.trim()).filter(Boolean);
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
+const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|yes|true|on)$/i.test(String(v)));
+const hhmm = (v, d) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v).padStart(5, '0') : d);
 
 export function loadConfig(env = process.env) {
   return {
     port: num(env.PORT, 8080),
-    botName: env.BOT_NAME || 'Norse',
-    // Public https address of this service (for card images). Optional: found from requests.
-    publicUrl: env.PUBLIC_URL || '',
+    botName: env.BOT_NAME || 'DekBiz',
+    service: env.SERVICE_NAME || 'dekbiz-bot',
+    // Public https address of this service. Needed for preview links and OAuth redirects;
+    // setup.sh sets it after the first deploy. Found from requests if missing.
+    publicUrl: (env.PUBLIC_URL || '').replace(/\/$/, ''),
     timeZone: env.TIMEZONE || 'Asia/Bangkok',
 
     line: {
       channelSecret: env.LINE_CHANNEL_SECRET || '',
       channelAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN || '',
     },
+    // One-time code the team types in the group to make it THE team group
+    // ("@DekBiz use this group <code>"). setup.sh makes one and prints it.
+    groupCode: env.GROUP_CODE || '',
 
-    // The team Google Sheet (owned by anyone, shared as Editor with the bot's
-    // service account). The bot creates the tabs it needs on first start.
+    // The DekBiz Google Sheet (shared as Editor with the bot's service account).
     sheetId: env.SHEET_ID || '',
-    // First start only: nicknames to put in the Members tab when it is empty,
-    // "Nick/alias/alias:role", e.g. "Jai/เจ:admin, Best/เบสท์, Bonnie/บอนนี่".
-    // Later, edit the Members tab directly.
-    teamSeed: list(env.TEAM_SEED),
+    // The top Drive folder: <Channel>/<Series>/<Episode>/video.mp4 + post.txt
+    // (shared as Viewer with the bot's service account).
+    driveFolderId: env.DRIVE_FOLDER_ID || '',
+    // Secret Manager secret that holds the platform accounts' tokens (one JSON).
+    tokenSecret: env.TOKEN_SECRET || '',
+    gcpProject: env.GOOGLE_CLOUD_PROJECT || env.GCP_PROJECT || '',
 
     ai: {
       provider: (env.LLM_PROVIDER || '').toLowerCase(),
       geminiKey: env.GEMINI_API_KEY || '',
-      // Tried in order. Free-tier quota is counted per model, so when one
-      // model's daily quota runs out the next one is used.
       geminiModels: list(env.GEMINI_MODELS, 'gemini-3.8-flash,gemini-3.6-flash,gemini-3-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite'),
       anthropicKey: env.ANTHROPIC_API_KEY || '',
       claudeModel: env.CLAUDE_MODEL || 'claude-sonnet-5-5',
     },
 
-    // Web board at /board (the team dashboard). Sign-in is a LIFF app on a LINE Login
-    // channel in the SAME provider as the bot, so user ids match Members.line_user_id.
+    // Web board at /board (LIFF app on a LINE Login channel in the SAME provider).
     board: {
       liffId: env.LIFF_ID || '',
       loginChannelId: env.LINE_LOGIN_CHANNEL_ID || '',
       sessionSecret: env.SESSION_SECRET || '',
     },
 
-    // Cloud Scheduler calls /cron/tick every hour with this secret.
     cronSecret: env.CRON_SECRET || '',
     schedule: {
-      morningHour: num(env.MORNING_HOUR, 8),     // daily DM digest + overdue tag
-      eveningHour: num(env.EVENING_HOUR, 18),    // group ✓ round-up
-      mondayHour: num(env.MONDAY_HOUR, 9),       // Monday plan
-      fridayHour: num(env.FRIDAY_HOUR, 17),      // Friday wrap-up
+      reviewHour: num(env.REVIEW_HOUR, 8),          // daily "today's uploads" card
+      uploadTime: hhmm(env.UPLOAD_TIME, '13:00'),   // default time for approved videos
+      perChannelPerDay: num(env.PER_CHANNEL_PER_DAY, 1),
     },
-    reminderDays: list(env.REMINDER_DAYS, '5,3,1').map(Number).filter((n) => n > 0),
-    overdueTagAfterDays: num(env.OVERDUE_TAG_AFTER_DAYS, 2),
+    // 'all': report every upload in the group (one push per upload hour);
+    // 'failures': only push when something failed (saves pushes).
+    reportMode: env.REPORT_MODE === 'failures' ? 'failures' : 'all',
+
+    platforms: {
+      youtube: {
+        clientId: env.YOUTUBE_CLIENT_ID || '',
+        clientSecret: env.YOUTUBE_CLIENT_SECRET || '',
+        privacy: ['public', 'unlisted', 'private'].includes(env.YOUTUBE_PRIVACY) ? env.YOUTUBE_PRIVACY : 'public',
+        categoryId: env.YOUTUBE_CATEGORY || '24', // Entertainment
+      },
+      tiktok: {
+        clientKey: env.TIKTOK_CLIENT_KEY || '',
+        clientSecret: env.TIKTOK_CLIENT_SECRET || '',
+        // 'inbox': the video lands in the TikTok app as a draft to finish there (works before audit).
+        // 'direct': posted straight away (before TikTok's audit: private accounts / SELF_ONLY only).
+        mode: env.TIKTOK_MODE === 'direct' ? 'direct' : 'inbox',
+        privacy: env.TIKTOK_PRIVACY || 'SELF_ONLY',
+      },
+      instagram: {
+        appId: env.INSTAGRAM_APP_ID || '',
+        appSecret: env.INSTAGRAM_APP_SECRET || '',
+      },
+      facebook: {
+        appId: env.META_APP_ID || '',
+        appSecret: env.META_APP_SECRET || '',
+      },
+      graphVersion: env.META_GRAPH_VERSION || 'v24.0',
+    },
+    // A line added to captions where the platform has no AI label field (empty = none).
+    aiCaptionNote: env.AI_CAPTION_NOTE ?? '',
 
     // LINE free plan in Thailand: 300 pushes a month, counted per recipient.
     pushMonthlyLimit: num(env.PUSH_MONTHLY_LIMIT, 300),
+    dryRun: bool(env.DRY_RUN, false), // log uploads instead of sending them
   };
 }

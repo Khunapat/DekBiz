@@ -1,0 +1,85 @@
+// Small HTTP helpers for the platform APIs. Every call has a time limit; big
+// video bodies are streamed with an exact Content-Length (no buffering).
+
+import https from 'node:https';
+import http from 'node:http';
+
+export class PlatformError extends Error {
+  constructor(message, { status = 0, body = null, retry = false } = {}) {
+    super(message);
+    this.status = status; this.body = body; this.retry = retry;
+  }
+}
+
+/** fetch + JSON with a timeout. Throws PlatformError with the platform's own message. */
+export async function call(fetchImpl, url, { method = 'GET', headers = {}, json, form, body, timeoutMs = 60_000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const h = { ...headers };
+  let payload = body;
+  if (json !== undefined) { h['Content-Type'] = 'application/json; charset=UTF-8'; payload = JSON.stringify(json); }
+  if (form !== undefined) { h['Content-Type'] = 'application/x-www-form-urlencoded'; payload = new URLSearchParams(form).toString(); }
+  let r;
+  try {
+    r = await fetchImpl(url, { method, headers: h, body: payload, signal: ctrl.signal });
+  } catch (err) {
+    throw new PlatformError(ctrl.signal.aborted ? `timed out after ${timeoutMs / 1000}s` : `network error: ${err?.message || err}`, { retry: true });
+  } finally { clearTimeout(timer); }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 300) }; }
+  if (!r.ok) throw new PlatformError(errorText(data) || `HTTP ${r.status}`, { status: r.status, body: data, retry: r.status >= 500 || r.status === 429 });
+  return { data, headers: r.headers, status: r.status };
+}
+
+/** The most useful message out of Google / TikTok / Meta error bodies. */
+export function errorText(d) {
+  if (!d || typeof d !== 'object') return '';
+  const e = d.error;
+  if (typeof e === 'string') return [e, d.error_description].filter(Boolean).join(': ');
+  if (e?.message) return [e.code && e.code !== 'ok' ? e.code : '', e.message, e.error_user_msg].filter(Boolean).join(': ');
+  return d.message || d.error_message || '';
+}
+
+/** Send a Node stream as the request body. `transport` is injectable for tests. */
+export function sendStream({ url, method = 'POST', headers = {}, body, size, timeoutMs = 30 * 60_000, transport = null }) {
+  const u = new URL(url);
+  const lib = transport || (u.protocol === 'http:' ? http : https);
+  return new Promise((resolve, reject) => {
+    const req = lib.request(u, { method, headers: { ...headers, 'Content-Length': String(size) } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 300) }; }
+        if (res.statusCode >= 400) return reject(new PlatformError(errorText(data) || `upload HTTP ${res.statusCode}`, { status: res.statusCode, body: data, retry: res.statusCode >= 500 }));
+        resolve({ status: res.statusCode, data, headers: res.headers });
+      });
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(new PlatformError('upload timed out', { retry: true })));
+    req.on('error', (err) => reject(err instanceof PlatformError ? err : new PlatformError(`upload failed: ${err.message}`, { retry: true })));
+    if (Buffer.isBuffer(body)) return req.end(body);
+    body.on('error', (err) => req.destroy(err));
+    body.pipe(req);
+  });
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Ask `check()` until it returns a value (not undefined), up to `timeoutMs`. */
+export async function poll(check, { everyMs = 5000, timeoutMs = 10 * 60_000, wait = sleep } = {}) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const out = await check();
+    if (out !== undefined) return out;
+    if (Date.now() > until) throw new PlatformError('the platform is still processing the video; check the app later');
+    await wait(everyMs);
+  }
+}
+
+/** Caption text for platforms with one text field. */
+export function captionOf(v, { max = 2200, note = '' } = {}) {
+  const parts = [v.caption, v.hashtags, v.ai === 'yes' && note ? note : ''].map((s) => String(s || '').trim()).filter(Boolean);
+  return parts.join('\n\n').slice(0, max);
+}

@@ -1,26 +1,21 @@
 {
-  "name": "norse-bot",
+  "name": "dekbiz-bot",
   "version": "0.1.0",
-  "description": "NORSE team LINE bot: tasks, reminders and project questions for the team group and each member's 1:1 chat",
+  "description": "DekBiz LINE bot: daily review of AI-made videos from Google Drive, approve in the team group, auto-upload to YouTube, TikTok, Instagram and Facebook",
   "main": "src/index.js",
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test test/*.test.js",
-    "check": "for f in src/*.js src/ai/*.js src/board/*.js board/client.js scripts/*.js scripts/*.mjs scripts/rich-menu/*.mjs scripts/brand/*.mjs scripts/banners/*.mjs scripts/cards/*.mjs; do node --check $f || exit 1; done",
+    "check": "for f in src/*.js src/*/*.js scripts/*.js scripts/*.mjs; do node --check $f || exit 1; done",
     "set-webhook": "node scripts/set-webhook.js",
-    "rich-menu": "node scripts/rich-menu.js",
-    "rich-menu:render": "node scripts/rich-menu/render.mjs",
-    "brand:render": "node scripts/brand/render.mjs",
-    "banners:render": "node scripts/banners/render.mjs",
     "validate-cards": "node scripts/validate-cards.mjs",
-    "setup": "bash scripts/setup.sh",
-    "preview": "node scripts/preview-cards.mjs > cards.html"
+    "setup": "bash scripts/setup.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",
@@ -29,8 +24,5 @@
     "express": "^4.21.2",
     "googleapis": "^144.0.0"
   },
-  "license": "MIT",
-  "devDependencies": {
-    "upng-js": "^2.1.0"
-  }
+  "license": "MIT"
 }

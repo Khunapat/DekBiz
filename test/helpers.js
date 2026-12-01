@@ -1,17 +1,21 @@
+import { Readable } from 'node:stream';
 import { Db, MemoryBackend, SCHEMA } from '../src/sheets.js';
-import { Team } from '../src/team.js';
 import { Line } from '../src/line.js';
 import { Ai } from '../src/ai/index.js';
 import { Bot } from '../src/bot.js';
 import { Scheduler } from '../src/scheduler.js';
-import { BoardStore } from '../src/board/store.js';
 import { loadConfig } from '../src/config.js';
+import { Members } from '../src/members.js';
+import { Library } from '../src/library.js';
+import { MemoryTokens } from '../src/tokens.js';
+import { Publisher } from '../src/publisher.js';
+import { Links } from '../src/links.js';
 
 export class FakeLineClient {
   constructor() {
     this.replies = []; this.pushes = [];
     this.groupMembers = null; // Map groupId -> Set(userId); null = everyone is in every group
-    this.lineQuota = null;    // { limit, used } to act like LINE's own count; null = offline
+    this.lineQuota = null;
   }
   async replyMessage(r) { this.replies.push(r); }
   async pushMessage(r) { this.pushes.push(r); }
@@ -19,12 +23,10 @@ export class FakeLineClient {
   async getRoomMemberCount() { return { count: 3 }; }
   async getMessageQuota() { if (!this.lineQuota) throw new Error('offline'); return { type: 'limited', value: this.lineQuota.limit }; }
   async getMessageQuotaConsumption() { if (!this.lineQuota) throw new Error('offline'); return { totalUsage: this.lineQuota.used }; }
-  async showLoadingAnimation() {}
   async getProfile() { return { displayName: 'x' }; }
-  async getMessageContent(id) { const buf = this.content?.[id] || Buffer.from('fake'); return (async function* () { yield buf; })(); }
   async getGroupMemberProfile(groupId, userId) {
     if (this.groupMembers && !this.groupMembers.get(groupId)?.has(userId)) throw Object.assign(new Error('Not found'), { status: 404 });
-    return { displayName: 'x' };
+    return { displayName: { Ujai: 'Jai', Ukiak: 'Kiak', Ubest: 'Best' }[userId] || 'Someone' };
   }
   lastReply() { return this.replies.at(-1)?.messages || []; }
 }
@@ -33,64 +35,151 @@ export class FakeProvider {
   constructor() { this.models = ['fake-model']; this.label = 'Fake'; this.queue = []; this.calls = []; }
   next(obj) { this.queue.push(obj); return this; }
   async extract({ system, parts, schema }) {
-    this.calls.push({ system, text: parts.map((p) => p.text || '').join('\n'), parts, schema });
+    this.calls.push({ system, text: parts.map((p) => p.text || '').join('\n'), schema });
     const r = this.queue.shift();
     if (r instanceof Error) throw r;
     if (!r) throw new Error('no scripted AI answer');
-    return {
-      tasks: [], update: { task_id: '', action: 'none', date_text: '', date: '', reason: '' }, answer: '', clarify: '', ...r,
-    };
+    return r;
   }
 }
 
-/** A team of 3, linked, with the group registered. Clock fixed at Mon 16 Nov 2026 09:00 Bangkok. */
-export async function makeWorld({ now = new Date('2026-11-16T02:00:00Z'), link = true, seed = 'Jai/เจ:admin, Best/เบสท์, Bonnie/บอนนี่' } = {}) {
-  const cfg = loadConfig({ BOT_NAME: 'Norse', CRON_SECRET: 's', TEAM_SEED: seed });
-  const backend = new MemoryBackend();
-  let clock = now.getTime();
-  const db = new Db(backend, { ttlMs: 0, clock: () => clock });
-  await db.init(SCHEMA);
-  const team = new Team(db, { timeZone: cfg.timeZone, now: () => new Date(clock) });
-  await team.seedMembers(cfg.teamSeed);
-  const client = new FakeLineClient();
-  const line = new Line({ client, db, monthlyLimit: 300, timeZone: cfg.timeZone, now: () => new Date(clock) });
-  const provider = new FakeProvider();
-  const ai = new Ai({ cfg, db, provider });
-  const store = new BoardStore({ db, team });
-  const bot = new Bot({ cfg, db, team, line, ai, store });
-  const scheduler = new Scheduler({ cfg, db, team, line, bot });
-  const w = {
-    cfg, backend, db, team, client, line, provider, ai, bot, scheduler, store,
-    setNow(d) { clock = new Date(d).getTime(); },
-    uid: { Jai: 'Ujai', Best: 'Ubest', Bonnie: 'Ubonnie' },
-    group: 'Cteam',
-    async dm(who, text) { await bot.handle({ type: 'message', replyToken: 'r', source: { type: 'user', userId: w.uid[who] || who }, message: { type: 'text', text } }); return client.lastReply(); },
-    async say(who, text, mention = true, extra = []) {
-      const prefix = mention ? '@Norse ' : '';
-      const mentionees = mention ? [{ index: 0, length: 6, isSelf: true, type: 'user' }, ...extra] : extra;
-      await bot.handle({ type: 'message', replyToken: 'r', source: { type: 'group', groupId: w.group, userId: w.uid[who] }, message: { type: 'text', text: prefix + text, mention: mentionees.length ? { mentionees } : undefined } });
-      return client.lastReply();
-    },
-    async tap(who, data, params, where = 'direct') {
-      const source = where === 'group' ? { type: 'group', groupId: w.group, userId: w.uid[who] } : { type: 'user', userId: w.uid[who] };
-      await bot.handle({ type: 'postback', replyToken: 'r', source, postback: { data, params } });
-      return client.lastReply();
+const FOLDER = 'application/vnd.google-apps.folder';
+/**
+ * Drive tree as nested objects: { 'Night Tales': { 'Season 1': { 'Ep 1': { 'video.mp4': 1000, 'post.txt': 'Title: x' } } } }
+ * Numbers are video sizes, strings are text file contents.
+ */
+export class FakeDrive {
+  constructor(tree = {}) { this.set(tree); this.reads = 0; }
+  set(tree) {
+    this.files = new Map(); this.kids = new Map();
+    const walk = (node, parent, path) => {
+      for (const [name, val] of Object.entries(node)) {
+        const id = 'id_' + [...path, name].join('/').replace(/[^a-z0-9]+/gi, '_');
+        const isFolder = typeof val === 'object' && !Buffer.isBuffer(val);
+        const f = {
+          id, name,
+          mimeType: isFolder ? FOLDER : /\.mp4$/.test(name) ? 'video/mp4' : /\.txt$/.test(name) ? 'text/plain' : /\.jpe?g$/.test(name) ? 'image/jpeg' : 'application/octet-stream',
+          size: typeof val === 'number' ? String(val) : undefined, content: val,
+        };
+        this.files.set(id, f);
+        this.kids.set(parent, [...(this.kids.get(parent) || []), f]);
+        if (isFolder) walk(val, id, [...path, name]);
+      }
+    };
+    walk(tree, 'root', []);
+  }
+  async children(id) { return (this.kids.get(id) || []).map(({ content, ...f }) => f); }
+  async readText(file) { this.reads++; return String(this.files.get(file.id)?.content || ''); }
+  async stream(id, { range } = {}) {
+    const f = this.files.get(id);
+    const size = typeof f?.content === 'number' ? f.content : Buffer.byteLength(String(f?.content || ''));
+    let buf = Buffer.alloc(size, 7);
+    let status = 200;
+    const headers = { 'content-type': f?.mimeType || 'application/octet-stream', 'content-length': String(size) };
+    const m = /bytes=(\d+)-(\d*)/.exec(range || '');
+    if (m) {
+      const start = Number(m[1]); const end = m[2] ? Number(m[2]) : size - 1;
+      buf = buf.subarray(start, end + 1); status = 206;
+      Object.assign(headers, { 'content-length': String(buf.length), 'content-range': `bytes ${start}-${end}/${size}` });
+    }
+    return { stream: Readable.from([buf]), headers, status };
+  }
+  async thumbnail() { return { body: Buffer.from('jpg'), type: 'image/jpeg' }; }
+}
+
+/** A platform that records uploads; `fail` makes it throw. */
+export function fakePlatform(id, { fail = null, configured = true } = {}) {
+  const p = {
+    id, name: id, uploads: [], fail,
+    configured: () => configured,
+    authUrl: ({ redirectUri, state }) => `https://auth.example/${id}?redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`,
+    exchange: async ({ code }) => ({ token: { refresh_token: `rt-${code}` }, account: `${id}-account` }),
+    async upload({ token, video, file }) {
+      if (p.fail) throw new Error(p.fail);
+      let bytes = 0;
+      for await (const c of await file.open()) bytes += c.length;
+      p.uploads.push({ token, video: video.id, bytes });
+      return { url: `https://${id}.example/${video.id}`, remoteId: `r-${video.id}`, privacy: 'public', note: '' };
     },
   };
-  if (link) {
-    // Real order: the admin links, sets the team group, then the others link.
-    await w.dm('Jai', 'ฉันคือ Jai');
-    await w.say('Jai', 'ใช้กลุ่มนี้');
-    for (const n of ['Best', 'Bonnie']) await w.dm(n, `ฉันคือ ${n}`);
+  return p;
+}
+
+export const TREE = {
+  'Night Tales': {
+    'Season 1': {
+      'Episode 1': { 'video.mp4': 2000, 'post.txt': 'Title: The door\nCaption: She waited.\nEvery night.\nHashtags: story, #horror\nAI: yes' },
+      'Episode 2': { 'video.mp4': 3000, 'post.txt': 'Title: The key' },
+      'Episode 10': { 'video.mp4': 3000 },
+    },
+    _Posted: { 'Old': { 'video.mp4': 10 } },
+  },
+  'Cat Facts': { 'Ep 1': { 'clip.mp4': 1500, 'thumbnail.jpg': 'img' } },
+};
+
+/** Team group set up, Drive scanned. Clock: Tue 1 Dec 2026 07:30 Bangkok. */
+export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, register = true, env = {} } = {}) {
+  const cfg = loadConfig({
+    BOT_NAME: 'DekBiz', CRON_SECRET: 's', GROUP_CODE: 'abc123', DRIVE_FOLDER_ID: 'root', SESSION_SECRET: 'sess',
+    PUBLIC_URL: 'https://bot.example', ...env,
+  });
+  let clock = new Date(now).getTime();
+  const nowFn = () => new Date(clock);
+  const backend = new MemoryBackend();
+  const db = new Db(backend, { ttlMs: 0, clock: () => clock });
+  await db.init(SCHEMA);
+  const client = new FakeLineClient();
+  const line = new Line({ client, db, monthlyLimit: 300, timeZone: cfg.timeZone, now: nowFn });
+  const provider = new FakeProvider();
+  const ai = new Ai({ cfg, db, provider });
+  const drive = new FakeDrive(tree);
+  const tokens = new MemoryTokens();
+  const platforms = { youtube: fakePlatform('youtube'), tiktok: fakePlatform('tiktok'), instagram: fakePlatform('instagram'), facebook: fakePlatform('facebook') };
+  const members = new Members({ db, line, now: nowFn });
+  const library = new Library({ db, drive, cfg, now: nowFn });
+  const publisher = new Publisher({ cfg, library, drive, tokens, platforms, now: nowFn });
+  const links = new Links({ secret: 'sess', base: () => 'https://bot.example', now: () => clock });
+  const ran = [];
+  let scheduler;
+  const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow: async (id, by) => { ran.push(id); await scheduler.publishAndReport([id], by); } });
+  scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, now: nowFn });
+  const w = {
+    cfg, db, backend, client, line, provider, ai, drive, tokens, platforms, members, library, publisher, links, bot, scheduler, ran,
+    setNow(d) { clock = new Date(d).getTime(); },
+    group: 'Cteam',
+    async say(who, text, { mention = true, group = w.group } = {}) {
+      const full = mention ? `@DekBiz ${text}` : text;
+      await bot.handle({
+        type: 'message', replyToken: 'r', source: { type: 'group', groupId: group, userId: `U${who.toLowerCase()}` },
+        message: { type: 'text', text: full, mention: mention ? { mentionees: [{ index: 0, length: 7, isSelf: true, type: 'user' }] } : undefined },
+      });
+      return client.lastReply();
+    },
+    async tap(who, d, params, { group = w.group } = {}) {
+      await bot.handle({ type: 'postback', replyToken: 'r', source: { type: 'group', groupId: group, userId: `U${who.toLowerCase()}` }, postback: { data: d, params } });
+      return client.lastReply();
+    },
+    async channel(name) { return library.channelByName(name); },
+    async video(title) { return (await library.videos()).find((v) => v.title === title || v.episode === title); },
+    /** Turn platforms on for a channel and connect them. */
+    async connect(name, list = ['youtube', 'tiktok', 'instagram', 'facebook']) {
+      const ch = await library.channelByName(name);
+      await library.updateChannel(ch.id, { platforms: list.join(', '), ...Object.fromEntries(list.map((p) => [p, `${p}-acct`])) });
+      for (const p of list) await tokens.set(`${p}:${ch.id}`, { refresh_token: 'rt' });
+    },
+  };
+  if (register) {
+    await w.say('Jai', 'use this group abc123');
+    await library.sync();
   }
   client.replies.length = 0;
   return w;
 }
 
 export const flat = (msgs) => JSON.stringify(msgs);
-/** All postback data strings found in messages. */
 export function postbacks(msgs) {
   const out = [];
   JSON.stringify(msgs, (k, v) => { if (k === 'data' && typeof v === 'string') out.push(v); return v; });
   return out;
 }
+export const tapData = (a, fields) => new URLSearchParams({ a, ...fields }).toString();

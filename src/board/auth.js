@@ -1,20 +1,21 @@
 // Who is looking at the web board. Team only, same rule as the bot:
 //   1. The page (inside LINE, via LIFF) gets a LINE ID token for the user.
 //   2. We ask LINE to verify it for our LINE Login channel (same provider as the bot,
-//      so the user id is the same one the bot stored in Members.line_user_id).
-//   3. Only a linked member gets a session: a signed cookie, 30 days.
-// Every API call checks the cookie AND that the person is still linked.
+//      so the user id is the same one the bot sees in the group).
+//   3. Only someone who is in the team group gets a session: a signed cookie, 7 days.
+// Every API call checks the cookie AND (at most every 10 min) that they are still in the group.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-export const COOKIE = 'norse_board';
+export const COOKIE = 'dekbiz_board';
 const DAY = 86400_000;
 
 export class BoardAuth {
-  constructor({ secret, channelId, team, ttlDays = 30, now = () => Date.now(), verify = null }) {
+  constructor({ secret, channelId, members, ttlDays = 7, now = () => Date.now(), verify = null }) {
     this.secret = secret || '';
     this.channelId = channelId || '';
-    this.team = team;
+    this.members = members;
+    this.checked = new Map(); // uid -> last time LINE said they are in the group
     this.ttl = ttlDays * DAY;
     this.now = now;
     this.verifyToken = verify || ((idToken) => verifyWithLine(idToken, this.channelId));
@@ -41,22 +42,31 @@ export class BoardAuth {
     } catch { return null; }
   }
 
-  /** ID token from LIFF -> { cookie, member } or throws with a status and a Thai message. */
+  /** ID token from LIFF -> { cookie, member } or throws with a status and a message. */
   async login(idToken) {
-    if (!this.ready) throw err(503, 'ยังไม่ได้ตั้งค่า LINE Login ของบอร์ด');
-    if (!idToken) throw err(400, 'ไม่มี token จาก LINE');
+    if (!this.ready) throw err(503, 'The board sign-in (LINE Login) is not set up yet');
+    if (!idToken) throw err(400, 'No token from LINE');
     const claims = await this.verifyToken(idToken);
-    const member = await this.team.memberByUserId(claims?.sub);
-    if (!member) throw err(403, 'บอร์ดนี้ใช้ได้เฉพาะทีม NORSE ที่เชื่อม LINE กับ Norse แล้ว (พิมพ์ "ฉันคือ <ชื่อเล่น>" ในแชทกับ Norse ก่อน)');
-    const cookie = this.sign({ uid: member.line_user_id, nick: member.nickname, exp: this.now() + this.ttl });
-    return { cookie, member };
+    if (!(await this.stillIn(claims?.sub))) throw err(403, 'This board is only for people in the DekBiz team group');
+    const name = (await this.members.byUid(claims.sub))?.name || claims.name || 'team';
+    const cookie = this.sign({ uid: claims.sub, name, exp: this.now() + this.ttl });
+    return { cookie, member: { name } };
   }
 
-  /** Session from the request cookie, still a linked member -> member, else null. */
+  async stillIn(uid) {
+    if (!uid) return false;
+    const at = this.checked.get(uid);
+    if (at && this.now() - at < 10 * 60_000) return true;
+    const ok = (await this.members.inTeam(uid)) === true;
+    if (ok) this.checked.set(uid, this.now()); else this.checked.delete(uid);
+    return ok;
+  }
+
+  /** Session from the request cookie, still in the team group -> { uid, name }, else null. */
   async member(req) {
     const p = this.read(cookieValue(req.headers.cookie, COOKIE));
-    if (!p) return null;
-    return (await this.team.memberByUserId(p.uid)) || null;
+    if (!p || !(await this.stillIn(p.uid))) return null;
+    return { uid: p.uid, name: p.name };
   }
 
   cookieHeader(value, { clear = false } = {}) {
@@ -81,7 +91,7 @@ async function verifyWithLine(idToken, channelId) {
     body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok || !body.sub) throw err(401, 'LINE ยืนยันตัวตนไม่ผ่าน ลองเปิดบอร์ดใหม่');
+  if (!r.ok || !body.sub) throw err(401, 'LINE could not confirm who you are. Open the board again.');
   return body;
 }
 

@@ -1,54 +1,54 @@
 import { loadConfig } from './config.js';
 import { Db, GoogleSheetsBackend, MemoryBackend } from './sheets.js';
-import { Team } from './team.js';
 import { Line } from './line.js';
 import { Ai } from './ai/index.js';
 import { Bot } from './bot.js';
 import { Scheduler } from './scheduler.js';
-import { makeApp } from './app.js';
-import { BoardStore } from './board/store.js';
+import { makeApp, selfRunner } from './app.js';
+import { Members } from './members.js';
+import { Library } from './library.js';
+import { GoogleDrive } from './drive.js';
+import { SecretManagerTokens, MemoryTokens } from './tokens.js';
+import { makePlatforms } from './platforms/index.js';
+import { Publisher } from './publisher.js';
+import { Links } from './links.js';
+import { webRoutes } from './routes.js';
 import { BoardAuth } from './board/auth.js';
 import { boardRouter } from './board/routes.js';
-import { buildKnowledge } from './knowledge.js';
-import { Research } from './research.js';
+import { assetBase } from './flex.js';
 
 const cfg = loadConfig();
 const backend = cfg.sheetId ? new GoogleSheetsBackend(cfg.sheetId) : new MemoryBackend();
 if (!cfg.sheetId) console.warn('SHEET_ID not set: using an in-memory sheet (data is lost on restart)');
 const db = new Db(backend);
-const team = new Team(db, { timeZone: cfg.timeZone });
 const line = new Line({ token: cfg.line.channelAccessToken, db, monthlyLimit: cfg.pushMonthlyLimit, timeZone: cfg.timeZone });
 const ai = new Ai({ cfg, db });
-const store = new BoardStore({ db, team });
-// What Norse knows for questions: knowledge/norse.md + the web board's notes (cached a minute).
-let known = { at: 0, text: '' };
-async function knowledge() {
-  if (Date.now() - known.at < 60_000) return known.text;
-  const { docs } = await store.snapshot();
-  known = { at: Date.now(), text: buildKnowledge(docs) };
-  return known.text;
-}
-const bot = new Bot({ cfg, db, team, line, ai, knowledge, store });
-const research = new Research({ store });
-const scheduler = new Scheduler({ cfg, db, team, line, bot, research });
+const drive = cfg.driveFolderId ? new GoogleDrive() : null;
+const tokens = cfg.tokenSecret && cfg.gcpProject ? new SecretManagerTokens({ project: cfg.gcpProject, secret: cfg.tokenSecret }) : new MemoryTokens();
+if (!cfg.tokenSecret) console.warn('TOKEN_SECRET not set: platform tokens are kept in memory only');
+const members = new Members({ db, line });
+const library = new Library({ db, drive, cfg });
+const platforms = makePlatforms({ cfg, drive });
+const publisher = new Publisher({ cfg, library, drive, tokens, platforms });
+const base = () => cfg.publicUrl || assetBase();
+const links = new Links({ secret: cfg.board.sessionSecret || cfg.cronSecret, base });
+
+let scheduler = null;
+const runNow = selfRunner({ cfg, base, runLocal: (ids, by) => scheduler.publishAndReport(ids, by) });
+const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive });
+scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members });
 
 let ready = null;
 function init() {
-  ready ||= (async () => {
-    await db.init();
-    const n = await team.seedMembers(cfg.teamSeed);
-    if (n) console.log(`seeded ${n} members`);
-  })().catch((err) => { ready = null; throw err; });
+  ready ||= db.init().catch((err) => { ready = null; throw err; });
   return ready;
 }
 
-const auth = new BoardAuth({ secret: cfg.board.sessionSecret, channelId: cfg.board.loginChannelId, team });
+const web = webRoutes({ cfg, init, library, drive, tokens, platforms, links, bot, base });
+const auth = new BoardAuth({ secret: cfg.board.sessionSecret, channelId: cfg.board.loginChannelId, members });
 const board = boardRouter({
-  store, auth, init, liffId: cfg.board.liffId,
-  onChange: async (change) => {
-    await bot.boardChanged(change);
-    if (change.path === 'research/config') await research.sync(); // Form link saved: fill the Research page now
-  },
+  auth, init, library, liffId: cfg.board.liffId, botName: cfg.botName,
+  onChange: ({ channel, by }) => bot.queueNotice(`🛠 ${by} changed ${channel.name} on the board: ${channel.platforms || 'no platforms'} at ${channel.time}`),
 });
-const app = makeApp({ cfg, init, bot, scheduler, aiLabel: () => ai.label, board });
+const app = makeApp({ cfg, init, bot, scheduler, aiLabel: () => ai.label, web, board });
 app.listen(cfg.port, () => console.log(`${cfg.botName} listening on ${cfg.port} (${ai.label})`));
