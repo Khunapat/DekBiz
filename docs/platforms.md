@@ -97,6 +97,9 @@ If something goes wrong:
 - "(#10)" or "(#200)" permission errors when posting: the configuration is missing
   `instagram_content_publish`, or the person has no role on the app (step 6).
 - An Instagram account connected with the old Instagram Login must be connected again.
+- With Login for Business, `me/accounts` can come back empty even when the Page was
+  granted. DekBiz then reads the granted Page IDs from the token (`debug_token`,
+  `granular_scopes`) and loads each Page by ID, so no extra step is needed.
 
 ## Other platforms (later)
 

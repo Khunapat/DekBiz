@@ -4,6 +4,7 @@
 // Limit: 30 Reels per Page per 24 h. Works in Development mode for people with a role on the app.
 
 import { call, sendStream, poll, captionOf, PlatformError } from './http.js';
+import { grantedPages } from './metaPages.js';
 
 export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream, wait }) {
   const c = cfg.platforms.facebook;
@@ -25,8 +26,8 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
       const { data: long } = await call(fetch, `${G}/oauth/access_token?${new URLSearchParams({
         grant_type: 'fb_exchange_token', client_id: c.appId, client_secret: c.appSecret, fb_exchange_token: short.access_token,
       })}`);
-      const { data: pages } = await call(fetch, `${G}/me/accounts?${new URLSearchParams({ fields: 'id,name,access_token', limit: '100', access_token: long.access_token })}`);
-      const list = (pages.data || []).filter((p) => p.access_token).map((p) => ({
+      const pages = await grantedPages({ fetch, G, appId: c.appId, appSecret: c.appSecret, userToken: long.access_token, fields: 'id,name,access_token' });
+      const list = pages.filter((p) => p.access_token).map((p) => ({
         token: { page_id: p.id, access_token: p.access_token }, account: p.name,
       }));
       if (!list.length) throw new PlatformError('No Facebook Page found. You need a Page (not a profile) and must allow DekBiz to use it.');

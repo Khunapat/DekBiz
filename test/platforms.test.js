@@ -251,3 +251,41 @@ test('Facebook: a Login for Business configuration replaces scopes when set', ()
   assert.equal(u.searchParams.get('scope'), null);
   assert.match(makeFacebook({ cfg }).authUrl({ redirectUri: 'r', state: 's' }), /scope=pages_show_list/);
 });
+
+test('Meta: me/accounts empty (Login for Business) -> granted Page IDs from debug_token, each Page read by ID', async () => {
+  const routes = (page) => [
+    [/fb_exchange_token/, { access_token: 'long' }],
+    [/oauth\/access_token/, { access_token: 'short' }],
+    [/me\/accounts/, { data: [] }],
+    [/debug_token/, { data: { granular_scopes: [
+      { scope: 'pages_show_list', target_ids: ['1521'] },
+      { scope: 'pages_manage_posts', target_ids: ['1521', '999'] },
+      { scope: 'instagram_basic', target_ids: ['1784'] },
+    ] } }],
+    [/\/1521\?/, page],
+    [/\/999\?/, { http: 400, body: { error: { message: 'Unsupported get request' } } }],
+  ];
+  const fb = fakeFetch(routes({ id: '1521', name: 'DekBiz', access_token: 'pt' }));
+  const one = await makeFacebook({ cfg, fetch: fb }).exchange({ code: 'c', redirectUri: 'r' });
+  assert.deepEqual(one, { token: { page_id: '1521', access_token: 'pt' }, account: 'DekBiz' });
+  const dbg = new URL(fb.calls.find((c) => /debug_token/.test(c.url)).url);
+  assert.equal(dbg.searchParams.get('input_token'), 'long');
+  assert.equal(dbg.searchParams.get('access_token'), 'fb|fbs');
+  assert.ok(!fb.calls.some((c) => /\/1784\?/.test(c.url)), 'Instagram IDs are not read as Pages');
+
+  const ig = fakeFetch(routes({ id: '1521', name: 'DekBiz', access_token: 'pt', instagram_business_account: { id: '1784', username: 'dek.biz' } }));
+  const acc = await makeInstagram({ cfg, fetch: ig }).exchange({ code: 'c', redirectUri: 'r' });
+  assert.deepEqual(acc, { token: { ig_user_id: '1784', page_id: '1521', access_token: 'pt' }, account: '@dek.biz (DekBiz)' });
+  assert.match(new URL(ig.calls.find((c) => /\/1521\?/.test(c.url)).url).searchParams.get('fields'), /instagram_business_account/);
+});
+
+test('Meta: no Pages anywhere (and debug_token failing) still gives the how-to-fix message', async () => {
+  const none = () => fakeFetch([
+    [/fb_exchange_token/, { access_token: 'long' }],
+    [/oauth\/access_token/, { access_token: 'short' }],
+    [/me\/accounts/, { data: [] }],
+    [/debug_token/, { http: 400, body: { error: { message: 'bad app token' } } }],
+  ]);
+  await assert.rejects(makeFacebook({ cfg, fetch: none() }).exchange({ code: 'c', redirectUri: 'r' }), /No Facebook Page found/);
+  await assert.rejects(makeInstagram({ cfg, fetch: none() }).exchange({ code: 'c', redirectUri: 'r' }), /No Instagram account found/);
+});
