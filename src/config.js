@@ -89,6 +89,8 @@ export function loadConfig(env = process.env) {
         configId: env.META_LOGIN_CONFIG_ID || '',
       },
       graphVersion: env.META_GRAPH_VERSION || 'v24.0',
+      // Page IDs to try when Facebook lists no Pages for the sign-in (not secret).
+      metaPageIds: String(env.META_PAGE_IDS || '').split(/[\s,]+/).filter(Boolean),
     },
     // A line added to captions where the platform has no AI label field (empty = none).
     aiCaptionNote: env.AI_CAPTION_NOTE ?? '',

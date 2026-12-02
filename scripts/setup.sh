@@ -107,6 +107,7 @@ ask META_APP_ID            "Facebook + Instagram: Meta app ID (Meta app > Settin
 ask META_APP_SECRET        "Facebook + Instagram: Meta app secret" secret optional
 ask META_LOGIN_CONFIG_ID   "Facebook: Login for Business configuration ID for Pages (only if Meta made you create one)" "" optional
 ask INSTAGRAM_LOGIN_CONFIG_ID "Instagram: Login for Business configuration ID for Instagram (see docs/platforms.md)" "" optional
+ask META_PAGE_IDS          "Facebook + Instagram: Page ID(s) to use if Facebook lists no Pages (see docs/platforms.md)" "" optional
 note "Web board (optional, see README > Web board):"
 ask LINE_LOGIN_CHANNEL_ID "LINE Login channel ID (numbers), Enter to skip" "" optional
 ask LIFF_ID "LIFF ID (looks like 2001234567-AbCdEfGh), Enter to skip" "" optional
@@ -159,7 +160,7 @@ deploy() {
       "REVIEW_HOUR","UPLOAD_TIME","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
       "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY",
-      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
+      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_PAGE_IDS","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
     const env = Object.fromEntries(fs.readFileSync(".env","utf8").split("\n").filter(l => l.includes("=") && !l.startsWith("#"))
       .map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     console.log(keep.filter(k => env[k]).map(k => k + ": " + JSON.stringify(env[k])).join("\n"));

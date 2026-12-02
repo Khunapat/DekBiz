@@ -289,3 +289,20 @@ test('Meta: no Pages anywhere (and debug_token failing) still gives the how-to-f
   await assert.rejects(makeFacebook({ cfg, fetch: none() }).exchange({ code: 'c', redirectUri: 'r' }), /No Facebook Page found/);
   await assert.rejects(makeInstagram({ cfg, fetch: none() }).exchange({ code: 'c', redirectUri: 'r' }), /No Instagram account found/);
 });
+
+test('Meta: "all current and future Pages" lists no Page IDs -> META_PAGE_IDS names the Page to read', async () => {
+  const c = loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 'fbs', META_PAGE_IDS: '1521, 777' });
+  assert.deepEqual(c.platforms.metaPageIds, ['1521', '777']);
+  const routes = () => fakeFetch([
+    [/fb_exchange_token/, { access_token: 'long' }],
+    [/oauth\/access_token/, { access_token: 'short' }],
+    [/me\/accounts/, { data: [] }],
+    [/debug_token/, { data: { granular_scopes: [{ scope: 'pages_show_list' }, { scope: 'instagram_basic' }] } }],
+    [/\/1521\?/, { id: '1521', name: 'DekBiz', access_token: 'pt', instagram_business_account: { id: '1784', username: 'dek.biz' } }],
+    [/\/777\?/, { http: 400, body: { error: { message: 'Unsupported get request' } } }],
+  ]);
+  assert.deepEqual(await makeFacebook({ cfg: c, fetch: routes() }).exchange({ code: 'c', redirectUri: 'r' }),
+    { token: { page_id: '1521', access_token: 'pt' }, account: 'DekBiz' });
+  assert.equal((await makeInstagram({ cfg: c, fetch: routes() }).exchange({ code: 'c', redirectUri: 'r' })).account, '@dek.biz (DekBiz)');
+  await assert.rejects(makeFacebook({ cfg, fetch: routes() }).exchange({ code: 'c', redirectUri: 'r' }), /No Facebook Page found/);
+});
