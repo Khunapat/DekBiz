@@ -13,8 +13,8 @@
 <style>
 /* The whole web app is this one file: no build step. The system's own chrome is neutral
    (dark ink on cream); colour belongs to the channels and comes in through --c. */
-:root,:root[data-ui="light"]{--bg:#FDFCF4;--panel:#fff;--panel-2:#F4F5EE;--ink:#1F2A1D;--muted:#5F6B5B;--line:#DFE4D8;
-  --accent:#1F2A1D;--accent-soft:#ECEEE4;--on-accent:#FDFCF4;--hero-a:#1F2A1D;--hero-b:#3B4738;--on-hero:#FDFCF4;
+:root,:root[data-ui="light"]{--bg:#FDFCF4;--panel:#fff;--panel-2:#F4F5EE;--ink:#1F2430;--muted:#5F6B5B;--line:#DFE4D8;
+  --accent:#1F2430;--accent-soft:#ECEEE4;--on-accent:#FDFCF4;--hero-a:#1F2430;--hero-b:#3A4152;--on-hero:#FDFCF4;
   --todo:#8E9A8B;--blocked:#C8462F;--done:#2F8F3A;--warn:#B7791F;--blocked-soft:#F8E4DE;--warn-soft:#FBF0D9;--done-soft:#E2F0DF;
   --stripe:rgba(31,42,29,.09);--r:16px;--shadow:0 1px 2px rgba(31,42,29,.05),0 4px 14px rgba(31,42,29,.04);
   --font:"Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:light}
@@ -242,6 +242,7 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
 .gate{min-height:60vh;display:grid;place-items:center}
 .gate .card{max-width:440px;text-align:center;justify-items:center;padding:28px}
 .gate svg.big{width:44px;height:44px}
+.gate .mark svg{width:52px;height:52px;display:block}
 
 @media (max-width:1180px){
   .kpis,.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -386,7 +387,7 @@ function toast(text) {
 function lum(hex) { const n = parseInt(hex.slice(1), 16); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(n >> 16 & 255) + 0.7152 * f(n >> 8 & 255) + 0.0722 * f(n & 255); }
 const okHex = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : '#55606E');
 /** Inline style that hands a channel's colour to the CSS, with a readable text colour for on top of it. */
-function cv(color) { const c = okHex(color); const L = lum(c); return `--c:${c};--on-c:${(1.02 / (L + 0.05)) >= ((L + 0.05) / 0.07) ? '#FDFCF4' : '#1F2A1D'}`; }
+function cv(color) { const c = okHex(color); const L = lum(c); return `--c:${c};--on-c:${(1.02 / (L + 0.05)) >= ((L + 0.05) / 0.07) ? '#FDFCF4' : '#1F2430'}`; }
 const dayDate = (k) => new Date(k + 'T00:00:00Z');
 function fmtDay(k) {
   if (!k) return '';
@@ -879,7 +880,8 @@ const seen = () => document.documentElement.classList.toggle('bg', document.hidd
 seen(); document.addEventListener('visibilitychange', seen);
 function gate(title, text, button = '') {
   frame();
-  $('#view').innerHTML = `<div class="gate"><div class="card"><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>${button}</div></div>`;
+  const mark = document.querySelector('.side .logo svg, .logo svg');
+  $('#view').innerHTML = `<div class="gate"><div class="card">${mark ? `<span class="mark">${mark.outerHTML}</span>` : ''}<h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>${button}</div></div>`;
 }
 async function signIn() {
   if (!APP.liffId || !window.liff) throw Object.assign(new Error(`Open this from LINE: type "${APP.at || '@bot'} board" in the team group and tap the link.`), { gate: 'Sign in with LINE' });

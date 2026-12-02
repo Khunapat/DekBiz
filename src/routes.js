@@ -30,7 +30,7 @@ export function simplePage(brand, title, body, { status = '' } = {}) {
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script>try{var u=localStorage.getItem('app-ui');if(u==='dark'||u==='light')document.documentElement.setAttribute('data-ui',u)}catch(e){}</script>
 <style>
-:root{--bg:#FDFCF4;--panel:#fff;--panel-2:#F4F5EE;--ink:#1F2A1D;--muted:#5F6B5B;--line:#DFE4D8;--on-ink:#FDFCF4;--bad:#C8462F;--ok:#2F8F3A;color-scheme:light}
+:root{--bg:#FDFCF4;--panel:#fff;--panel-2:#F4F5EE;--ink:#1F2430;--muted:#5F6B5B;--line:#DFE4D8;--on-ink:#FDFCF4;--bad:#C8462F;--ok:#2F8F3A;color-scheme:light}
 :root[data-ui="dark"]{--bg:#10140F;--panel:#181D17;--panel-2:#20261F;--ink:#ECEFE6;--muted:#A3AD9F;--line:#2C342B;--on-ink:#10140F;--bad:#F07A60;--ok:#7BD08A;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 .wrap{max-width:640px;margin:0 auto;padding:22px 16px 48px;display:grid;gap:16px}

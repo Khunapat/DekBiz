@@ -15,7 +15,7 @@ import { textOn, normalizeColor } from './colors.js';
 import { explain } from './health.js';
 
 export const C = {
-  bg: '#FDFCF4', panel: '#FFFFFF', panel2: '#F4F5EE', ink: '#1F2A1D', muted: '#5F6B5B', faint: '#8E9A8B', line: '#DFE4D8',
+  bg: '#FDFCF4', panel: '#FFFFFF', panel2: '#F4F5EE', ink: '#1F2430', muted: '#5F6B5B', faint: '#8E9A8B', line: '#DFE4D8',
   onInk: '#FDFCF4',
   bad: '#C8462F', badSoft: '#FBE7E2', ok: '#2F8F3A', okSoft: '#E2F3E0', warn: '#9A6614', warnSoft: '#FBF1DC',
   noColor: '#55606E', // a channel whose colour is not known yet

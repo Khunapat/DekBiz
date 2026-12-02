@@ -36,7 +36,7 @@ export function contrast(a, b) {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 }
-export const INK = '#1F2A1D';
+export const INK = '#1F2430';
 export const CREAM = '#FDFCF4';
 /** Text colour that reads well on top of `hex`: cream on dark colours, ink on light ones. */
 export const textOn = (hex) => (contrast(hex, CREAM) >= contrast(hex, INK) ? CREAM : INK);
