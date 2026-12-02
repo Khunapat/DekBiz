@@ -306,3 +306,39 @@ test('Meta: "all current and future Pages" lists no Page IDs -> META_PAGE_IDS na
   assert.equal((await makeInstagram({ cfg: c, fetch: routes() }).exchange({ code: 'c', redirectUri: 'r' })).account, '@dek.biz (DekBiz)');
   await assert.rejects(makeFacebook({ cfg, fetch: routes() }).exchange({ code: 'c', redirectUri: 'r' }), /No Facebook Page found/);
 });
+
+test('Instagram: with a signed video link, Instagram fetches it (video_url), no byte upload', async () => {
+  const fetch = fakeFetch([
+    [/\/media_publish/, { id: 'm1' }],
+    [/\/123\/media/, { id: 'c1' }],
+    [/\/c1\?/, { status_code: 'FINISHED' }],
+    [/\/m1\?/, { permalink: 'https://www.instagram.com/reel/abc/' }],
+  ]);
+  const send = fakeSend();
+  const file = { ...fileOf(4000), url: 'https://bot.example/media/file/v1?e=1&s=x' };
+  const out = await makeInstagram({ cfg, fetch, send, wait: noWait }).upload({ token: { ig_user_id: '123', page_id: 'p1', access_token: 'pt' }, video, file });
+  assert.equal(out.url, 'https://www.instagram.com/reel/abc/');
+  const form = new URLSearchParams(fetch.calls[0].body);
+  assert.equal(form.get('video_url'), file.url);
+  assert.equal(form.get('upload_type'), null);
+  assert.equal(form.get('media_type'), 'REELS');
+  assert.equal(send.sent.length, 0);
+});
+
+test('errors: rupload debug_info and plain-text bodies keep their message', async () => {
+  const { errorText } = await import('../src/platforms/http.js');
+  assert.equal(errorText({ debug_info: { retriable: false, type: 'ProcessingFailedError', message: 'Request processing failed' } }), 'ProcessingFailedError: Request processing failed');
+  assert.equal(errorText({ raw: 'Bad request: missing file_size' }), 'Bad request: missing file_size');
+});
+
+test('publisher: each upload gets a 2-hour signed link to the video bytes', async () => {
+  const { Publisher } = await import('../src/publisher.js');
+  const { Links } = await import('../src/links.js');
+  const links = new Links({ secret: 's', base: () => 'https://bot.example', now: () => 1_000_000 });
+  const f = new Publisher({ cfg, links }).fileOf({ id: 'v1', video_file_id: 'd1', size: '10', file_name: 'video.mp4' });
+  const u = new URL(f.url);
+  assert.equal(u.origin + u.pathname, 'https://bot.example/media/file/v1');
+  assert.ok(links.check(u.pathname, Object.fromEntries(u.searchParams)));
+  assert.equal(Number(u.searchParams.get('e')), Math.floor((1_000_000 + 2 * 3600_000) / 1000));
+  assert.equal(new Publisher({ cfg }).fileOf({ id: 'v1' }).url, '');
+});

@@ -29,9 +29,9 @@ if (!cfg.tokenSecret) console.warn('TOKEN_SECRET not set: platform tokens are ke
 const members = new Members({ db, line });
 const library = new Library({ db, drive, cfg });
 const platforms = makePlatforms({ cfg, drive });
-const publisher = new Publisher({ cfg, library, drive, tokens, platforms });
 const base = () => cfg.publicUrl || assetBase();
 const links = new Links({ secret: cfg.board.sessionSecret || cfg.cronSecret, base });
+const publisher = new Publisher({ cfg, library, drive, tokens, platforms, links });
 
 let scheduler = null;
 const runNow = selfRunner({ cfg, base, runLocal: (ids, by) => scheduler.publishAndReport(ids, by) });

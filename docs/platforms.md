@@ -6,7 +6,7 @@ need a second look in each developer console.
 
 | | YouTube | TikTok | Instagram | Facebook Page |
 | --- | --- | --- | --- | --- |
-| API | Data API v3 `videos.insert` (resumable) | Content Posting API (Direct Post or Upload to inbox) | Instagram API with Facebook Login: `graph.facebook.com/{ig-user-id}/media` (Reels, resumable upload) + `/media_publish` | `/{page}/video_reels` start → upload → finish |
+| API | Data API v3 `videos.insert` (resumable) | Content Posting API (Direct Post or Upload to inbox) | Instagram API with Facebook Login: `graph.facebook.com/{ig-user-id}/media` (Reels; Instagram fetches the bot's 2-hour signed `/media/file` link as `video_url`, or a resumable upload when the bot has no public address) + `/media_publish` | `/{page}/video_reels` start → upload → finish |
 | Account | Any YouTube channel | Any TikTok account | Professional (Business or Creator), linked to a Facebook Page the person manages | A Page (not a personal profile) |
 | Review before full use | None for uploads: since 2 Nov 2026, uploads from unverified projects are no longer locked private (?). An audit is only for more quota | **Audit needed for public posts.** Before the audit: Direct Post is SELF_ONLY only, the account must be private, up to 5 users | Development mode works for accounts with a role on the Meta app, without App Review (?) | Same as Instagram |
 | Native scheduling | `publishAt` | No (the bot posts at the time) | No (the bot posts at the time) | `scheduled_publish_time` |
