@@ -26,7 +26,7 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
       const { data: long } = await call(fetch, `${G}/oauth/access_token?${new URLSearchParams({
         grant_type: 'fb_exchange_token', client_id: c.appId, client_secret: c.appSecret, fb_exchange_token: short.access_token,
       })}`);
-      const pages = await grantedPages({ fetch, G, appId: c.appId, appSecret: c.appSecret, userToken: long.access_token, fields: 'id,name,access_token' });
+      const pages = await grantedPages({ fetch, G, appId: c.appId, appSecret: c.appSecret, userToken: long.access_token, extraIds: cfg.platforms.metaPageIds, fields: 'id,name,access_token' });
       const list = pages.filter((p) => p.access_token).map((p) => ({
         token: { page_id: p.id, access_token: p.access_token }, account: p.name,
       }));

@@ -34,7 +34,7 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
         grant_type: 'fb_exchange_token', client_id: c.appId, client_secret: c.appSecret, fb_exchange_token: short.access_token,
       })}`);
       const pages = await grantedPages({
-        fetch, G, appId: c.appId, appSecret: c.appSecret, userToken: long.access_token,
+        fetch, G, appId: c.appId, appSecret: c.appSecret, userToken: long.access_token, extraIds: cfg.platforms.metaPageIds,
         fields: 'id,name,access_token,instagram_business_account{id,username}',
       });
       const list = pages.filter((p) => p.access_token && p.instagram_business_account?.id).map((p) => {

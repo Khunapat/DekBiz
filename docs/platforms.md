@@ -35,6 +35,7 @@ separate Instagram app ID or secret. Instagram is set up as soon as `META_APP_ID
 | `META_APP_ID`, `META_APP_SECRET` | Facebook and Instagram | Meta app > App settings > Basic |
 | `META_LOGIN_CONFIG_ID` | Facebook Page posting only (optional) | Facebook Login for Business > Configurations |
 | `INSTAGRAM_LOGIN_CONFIG_ID` | Instagram posting only (optional) | Facebook Login for Business > Configurations |
+| `META_PAGE_IDS` | Facebook and Instagram (optional, not secret) | The Page ID: Page > About > Page transparency, or the number under the Page name on the sign-in Pages step |
 
 Instagram has its own configuration ID because a configuration is a fixed list of
 permissions, and the Facebook one has no Instagram permissions. When
@@ -99,7 +100,9 @@ If something goes wrong:
 - An Instagram account connected with the old Instagram Login must be connected again.
 - With Login for Business, `me/accounts` can come back empty even when the Page was
   granted. DekBiz then reads the granted Page IDs from the token (`debug_token`,
-  `granular_scopes`) and loads each Page by ID, so no extra step is needed.
+  `granular_scopes`) and loads each Page by ID. If the person chose "Opt in to all
+  current and future Pages", Facebook lists no Page IDs at all; then set `META_PAGE_IDS`
+  to the Page ID and run the setup script again.
 
 ## Other platforms (later)
 
