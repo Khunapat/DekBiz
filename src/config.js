@@ -2,6 +2,8 @@
 // Secrets (LINE, platform app secrets) come from .env through scripts/setup.sh;
 // the platform accounts' OAuth tokens live in Secret Manager (src/tokens.js).
 
+import { DEFAULT_NAME } from './brand.js';
+
 const list = (v, d = '') => String(v ?? d).split(',').map((s) => s.trim()).filter(Boolean);
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|yes|true|on)$/i.test(String(v)));
@@ -10,7 +12,10 @@ const hhmm = (v, d) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? Str
 export function loadConfig(env = process.env) {
   return {
     port: num(env.PORT, 8080),
-    botName: env.BOT_NAME || 'DekBiz',
+    // The system's name everywhere people see it (web, LINE cards, help). See src/brand.js.
+    botName: String(env.BOT_NAME || '').trim() || DEFAULT_NAME,
+    // The running Cloud Run revision (set by Cloud Run itself), written to the log at start-up.
+    revision: env.K_REVISION || '',
     service: env.SERVICE_NAME || 'dekbiz-bot',
     // Public https address of this service. Needed for preview links and OAuth redirects;
     // setup.sh sets it after the first deploy. Found from requests if missing.
@@ -22,10 +27,10 @@ export function loadConfig(env = process.env) {
       channelAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN || '',
     },
     // One-time code the team types in the group to make it THE team group
-    // ("@DekBiz use this group <code>"). setup.sh makes one and prints it.
+    // ("@<name> use this group <code>"). setup.sh makes one and prints it.
     groupCode: env.GROUP_CODE || '',
 
-    // The DekBiz Google Sheet (shared as Editor with the bot's service account).
+    // The bot's Google Sheet (shared as Editor with the bot's service account).
     sheetId: env.SHEET_ID || '',
     // The top Drive folder: <Channel>/<Series>/<Episode>/video.mp4 + post.txt
     // (shared as Viewer with the bot's service account).
@@ -94,6 +99,28 @@ export function loadConfig(env = process.env) {
     },
     // A line added to captions where the platform has no AI label field (empty = none).
     aiCaptionNote: env.AI_CAPTION_NOTE ?? '',
+
+    // ---- running unattended ----
+    // After taking a video for uploading, wait this long and check nobody else took it too.
+    claimPauseMs: Math.max(0, num(env.CLAIM_PAUSE_MS, 1200)),
+    care: {
+      // Warn when a channel has this many days of videos left, or fewer.
+      lowQueueDays: num(env.LOW_QUEUE_DAYS, 3),
+      // Warn when an account's sign-in runs out within this many days.
+      expiryWarnDays: num(env.EXPIRY_WARN_DAYS, 7),
+      // How many more times to try an upload that failed for a passing reason
+      // (the platform was busy or could not be reached) before giving up.
+      uploadRetries: Math.max(0, Math.min(5, num(env.UPLOAD_RETRIES, 2))),
+      // Seconds to wait before the first new try (the next wait is three times longer).
+      retryWaitSeconds: Math.max(0, num(env.UPLOAD_RETRY_WAIT, 20)),
+      // Log rows older than this many days move to the LogArchive tab.
+      logKeepDays: Math.max(30, num(env.LOG_KEEP_DAYS, 365)),
+      // The short daily summary card in LINE:
+      //   'auto'   rides on the morning review card (no extra push); on a day with no
+      //            review card it is sent on its own only when something needs attention
+      //   'always' sent every morning   ·   'off' never sent (the log row is still written)
+      dailySummary: ['always', 'off'].includes(env.DAILY_SUMMARY) ? env.DAILY_SUMMARY : 'auto',
+    },
 
     // LINE free plan in Thailand: 300 pushes a month, counted per recipient.
     pushMonthlyLimit: num(env.PUSH_MONTHLY_LIMIT, 300),

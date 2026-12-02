@@ -25,6 +25,7 @@ class KvDocStore {
 
 export class Ai {
   constructor({ cfg, db, provider = null, usage = null }) {
+    this.cfg = cfg;
     this.tz = cfg.timeZone;
     this.usage = usage || new Usage({ store: db ? new KvDocStore(db) : null });
     this.provider = provider || makeProvider(cfg.ai, this.usage);
@@ -61,7 +62,7 @@ export class Ai {
   }
 
   restingText(err, now = new Date()) {
-    if (err instanceof AiOff) return 'No AI key is set, so I can only do commands and buttons (try @DekBiz help).';
+    if (err instanceof AiOff) return `No AI key is set, so I can only do commands and buttons (try @${this.cfg?.botName || 'me'} help).`;
     if (err?.resetAt && err.daily !== false) {
       return `The AI is resting (today's free quota is used up). Back ${describeReset(err.resetAt, this.tz, now)} 😴\nButtons and commands (today, queue, channels…) still work.`;
     }

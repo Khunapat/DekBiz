@@ -1,4 +1,4 @@
-// The Facebook Pages a signed-in person allowed DekBiz to use (Facebook and Instagram).
+// The Facebook Pages a signed-in person allowed the app to use (Facebook and Instagram).
 // `me/accounts` is the normal list, but with Facebook Login for Business it can come
 // back empty even though Pages were granted (seen live: the Page could be read
 // directly, me/accounts was []). Then we read the granted Page IDs from the token's

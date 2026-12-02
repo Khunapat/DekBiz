@@ -1,4 +1,4 @@
-// Who is looking at the web board. Team only, same rule as the bot:
+// Who is looking at the web app. Team only, same rule as the bot:
 //   1. The page (inside LINE, via LIFF) gets a LINE ID token for the user.
 //   2. We ask LINE to verify it for our LINE Login channel (same provider as the bot,
 //      so the user id is the same one the bot sees in the group).
@@ -7,6 +7,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+// The cookie keeps its first name so nobody is signed out by an update. It is never shown to people.
 export const COOKIE = 'dekbiz_board';
 const DAY = 86400_000;
 
@@ -44,10 +45,10 @@ export class BoardAuth {
 
   /** ID token from LIFF -> { cookie, member } or throws with a status and a message. */
   async login(idToken) {
-    if (!this.ready) throw err(503, 'The board sign-in (LINE Login) is not set up yet');
+    if (!this.ready) throw err(503, 'The web app\'s sign-in (LINE Login) is not set up yet');
     if (!idToken) throw err(400, 'No token from LINE');
     const claims = await this.verifyToken(idToken);
-    if (!(await this.stillIn(claims?.sub))) throw err(403, 'This board is only for people in the DekBiz team group');
+    if (!(await this.stillIn(claims?.sub))) throw err(403, 'This web app is only for people in the team\'s LINE group');
     const name = (await this.members.byUid(claims.sub))?.name || claims.name || 'team';
     const cookie = this.sign({ uid: claims.sub, name, exp: this.now() + this.ttl });
     return { cookie, member: { name } };
@@ -91,7 +92,7 @@ async function verifyWithLine(idToken, channelId) {
     body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok || !body.sub) throw err(401, 'LINE could not confirm who you are. Open the board again.');
+  if (!r.ok || !body.sub) throw err(401, 'LINE could not confirm who you are. Open the web app again from LINE.');
   return body;
 }
 

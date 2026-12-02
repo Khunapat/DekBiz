@@ -12,8 +12,9 @@
 
 import { randomBytes } from 'node:crypto';
 import { scanLibrary, parsePost } from './drive.js';
-import { zonedClock, isDayKey, isTime } from './dates.js';
+import { zonedClock, isDayKey, isTime, todayKey } from './dates.js';
 import { withLock } from './lock.js';
+import { assignColors, normalizeColor, nextColor } from './colors.js';
 
 export const PLATFORMS = ['youtube', 'tiktok', 'instagram', 'facebook'];
 export const PLATFORM_NAME = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
@@ -34,12 +35,31 @@ export class Library {
 
   clock() { return zonedClock(this.tz, this.now()); }
   stamp() { return this.now().toISOString(); }
+  /** The team's local day ('YYYY-MM-DD') of a UTC time stamp. */
+  dayOf(iso) { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : todayKey(this.tz, d); }
 
   // ---- reading ---------------------------------------------------------------
   async channels() {
-    return (await this.db.all('Channels')).filter((c) => c.id).map((c) => ({
+    const rows = (await this.db.all('Channels')).filter((c) => c.id);
+    // A channel with no colour in the Sheet yet still shows one (the next free palette
+    // colour, in Sheet order); ensureColors() writes it down so it never changes.
+    const colors = assignColors(rows);
+    return rows.map((c) => ({
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
+      color: colors.get(c.id),
     })).sort((a, b) => natural(a.name, b.name));
+  }
+  /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
+  async ensureColors() {
+    const rows = (await this.db.all('Channels', { fresh: true })).filter((c) => c.id);
+    const colors = assignColors(rows);
+    let n = 0;
+    for (const c of rows) {
+      if (normalizeColor(c.color)) continue;
+      await this.db.update('Channels', 'id', c.id, { color: colors.get(c.id) });
+      n++;
+    }
+    return n;
   }
   async channel(id) { return (await this.channels()).find((c) => c.id === id) || null; }
   async channelByName(name) {
@@ -62,7 +82,12 @@ export class Library {
     const haveCh = new Map((await this.db.all('Channels')).map((c) => [c.id, c]));
     const newCh = channels.filter((c) => !haveCh.has(c.id));
     if (newCh.length) {
-      await this.db.insert('Channels', newCh.map((c) => ({ id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp })));
+      const used = [...assignColors([...haveCh.values()].filter((c) => c.id)).values()];
+      await this.db.insert('Channels', newCh.map((c) => {
+        const color = nextColor(used);
+        used.push(color);
+        return { id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp, color };
+      }));
     }
     for (const c of channels) {
       const had = haveCh.get(c.id);
@@ -214,13 +239,46 @@ export class Library {
     return (await this.videos()).filter((v) => v.status === 'approved' && (v.plan_date < day || (v.plan_date === day && v.plan_time <= time)));
   }
 
-  /** Take a video for uploading (only one worker wins). */
-  claim(id) {
-    return this.change(id, (v) => (['approved', 'partial', 'failed'].includes(v.status) ? { status: 'uploading' } : v.status));
+  /**
+   * Take a video for uploading (only one worker wins). Inside one running copy of
+   * the bot the lock in change() decides. In the rare moment two copies run at once
+   * (a new revision starting while the old one finishes), both could write
+   * 'uploading': so we wait a moment, read the row again, and only the copy whose
+   * own time stamp is still there goes on.
+   */
+  async claim(id) {
+    const r = await this.change(id, (v) => (['approved', 'partial', 'failed'].includes(v.status) ? { status: 'uploading' } : v.status));
+    if (!r.ok) return r;
+    const pause = this.cfg.claimPauseMs ?? 0;
+    if (pause > 0) {
+      await new Promise((done) => setTimeout(done, pause));
+      const again = (await this.db.all('Videos', { fresh: true })).find((v) => v.id === id);
+      if (!again || again.status !== 'uploading' || again.updated !== r.video.updated) return { ok: false, why: 'uploading', video: again || r.video };
+    }
+    return r;
+  }
+
+  /** Work out a video's status again from its upload rows (after a person confirmed a post by hand). */
+  async settle(id) {
+    const v = await this.video(id);
+    if (!v) return null;
+    const ch = await this.channel(v.channel_id);
+    const wanted = (ch?.platformList || []);
+    const ups = await this.uploads(id);
+    const ok = wanted.filter((p) => ups.some((u) => u.platform === p && u.status === 'posted')).length;
+    const status = wanted.length && ok === wanted.length ? 'posted' : ok ? 'partial' : 'failed';
+    return this.db.update('Videos', 'id', id, { status, updated: this.stamp() });
   }
 
   // ---- channel settings ------------------------------------------------------
-  async updateChannel(id, patch) { return this.db.update('Channels', 'id', id, { ...patch, updated: this.stamp() }); }
+  async updateChannel(id, patch) {
+    const next = { ...patch };
+    if ('color' in next) {
+      next.color = normalizeColor(next.color);
+      if (!next.color) delete next.color; // not a colour: keep the old one
+    }
+    return this.db.update('Channels', 'id', id, { ...next, updated: this.stamp() });
+  }
   async togglePlatform(id, platform) {
     if (!PLATFORMS.includes(platform)) return null;
     return this.db.update('Channels', 'id', id, (c) => {

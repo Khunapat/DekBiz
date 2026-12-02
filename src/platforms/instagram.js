@@ -17,6 +17,7 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
   const c = cfg.platforms.instagram;
   const V = cfg.platforms.graphVersion;
   const G = `https://graph.facebook.com/${V}`;
+  const app = cfg.botName;
 
   return {
     id: 'instagram',
@@ -45,9 +46,15 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
         };
       });
       if (!list.length) {
-        throw new PlatformError('No Instagram account found. The Instagram account must be Professional (Business or Creator) and linked to a Facebook Page you manage, and you must allow DekBiz to use both the Page and the Instagram account when signing in.');
+        throw new PlatformError('No Instagram account found. The Instagram account must be Professional (Business or Creator) and linked to a Facebook Page you manage, and you must allow ' + app + ' to use both the Page and the Instagram account when signing in.');
       }
       return list.length === 1 ? list[0] : { choices: list };
+    },
+
+    /** Does the saved sign-in still work? Reads the account's id (nothing is posted). */
+    async check({ token }) {
+      if (!token.ig_user_id) throw new PlatformError('Instagram must be connected again (it now signs in with Facebook)', { status: 401 });
+      await call(fetch, `${G}/${token.ig_user_id}?${new URLSearchParams({ fields: 'id', access_token: token.access_token })}`).catch((err) => { throw metaAuth(err, 'Instagram'); });
     },
 
     async upload({ token, video, file }) {
@@ -71,7 +78,7 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${box.id}?${new URLSearchParams({ fields: 'status_code,status', access_token: at })}`);
         if (s.status_code === 'FINISHED') return true;
-        if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new PlatformError(`Instagram could not process the video: ${s.status || s.status_code}`);
+        if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new PlatformError(`Instagram could not process the video: ${s.status || s.status_code}`, { status: 422 });
         return undefined;
       }, { everyMs: 8000, timeoutMs: 10 * 60_000, wait });
       const { data: pub } = await call(fetch, `${G}/${ig}/media_publish`, { method: 'POST', form: { creation_id: box.id, access_token: at } });
@@ -83,4 +90,14 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
       return { url, remoteId: pub.id, privacy: 'public', note: '' };
     },
   };
+}
+
+/** Meta answers a dead token with HTTP 400 and an OAuthException (code 190): say so clearly. */
+export function metaAuth(err, name) {
+  const code = Number(err?.body?.error?.code);
+  const type = String(err?.body?.error?.type || '');
+  if (code === 190 || code === 102 || /OAuthException/i.test(type) && /token|session|expired|authoriz/i.test(String(err?.message))) {
+    return new PlatformError(`${name} access was removed or expired: connect the account again`, { status: 401 });
+  }
+  return err;
 }

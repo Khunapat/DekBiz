@@ -1,112 +1,917 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ui="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DekBiz board</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>%NAME%</title>
+<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>try{var u=(/[?&]ui=(dark|light)(&|$)/.exec(location.search)||[])[1]||localStorage.getItem('app-ui');if(u==='dark'||u==='light')document.documentElement.setAttribute('data-ui',u)}catch(e){}</script>
 <style>
-:root { --bg:#0C1112; --panel:#141B1D; --panel2:#1A2326; --line:#232E31; --ink:#E7EFED; --muted:#8C9A98; --accent:#8FD9C6; --ok:#78D18F; --bad:#F07560; --warn:#E8B14A; color-scheme: dark; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { padding: 16px; background: linear-gradient(135deg,#9FE3D1,#5FBFA9); color: #0C1715; }
-header h1 { margin: 0; font-size: 20px; } header p { margin: 2px 0 0; font-size: 13px; opacity: .8; }
-nav { display: flex; gap: 6px; padding: 10px 16px; position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); overflow-x: auto; }
-nav button { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 20px; padding: 7px 14px; font: inherit; font-weight: 600; white-space: nowrap; }
-nav button.on { background: var(--accent); color: #0C1715; border-color: var(--accent); }
-main { padding: 16px; max-width: 760px; margin: auto; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
-.row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.muted { color: var(--muted); font-size: 13px; }
-.chip { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 20px; background: var(--panel2); color: var(--muted); margin: 2px 4px 2px 0; }
-.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.warn { color: var(--warn); } .chip.acc { color: var(--accent); }
-label.tog { display: inline-flex; gap: 6px; align-items: center; margin: 4px 12px 4px 0; }
-input[type=time] { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px; font: inherit; }
-a { color: var(--accent); }
-.empty { text-align: center; color: var(--muted); padding: 30px 0; }
-#msg { padding: 12px 16px; color: var(--warn); }
+/* The whole web app is this one file: no build step. The system's own chrome is neutral
+   (dark ink on cream); colour belongs to the channels and comes in through --c. */
+:root,:root[data-ui="light"]{--bg:#FDFCF4;--panel:#fff;--panel-2:#F4F5EE;--ink:#1F2A1D;--muted:#5F6B5B;--line:#DFE4D8;
+  --accent:#1F2A1D;--accent-soft:#ECEEE4;--on-accent:#FDFCF4;--hero-a:#1F2A1D;--hero-b:#3B4738;--on-hero:#FDFCF4;
+  --todo:#8E9A8B;--blocked:#C8462F;--done:#2F8F3A;--warn:#B7791F;--blocked-soft:#F8E4DE;--warn-soft:#FBF0D9;--done-soft:#E2F0DF;
+  --stripe:rgba(31,42,29,.09);--r:16px;--shadow:0 1px 2px rgba(31,42,29,.05),0 4px 14px rgba(31,42,29,.04);
+  --font:"Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:light}
+:root[data-ui="dark"]{--bg:#10140F;--panel:#181D17;--panel-2:#20261F;--ink:#ECEFE6;--muted:#A3AD9F;--line:#2C342B;
+  --accent:#ECEFE6;--accent-soft:#2A3128;--on-accent:#10140F;--hero-a:#2E372C;--hero-b:#222A20;--on-hero:#FDFCF4;
+  --todo:#71836E;--blocked:#F07A60;--done:#7BD08A;--warn:#E8B14A;--blocked-soft:#3A201B;--warn-soft:#382D15;--done-soft:#1A3322;
+  --stripe:rgba(232,242,228,.10);--shadow:none;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+h1,h2,h3{font-weight:800;margin:0;text-wrap:balance}
+p{margin:0}
+a{color:inherit}
+b{font-weight:700}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.ic{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:14px;height:14px}
+.muted{color:var(--muted)}
+.small{font-size:12.5px}
+[hidden]{display:none !important}
+
+/* shell */
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;gap:22px}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);padding:0 6px;min-width:0}
+.logo svg{width:28px;height:28px;flex:none}
+.logo b{font-size:20px;font-weight:800;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);padding:0 12px;margin-bottom:-14px}
+.nav{display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;color:var(--muted);font-weight:500;text-decoration:none;transition:color .25s ease;min-width:0}
+.nav a span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav a:hover{color:var(--ink)}
+.nav a.on{color:var(--ink);font-weight:700;background:linear-gradient(90deg,var(--accent) 0 3px,var(--accent-soft) 3px)}
+.nav a.ch.on{background:linear-gradient(90deg,var(--c) 0 3px,color-mix(in srgb,var(--c) 13%,var(--panel)) 3px)}
+.nav .badge{margin-left:auto;min-width:22px;padding:1px 6px;border-radius:999px;background:var(--blocked);color:#fff;font-size:11px;font-weight:600;text-align:center}
+.nav .sep{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);padding:16px 12px 6px}
+.nav .dot{width:18px;display:grid;place-items:center;flex:none}
+.nav .dot i{width:11px;height:11px;border-radius:50%;background:var(--c)}
+.side-foot{margin-top:auto;font-size:12px;color:var(--muted);padding:0 12px}
+.main{min-width:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:12px;padding:16px 28px}
+.search{position:relative;flex:1;max-width:420px;display:flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2);color:var(--muted)}
+.search input{border:0;background:none;outline:none;width:100%;min-width:0;color:var(--ink)}
+.pick-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 10px 28px rgba(0,0,0,.18);display:grid}
+.pick-list a{display:grid;gap:1px;padding:8px 10px;border-radius:8px;text-decoration:none;color:var(--ink);font-size:14px}
+.pick-list a:hover,.pick-list a:focus{background:var(--accent-soft)}
+.pick-list a small{color:var(--muted);font-size:12px}
+.spacer{flex:1}
+.icon-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--panel-2);display:grid;place-items:center;cursor:pointer;flex:none;padding:0}
+.icon-btn:hover{border-color:var(--accent)}
+.icon-btn[disabled]{opacity:.35;cursor:default}
+a.icon-btn{text-decoration:none}
+.me{display:flex;align-items:center;gap:10px;min-width:0}
+.me .who{display:grid;line-height:1.25;min-width:0}
+.me .who b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me .who span{font-size:12px;color:var(--muted);white-space:nowrap}
+.avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;flex:none;background:var(--accent-soft);border:1px solid var(--line);color:var(--ink)}
+.content{padding:24px 28px 56px;display:grid;gap:20px;align-content:start;min-width:0}
+.view{display:grid;gap:20px;min-width:0}
+.view.enter{animation:enter .14s ease-out}
+@keyframes enter{from{opacity:.35;transform:translateY(4px)}}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.page-head h1{font-size:30px;letter-spacing:-.02em;overflow-wrap:anywhere}
+.page-head p{color:var(--muted);margin-top:4px}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:9px 18px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer;text-decoration:none;color:var(--ink);white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.btn.danger{color:var(--blocked);border-color:color-mix(in srgb,var(--blocked) 55%,var(--line));background:transparent}
+.btn.sm{padding:6px 12px;font-size:13px}
+.btn[disabled]{opacity:.5;cursor:default}
+
+/* cards */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;display:grid;gap:14px;box-shadow:var(--shadow);min-width:0;align-content:start}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.card-head h2{font-size:17px}
+.card-head .meta{font-size:12.5px;color:var(--muted)}
+.empty{font-size:13.5px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.span2{grid-column:span 2}.span4{grid-column:1/-1}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;display:flex;flex-direction:column;gap:6px;min-height:150px;box-shadow:var(--shadow);min-width:0;position:relative;overflow:hidden;text-decoration:none;color:var(--ink);transition:transform .25s cubic-bezier(.2,.7,.2,1)}
+a.kpi:hover{transform:translateY(-3px)}
+.kpi .label{font-size:15px;font-weight:500}
+.kpi .value{font-size:44px;font-weight:800;line-height:1.05}
+.kpi .hint{font-size:12px;color:var(--muted);margin-top:auto}
+.kpi.hero{background:linear-gradient(140deg,var(--hero-a),var(--hero-b));color:var(--on-hero);border-color:transparent}
+.kpi.hero .hint{color:var(--on-hero);opacity:.8}
+.kpi.hero::after{content:"";position:absolute;right:-26px;bottom:-26px;width:96px;height:96px;background:var(--on-hero);opacity:.09;clip-path:polygon(0 0,62% 0,100% 38%,100% 100%,0 100%)}
+.kpi.alert .value{color:var(--blocked)}
+
+/* tags */
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;border:1px solid transparent}
+.tag.todo{background:var(--panel-2);color:var(--muted);border-color:var(--line)}
+.tag.doing{background:var(--accent-soft);color:var(--ink);border-color:var(--line)}
+.tag.blocked{background:var(--blocked-soft);color:color-mix(in srgb,var(--blocked) 80%,var(--ink))}
+.tag.done{background:var(--done-soft);color:color-mix(in srgb,var(--done) 75%,var(--ink))}
+.tag.warn{background:var(--warn-soft);color:color-mix(in srgb,var(--warn) 70%,var(--ink))}
+.btag{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;
+  background:color-mix(in srgb,var(--c) 15%,var(--panel));border:1px solid color-mix(in srgb,var(--c) 50%,var(--panel));color:var(--ink);text-decoration:none}
+.btag::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c);flex:none}
+.sdot{width:8px;height:8px;border-radius:50%;background:var(--todo);flex:none;display:inline-block}
+.sdot.ok{background:var(--done)}.sdot.expiring{background:var(--warn)}.sdot.broken,.sdot.expired{background:var(--blocked)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel-2);white-space:nowrap}
+.tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* notes */
+.note{border:1px solid var(--line);background:var(--accent-soft);border-radius:12px;padding:10px 14px;font-size:13.5px}
+.note.warn{background:var(--warn-soft)}
+.note.bad{background:var(--blocked-soft)}
+
+/* lists */
+.list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.li{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 8px;border-radius:12px;text-decoration:none;color:var(--ink);margin:0 -8px}
+a.li{transition:background .2s ease}
+a.li:hover{background:var(--panel-2)}
+.li .ico{width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,var(--c,var(--todo)) 15%,var(--panel));border:1px solid color-mix(in srgb,var(--c,var(--todo)) 40%,var(--panel));display:grid;place-items:center;font-size:12px;font-weight:800}
+.li .ico i{width:10px;height:10px;border-radius:50%;background:var(--c,var(--todo))}
+.li .t{font-size:14px;font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.li .d{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.li .r{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.risk{display:grid;grid-template-columns:4px minmax(0,1fr) auto;gap:12px;align-items:center;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);overflow:hidden;padding-right:10px;text-decoration:none;color:var(--ink)}
+.risk::before{content:"";align-self:stretch;background:var(--warn)}
+.risk.error::before{background:var(--blocked)}
+.risk span{padding:9px 0;font-size:13.5px;overflow-wrap:anywhere}
+a.risk:hover{border-color:var(--accent)}
+
+/* channel cards */
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.chc{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;text-decoration:none;color:var(--ink);min-width:0;transition:transform .25s cubic-bezier(.2,.7,.2,1),border-color .25s ease}
+.chc:hover{transform:translateY(-3px);border-color:var(--c)}
+.band{background:var(--c);color:var(--on-c);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.band b{font-size:17px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.band span{font-size:12.5px;font-weight:600;opacity:.92;white-space:nowrap}
+.chc.off .band{background:color-mix(in srgb,var(--c) 45%,var(--panel-2))}
+.chc-body{padding:14px 20px 16px;display:grid;gap:12px}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;font-size:13.5px;margin:0}
+.facts dt{color:var(--muted);font-size:12.5px;padding-top:1px;white-space:nowrap}
+.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.facts dd .l2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;color:var(--muted);font-size:12.5px;margin-top:2px}
+.ch-hero{background:var(--c);color:var(--on-c);border-radius:var(--r);padding:18px 22px;display:flex;gap:18px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;position:relative;overflow:hidden}
+.ch-hero::after{content:"";position:absolute;right:-30px;bottom:-30px;width:120px;height:120px;background:var(--on-c);opacity:.09;clip-path:polygon(0 0,62% 0,100% 38%,100% 100%,0 100%)}
+.ch-hero h1{font-size:30px;letter-spacing:-.02em;overflow-wrap:anywhere}
+.ch-hero p{opacity:.92;margin-top:4px}
+.ch-stats{display:flex;gap:10px;flex-wrap:wrap;position:relative;z-index:1}
+.ch-stat{background:color-mix(in srgb,var(--on-c) 14%,transparent);border-radius:12px;padding:8px 14px;min-width:92px}
+.ch-stat b{display:block;font-size:22px;font-weight:800;line-height:1.15}
+.ch-stat span{font-size:12px;font-weight:600;opacity:.92}
+
+/* segmented switch, filters, fields */
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg a{padding:6px 14px;border-radius:999px;font-size:13.5px;font-weight:500;color:var(--muted);text-decoration:none;white-space:nowrap}
+.seg a.on{background:var(--accent);color:var(--on-accent);font-weight:700}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.filters select,.filters input{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:7px 12px;font-size:13.5px;min-width:0}
+.filters input[type=search]{flex:1;min-width:150px;max-width:280px}
+select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-right:32px !important;background-repeat:no-repeat !important;background-position:right 10px center !important;background-size:16px 16px !important;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235F6B5B' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important}
+:root[data-ui="dark"] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A3AD9F' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important}
+.field{display:grid;gap:5px;min-width:0}
+.field label{font-size:12.5px;font-weight:500;color:var(--muted)}
+.field input,.field select,.field textarea{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;width:100%}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fields .full{grid-column:1/-1}
+
+/* settings rows */
+.set{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 14px;align-items:center;padding:12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line)}
+.set .t{font-size:14px;font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.set .d{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
+.switch{position:relative;display:inline-flex;align-items:center;gap:10px;cursor:pointer;min-height:40px}
+.switch input{position:absolute;opacity:0;width:44px;height:26px;margin:0;cursor:pointer}
+.switch i{width:44px;height:26px;border-radius:999px;background:var(--panel);border:1px solid var(--line);position:relative;flex:none;transition:background .2s ease}
+.switch i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--todo);transition:transform .2s ease,background .2s ease}
+.switch input:checked+i{background:var(--c,var(--accent));border-color:var(--c,var(--accent))}
+.switch input:checked+i::after{transform:translateX(18px);background:var(--on-c,var(--on-accent))}
+.switch input:focus-visible+i{outline:2px solid var(--accent);outline-offset:2px}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.swatch{width:40px;height:40px;border-radius:50%;border:0;background:none;padding:6px;cursor:pointer;position:relative}
+.swatch i{display:block;width:28px;height:28px;border-radius:50%;background:var(--c)}
+.swatch.on i{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--c)}
+.custom-color{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.custom-color input{width:40px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);cursor:pointer}
+
+/* video page */
+.vgrid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:16px;align-items:start}
+.player{padding:10px;position:sticky;top:16px}
+.player video,.player .nov{width:100%;aspect-ratio:9/16;max-height:72vh;border-radius:10px;background:#0c0f0b;display:block;object-fit:contain}
+.player .nov{display:grid;place-items:center;color:#cfd4c8;font-size:13.5px;text-align:center;padding:20px}
+.vside{display:grid;gap:16px;min-width:0}
+.vtitle{font-size:24px;letter-spacing:-.02em;overflow-wrap:anywhere}
+.cband{border-radius:var(--r) var(--r) 0 0;margin:-18px -20px 0;padding:10px 20px}
+.plat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line)}
+.plat .t{font-size:14px;font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.plat .d{grid-column:1/-1;font-size:13px;overflow-wrap:anywhere}
+.plat .raw{grid-column:1/-1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.posttext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+
+/* activity */
+.table-wrap{overflow-x:auto;margin:0 -8px}
+.otable{width:100%;border-collapse:collapse}
+.otable th{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;padding:8px}
+.otable td{font-size:13.5px;padding:10px 8px;border-top:1px solid var(--line);vertical-align:top}
+.otable tr:hover td{background:var(--panel-2)}
+.otable td.when{white-space:nowrap;color:var(--muted);font-size:12.5px}
+.otable td.what{min-width:260px;overflow-wrap:anywhere}
+.otable td.what small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.day-h{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.cmd{font-weight:700;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:1px 7px;font-size:13.5px;white-space:nowrap}
+
+/* dialog, toast */
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(5,10,10,.55);padding:6vh 16px;overflow-y:auto;display:grid;justify-items:center;align-content:start;animation:fade .14s linear}
+@keyframes fade{from{opacity:0}}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:18px;width:min(520px,100%);padding:22px;display:grid;gap:14px;animation:pop .18s cubic-bezier(.2,.7,.2,1)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}}
+.modal h2{font-size:20px}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.opt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;padding:9px 12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);cursor:pointer;min-height:44px}
+.opt:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:20px;font-size:13.5px;max-width:min(560px,calc(100vw - 32px));text-align:center}
+.gate{min-height:60vh;display:grid;place-items:center}
+.gate .card{max-width:440px;text-align:center;justify-items:center;padding:28px}
+.gate svg.big{width:44px;height:44px}
+
+@media (max-width:1180px){
+  .kpis,.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .span2{grid-column:1/-1}
+}
+@media (max-width:860px){
+  .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+  .side{position:sticky;top:0;z-index:20;height:auto;overflow:visible;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px 8px;gap:8px}
+  .nav-label,.side-foot{display:none}
+  .nav{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px;margin:0 -16px;padding:0 16px}
+  .nav::-webkit-scrollbar{display:none}
+  .nav a{flex:none;min-height:40px;padding:8px 12px}
+  .nav a.on,.nav a.ch.on{background:var(--accent-soft)}
+  .nav a.ch.on{background:color-mix(in srgb,var(--c) 16%,var(--panel))}
+  .nav .sep{width:1px;background:var(--line);flex:none;margin:8px 4px;padding:0;font-size:0}
+  .topbar{padding:12px 16px}
+  .spacer{display:none}
+  .search{max-width:none}
+  .me .who{display:none}
+  .content{padding:18px 16px 40px}
+  .btn,.seg a,.filters select,.filters input{min-height:40px}
+  .seg a{display:inline-flex;align-items:center}
+  input,select,textarea{font-size:16px !important}
+  .vgrid{grid-template-columns:minmax(0,1fr)}
+  .player{position:static;max-width:300px;justify-self:center;width:100%}
+  .player video,.player .nov{max-height:52vh}
+  .overlay{padding:10px}
+  .modal{max-height:calc(100dvh - 20px);overflow-y:auto}
+}
+@media (max-width:700px){
+  .otable thead{display:none}
+  .otable,.otable tbody,.otable tr,.otable td{display:block;width:100%}
+  .otable tr{border-top:1px solid var(--line);padding:10px 8px;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+  .otable td{border:0;padding:0;width:auto}
+  .otable td.what{flex-basis:100%;min-width:0}
+  .otable td:empty{display:none}
+}
+@media (max-width:560px){
+  .page-head h1,.ch-hero h1{font-size:24px}
+  .kpis{gap:10px}
+  .kpi{min-height:120px;padding:14px}
+  .kpi .value{font-size:34px}
+  .card{padding:16px 14px}
+  .cband{margin:-16px -14px 0;padding:10px 14px}
+  .ch-grid{grid-template-columns:minmax(0,1fr)}
+  .nav a:not(.on):not(.ch) span.t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .nav .badge{display:none}
+  .fields{grid-template-columns:minmax(0,1fr)}
+  .li{grid-template-columns:34px minmax(0,1fr)}
+  .li .r{grid-column:2;justify-content:flex-start}
+  .set{grid-template-columns:minmax(0,1fr)}
+  .ch-hero{padding:16px}
+  .ch-stat{min-width:0;flex:1}
+  .vtitle{font-size:20px}
+}
+@media (hover:none){.chc:hover,a.kpi:hover{transform:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none !important;animation:none !important}}
+/* a page in a background tab does not run animations: never leave it half faded */
+html.bg *,html.bg *::before,html.bg *::after{animation:none !important}
 </style>
 </head>
 <body>
-<header><h1>DekBiz</h1><p id="who">Publishing board</p></header>
-<nav id="tabs"></nav>
-<div id="msg"></div>
-<main id="view"><p class="empty">Loading…</p></main>
-<script>
-const CFG = window.DEKBIZ || {};
-const NAMES = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
-const STATUS = { queued: ['In the queue', ''], proposed: ['Waiting for OK', 'warn'], approved: ['Approved', 'ok'], uploading: ['Uploading', 'acc'], posted: ['Posted', 'ok'], partial: ['Partly posted', 'warn'], failed: ['Failed', 'bad'], rejected: ['Rejected', 'bad'], missing: ['Not in Drive', 'bad'] };
-const TABS = [['today', 'Today'], ['queue', 'Queue'], ['channels', 'Channels'], ['posted', 'Posted']];
-let state = null; let tab = 'today';
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const chip = (text, k = '') => `<span class="chip ${k}">${esc(text)}</span>`;
-const status = (s) => chip(...(STATUS[s] || [s]));
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.8M12 17h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.8 6.8 0 0 0 9.7 9.7z"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h14l-3-3M20 16H6l3 3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M3 10h11a5 5 0 0 1 0 10h-3"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+</svg>
 
+<div class="app" id="app">
+  <aside class="side">
+    <a class="logo" href="/board" data-link><!--LOGO--><b>%NAME%</b></a>
+    <div class="nav-label">Menu</div>
+    <nav class="nav" id="nav" aria-label="Menu"></nav>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <label class="search" id="search" hidden><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="q" type="search" placeholder="Find a video" autocomplete="off" aria-label="Find a video">
+        <div class="pick-list" id="q-list" hidden></div>
+      </label>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="theme-btn" type="button" data-act="theme" aria-label="Switch between light and dark"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      <div class="me" id="me"></div>
+    </header>
+    <main class="content"><div class="view" id="view"><p class="empty">Loading…</p></div></main>
+  </div>
+</div>
+<div id="layer"></div>
+
+<script>
+'use strict';
+const APP = window.APP || {};
+const P = APP.platforms || { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
+const BASE = '/board';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (n, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+let S = null;          // everything from /api/board/state
+let D = null;          // the open video, from /api/board/video/:id
+let PREVIEW = APP.preview || null;   // opened from a signed link in LINE, not signed in
+let AF = { channel: '', kind: '', level: '', from: '', to: '', q: '', limit: 300 };   // Activity filters
+let AROWS = null;      // Activity rows
+let STATUS = null;     // Help page status
+let fastUntil = 0;     // check for news often until then (an upload is running)
+let TODAY = ''; let TZ;
+
+// ---- small helpers -----------------------------------------------------------------
 async function api(path, body) {
-  const r = await fetch('/api/board/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' } : { credentials: 'same-origin' });
+  const r = await fetch('/api/board/' + path, body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }
+    : { credentials: 'same-origin' });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: r.status });
   return data;
 }
-
-async function signIn() {
-  if (!CFG.liffId || !window.liff) throw new Error(`Open this board from LINE (@${CFG.botName || 'DekBiz'} board).`);
-  await liff.init({ liffId: CFG.liffId });
-  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
-  await api('login', { idToken: liff.getIDToken() });
+let toastTimer = 0;
+function toast(text) {
+  $('#toast')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="toast" id="toast" role="status">${esc(text)}</div>`);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast')?.remove(), 4200);
 }
-
-async function load() {
-  try { state = await api('state'); } catch (e) {
-    if (e.status !== 401) throw e;
-    await signIn(); state = await api('state');
-  }
-  $('#who').textContent = `Signed in as ${state.me.name}`;
-  render();
+function lum(hex) { const n = parseInt(hex.slice(1), 16); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(n >> 16 & 255) + 0.7152 * f(n >> 8 & 255) + 0.0722 * f(n & 255); }
+const okHex = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : '#55606E');
+/** Inline style that hands a channel's colour to the CSS, with a readable text colour for on top of it. */
+function cv(color) { const c = okHex(color); const L = lum(c); return `--c:${c};--on-c:${(1.02 / (L + 0.05)) >= ((L + 0.05) / 0.07) ? '#FDFCF4' : '#1F2A1D'}`; }
+const dayDate = (k) => new Date(k + 'T00:00:00Z');
+function fmtDay(k) {
+  if (!k) return '';
+  const d = Math.round((dayDate(k) - dayDate(TODAY)) / 864e5);
+  if (d === 0) return 'Today'; if (d === 1) return 'Tomorrow'; if (d === -1) return 'Yesterday';
+  return dayDate(k).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
+function fmtTime(iso, withDay = true) {
+  const d = new Date(iso); if (!iso || isNaN(d)) return '';
+  const o = { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: TZ };
+  try { return d.toLocaleString('en-GB', withDay ? { day: 'numeric', month: 'short', ...o } : o); } catch { return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+}
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+const VSTATUS = { queued: ['In the queue', 'todo'], proposed: ['Waiting for OK', 'warn'], approved: ['Approved', 'doing'], uploading: ['Posting now…', 'doing'], posted: ['Posted', 'done'], partial: ['Partly posted', 'warn'], failed: ['Not posted', 'blocked'], rejected: ['Rejected', 'todo'], missing: ['Gone from Drive', 'todo'] };
+const USTATUS = { posted: ['Posted', 'done'], failed: ['Failed', 'blocked'], skipped: ['Skipped', 'todo'], unconfirmed: ['Check the account', 'warn'], sending: ['Sending…', 'doing'] };
+const LEVEL = { info: ['Info', 'todo'], warning: ['Warning', 'warn'], error: ['Error', 'blocked'] };
+const tag = (pair, fallback) => { const [t, k] = pair || [fallback, 'todo']; return `<span class="tag ${k}">${esc(t)}</span>`; };
+const vtag = (s) => tag(VSTATUS[s], s);
+const chById = (id) => S?.channels.find((c) => c.id === id);
+const chByName = (n) => S?.channels.find((c) => c.name === n);
+const btag = (name, color, href) => (href ? `<a class="btag" data-link href="${esc(href)}" style="${cv(color)}">${esc(name)}</a>` : `<span class="btag" style="${cv(color)}">${esc(name)}</span>`);
+const vTitle = (v) => v.title || v.episode || 'Untitled';
+/** The newest upload row per platform for one video. */
+function latestUploads(list) { const m = new Map(); for (const u of list) m.set(u.platform, u); return m; }
+const upsOf = (id) => latestUploads(S.uploads.filter((u) => u.video_id === id));
 
-function render() {
-  $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
-  const v = state.videos;
-  const ups = (id) => state.uploads.filter((u) => u.video_id === id);
-  const videoCard = (x) => `<div class="card"><div class="row"><b>${esc(x.title || x.episode)}</b>${status(x.status)}</div>
-    <div class="muted">${esc(x.channel)}${x.series ? ' · ' + esc(x.series) : ''} · ${esc(x.episode)}${x.plan_date ? ` · ${esc(x.plan_date)} ${esc(x.plan_time)}` : ''}${x.decided_by ? ' · by ' + esc(x.decided_by) : ''}</div>
-    ${ups(x.id).map((u) => `${chip(NAMES[u.platform] + ': ' + u.status, u.status === 'posted' ? 'ok' : u.status === 'failed' ? 'bad' : 'warn')}${u.url ? ` <a href="${esc(u.url)}" target="_blank" rel="noopener">open</a>` : ''}`).join(' ')}
-    ${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</div>`;
-  let html = '';
-  if (tab === 'today') {
-    const list = v.filter((x) => x.plan_date === state.today && x.status !== 'queued');
-    html = list.length ? list.map(videoCard).join('') : '<p class="empty">Nothing planned today.</p>';
-    html += '<p class="muted">Approve or reject on the card in the LINE group.</p>';
-  } else if (tab === 'queue') {
-    html = state.channels.map((c) => {
-      const q = v.filter((x) => x.channel === c.name && x.status === 'queued');
-      return `<div class="card"><div class="row"><b>${esc(c.name)}</b>${chip(q.length + ' waiting', 'acc')}</div>
-        ${q.slice(0, 20).map((x, i) => `<div class="muted">${i + 1}. ${esc(x.series ? x.series + ' · ' : '')}${esc(x.title || x.episode)}</div>`).join('') || '<div class="muted">Nothing waiting in Drive.</div>'}</div>`;
-    }).join('') || '<p class="empty">No channels yet.</p>';
-  } else if (tab === 'channels') {
-    html = state.channels.map((c) => `<div class="card" data-ch="${esc(c.id)}"><div class="row"><b>${esc(c.name)}</b>
-        <label class="tog"><input type="checkbox" data-k="active" ${c.active ? 'checked' : ''}> active</label></div>
-      <div>${Object.keys(NAMES).map((p) => `<label class="tog"><input type="checkbox" data-p="${p}" ${c.platforms.includes(p) ? 'checked' : ''}> ${NAMES[p]}
-        ${c.connected[p] ? chip(c.connected[p], 'ok') : c.platforms.includes(p) ? chip('not connected', 'warn') : ''}</label>`).join('')}</div>
-      <div class="row" style="justify-content:flex-start"><span class="muted">Posts at</span><input type="time" step="3600" data-k="time" value="${esc(c.time)}"></div>
-      <div class="muted">${c.queued} waiting in Drive. Connect accounts in LINE: @${esc(CFG.botName || 'DekBiz')} connect</div></div>`).join('') || '<p class="empty">No channels yet. Add folders in Drive.</p>';
+// ---- routing --------------------------------------------------------------------------
+function route() {
+  if (PREVIEW) return { view: 'video', id: PREVIEW.id };
+  const p = location.pathname.replace(/^\/board\/?/, '').split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
+  if (p[0] === 'channel' && p[1]) return { view: 'channel', id: p[1], tab: new URLSearchParams(location.search).get('tab') || 'queue' };
+  if (p[0] === 'video' && p[1]) return { view: 'video', id: p[1] };
+  if (p[0] === 'activity') return { view: 'activity' };
+  if (p[0] === 'help') return { view: 'help' };
+  return { view: 'overview' };
+}
+function go(path, { replace = false, keepScroll = false } = {}) {
+  history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  show({ enter: !keepScroll, top: !keepScroll });
+}
+window.addEventListener('popstate', () => show({ enter: true }));
+
+// ---- frame: menu, top bar ---------------------------------------------------------------
+function frame() {
+  const r = route();
+  const item = (href, icon, label, on, extra = '') => `<a href="${href}" data-link class="${on ? 'on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="t">${label}</span>${extra}</a>`;
+  if (!S) {
+    $('#nav').innerHTML = ''; $('#me').innerHTML = ''; $('#search').hidden = true; $('#side-foot').textContent = '';
   } else {
-    const done = v.filter((x) => ['posted', 'partial', 'failed'].includes(x.status)).reverse();
-    html = done.length ? done.slice(0, 60).map(videoCard).join('') : '<p class="empty">Nothing posted yet.</p>';
+    const att = S.attention.length;
+    $('#nav').innerHTML = item(BASE, 'grid', 'Overview', r.view === 'overview', att ? `<span class="badge" title="Things that need attention">${att}</span>` : '')
+      + item(`${BASE}/activity`, 'pulse', 'Activity', r.view === 'activity')
+      + item(`${BASE}/help`, 'help', 'Help', r.view === 'help')
+      + (S.channels.length ? '<span class="sep">Channels</span>' : '')
+      + S.channels.map((c) => {
+        const on = (r.view === 'channel' && r.id === c.id) || (r.view === 'video' && D?.channel?.id === c.id);
+        return `<a href="${BASE}/channel/${encodeURIComponent(c.id)}" data-link class="ch ${on ? 'on' : ''}" style="${cv(c.color)}"${on ? ' aria-current="page"' : ''}><span class="dot"><i></i></span><span class="t">${esc(c.name)}</span>${c.attention ? `<span class="badge">${c.attention}</span>` : ''}</a>`;
+      }).join('');
+    $('#me').innerHTML = `<span class="avatar" title="${esc(S.me.name)}">${esc(initials(S.me.name))}</span><span class="who"><b>${esc(S.me.name)}</b><span>${esc(fmtDay(S.today))} · ${esc(S.time)}</span></span>`;
+    $('#search').hidden = false;
+    $('#side-foot').textContent = `Updated ${S.time}`;
+    $('#nav a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
-  $('#view').innerHTML = html;
+  $('#theme-btn').innerHTML = ic(document.documentElement.getAttribute('data-ui') === 'dark' ? 'sun' : 'moon');
 }
 
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } });
-document.addEventListener('change', async (e) => {
-  const card = e.target.closest('[data-ch]'); if (!card) return;
-  const id = card.dataset.ch;
-  const platforms = [...card.querySelectorAll('[data-p]')].filter((i) => i.checked).map((i) => i.dataset.p);
-  const body = { id, platforms, active: card.querySelector('[data-k=active]').checked, time: card.querySelector('[data-k=time]').value.slice(0, 2) + ':00' };
-  try { await api('channel', body); $('#msg').textContent = 'Saved ✓'; await load(); } catch (err) { $('#msg').textContent = err.message; }
+function show({ enter = false, top = false } = {}) {
+  const r = route();
+  const el = $('#view');
+  if (r.view === 'video' && (!D || D.video.id !== r.id)) { D = null; loadVideo(r.id); }
+  if (r.view === 'activity' && !AROWS) loadActivity();
+  if (r.view === 'help' && !STATUS && S) loadStatus();
+  frame();
+  el.innerHTML = ({ overview: vOverview, channel: vChannel, video: vVideo, activity: vActivity, help: vHelp }[r.view])(r);
+  document.title = `${titleOf(r)} · ${APP.name || ''}`;
+  if (enter) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
+  if (top) window.scrollTo(0, 0);
+}
+function titleOf(r) {
+  if (r.view === 'channel') return chById(r.id)?.name || 'Channel';
+  if (r.view === 'video') return D ? vTitle(D.video) : 'Video';
+  return { overview: 'Overview', activity: 'Activity', help: 'Help' }[r.view];
+}
+
+// ---- Overview ---------------------------------------------------------------------------
+function videoRow(v, { showChannel = true } = {}) {
+  const c = chById(v.channel_id);
+  const ups = [...upsOf(v.id).values()];
+  const when = v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
+  const bits = [showChannel ? v.channel : '', [v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '), when, v.decided_by ? `${v.status === 'rejected' ? 'rejected' : 'OK'} by ${v.decided_by}` : ''].filter(Boolean);
+  const res = ['posted', 'partial', 'failed'].includes(v.status) ? ups.map((u) => `<span class="chip"><span class="sdot ${u.status === 'posted' ? 'ok' : u.status === 'failed' ? 'broken' : 'expiring'}"></span>${esc(P[u.platform] || u.platform)}</span>`).join('') : '';
+  return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(v.id)}" style="${cv(c?.color)}"><span class="ico"><i></i></span>
+    <span><span class="t">${esc(vTitle(v))}</span><br><span class="d">${esc(bits.join(' · '))}</span></span>
+    <span class="r">${res}${vtag(v.status)}</span></a></li>`;
+}
+function attentionList(items) {
+  return items.map((a) => {
+    const href = a.videoId ? `${BASE}/video/${encodeURIComponent(a.videoId)}` : a.channelId ? `${BASE}/channel/${encodeURIComponent(a.channelId)}${a.platform || /account|sign-in|platform/.test(a.text) ? '?tab=settings' : ''}` : '';
+    return `<a class="risk ${a.level === 'error' ? 'error' : ''}" ${href ? `data-link href="${esc(href)}"` : ''}><span>${esc(a.text)}</span>${href ? ic('chev-r') : ''}</a>`;
+  }).join('');
+}
+function accountChips(c) {
+  const on = c.platforms;
+  if (!on.length) return '<span class="muted small">No platforms chosen yet</span>';
+  return on.map((p) => { const a = c.accounts[p] || {}; return `<span class="chip" title="${esc(a.text || '')}"><span class="sdot ${esc(a.state || '')}"></span>${esc(P[p])}</span>`; }).join('');
+}
+function vOverview() {
+  if (!S) return '<p class="empty">Loading…</p>';
+  const v = S.videos;
+  const today = v.filter((x) => x.plan_date === S.today && x.status !== 'queued' && x.status !== 'rejected');
+  const postedToday = today.filter((x) => x.status === 'posted').length;
+  const waiting = v.filter((x) => x.status === 'proposed');
+  const queued = v.filter((x) => x.status === 'queued').length;
+  const att = S.attention;
+  const soon = v.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status) && x.plan_date >= S.today)
+    .concat(v.filter((x) => x.plan_date === S.today && ['posted', 'partial', 'failed'].includes(x.status)))
+    .sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`)).slice(0, 12);
+  const cards = S.channels.map((c) => {
+    const days = c.queued;
+    return `<a class="chc ${c.active ? '' : 'off'}" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}" style="${cv(c.color)}">
+      <div class="band"><b>${esc(c.name)}</b><span>${c.active ? `daily at ${esc(c.time)}` : 'Paused'}</span></div>
+      <div class="chc-body">
+        <div class="tags">${accountChips(c)}</div>
+        <dl class="facts">
+          <dt>Next post</dt><dd>${c.next ? `${esc(c.next.title)}<span class="l2">${esc(fmtDay(c.next.date))} ${esc(c.next.time)} ${vtag(c.next.status)}</span>` : `<span class="muted">${c.active ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'Paused'}</span>`}</dd>
+          <dt>Waiting</dt><dd>${days ? `${plural(days, 'video')} in Drive` : '<span class="muted">No videos left in Drive</span>'}</dd>
+          <dt>Last post</dt><dd>${c.last ? `${esc(c.last.title)}<span class="l2">${esc(fmtTime(c.last.at))} ${vtag(c.last.status)}</span>` : '<span class="muted">Nothing posted yet</span>'}</dd>
+        </dl>
+        ${c.attention ? `<div class="tags"><span class="tag warn">${plural(c.attention, 'thing')} to look at</span></div>` : ''}
+      </div></a>`;
+  }).join('');
+  return `<div class="page-head"><div><h1>Overview</h1><p>${esc(fmtDay(S.today))}, ${esc(dayDate(S.today).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }))} · every channel at a glance</p></div>
+      <div class="btns"><button class="btn" type="button" data-act="scan">${ic('refresh')}Re-read Drive</button></div></div>
+    <div class="kpis">
+      <div class="kpi hero"><span class="label">Posting today</span><span class="value num">${today.length}</span><span class="hint">${today.length ? `${postedToday} posted so far` : 'Nothing is planned for today'}</span></div>
+      <div class="kpi"><span class="label">Waiting for an OK</span><span class="value num">${waiting.length}</span><span class="hint">${waiting.length ? 'Open one below to approve it' : 'Nothing to approve right now'}</span></div>
+      <div class="kpi"><span class="label">Videos waiting in Drive</span><span class="value num">${queued}</span><span class="hint">across ${plural(S.channels.length, 'channel')}</span></div>
+      <div class="kpi ${att.some((a) => a.level === 'error') ? 'alert' : ''}"><span class="label">Need attention</span><span class="value num">${att.length}</span><span class="hint">${att.length ? 'Listed just below' : 'Everything looks fine'}</span></div>
+    </div>
+    ${att.length ? `<section class="card"><div class="card-head"><h2>Needs attention</h2><span class="meta">most urgent first</span></div><div class="list">${attentionList(att)}</div></section>` : ''}
+    <section class="card" style="background:none;border:0;box-shadow:none;padding:0"><div class="card-head"><h2>Channels</h2><span class="meta">${plural(S.channels.length, 'channel')}</span></div>
+      ${cards ? `<div class="ch-grid">${cards}</div>` : `<p class="empty">No channels yet. Add a folder for each channel in the Drive folder, then press "Re-read Drive".</p>`}</section>
+    <section class="card"><div class="card-head"><h2>Today and coming up</h2><span class="meta">tap a video to open it</span></div>
+      ${soon.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}</ul>` : '<p class="empty">Nothing is planned yet. The next videos are planned each morning.</p>'}</section>`;
+}
+
+// ---- Channel ----------------------------------------------------------------------------
+function vChannel(r) {
+  if (!S) return '<p class="empty">Loading…</p>';
+  const c = chById(r.id);
+  if (!c) return `<div class="page-head"><div><h1>Channel not found</h1><p>It may have been removed from Drive.</p></div><a class="btn" data-link href="${BASE}">${ic('back')}Overview</a></div>`;
+  const mine = S.videos.filter((x) => x.channel_id === c.id);
+  const planned = mine.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status)).sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`));
+  const queue = mine.filter((x) => x.status === 'queued');
+  const past = mine.filter((x) => ['posted', 'partial', 'failed', 'rejected', 'missing'].includes(x.status)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+  const tab = ['queue', 'posted', 'settings'].includes(r.tab) ? r.tab : 'queue';
+  const href = `${BASE}/channel/${encodeURIComponent(c.id)}`;
+  const seg = `<div class="seg" role="tablist">${[['queue', 'Queue'], ['posted', 'Past posts'], ['settings', 'Settings']].map(([k, l]) => `<a role="tab" data-link data-keep href="${href}${k === 'queue' ? '' : `?tab=${k}`}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}</a>`).join('')}</div>`;
+  const att = S.attention.filter((a) => a.channelId === c.id);
+  let body = '';
+  if (tab === 'queue') {
+    body = `<section class="card"><div class="card-head"><h2>Planned</h2><span class="meta">${planned.length ? 'in the order they go out' : ''}</span></div>
+        ${planned.length ? `<ul class="list">${planned.map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : `<p class="empty">${c.active ? `Nothing planned right now. The next video is planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00.` : 'This channel is paused, so nothing is planned.'}</p>`}</section>
+      <section class="card"><div class="card-head"><h2>Waiting in Drive</h2><span class="meta">${plural(queue.length, 'video')}, next one first</span></div>
+        ${queue.length ? `<ul class="list">${queue.slice(0, 60).map((x, i) => `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" style="${cv(c.color)}"><span class="ico num">${i + 1}</span><span><span class="t">${esc(vTitle(x))}</span><br><span class="d">${esc([x.series, x.title ? x.episode : ''].filter(Boolean).join(' · '))}</span></span><span class="r">${x.note ? `<span class="chip">${esc(x.note)}</span>` : ''}</span></a></li>`).join('')}</ul>${queue.length > 60 ? `<p class="empty">and ${queue.length - 60} more.</p>` : ''}` : '<p class="empty">No videos are waiting. Add new episode folders to this channel in Drive.</p>'}</section>`;
+  } else if (tab === 'posted') {
+    body = `<section class="card"><div class="card-head"><h2>Past posts</h2><span class="meta">newest first</span></div>
+      ${past.length ? `<ul class="list">${past.slice(0, 80).map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : '<p class="empty">Nothing has been posted from this channel yet.</p>'}</section>`;
+  } else {
+    const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+    const plats = Object.keys(P).map((p) => {
+      const a = c.accounts[p] || { state: 'none', text: 'not connected' };
+      const on = c.platforms.includes(p);
+      const has = a.state !== 'none';
+      const bad = ['broken', 'expired', 'expiring'].includes(a.state);
+      return `<div class="set"><div><div class="t"><span class="sdot ${esc(a.state)}"></span>${esc(P[p])}${a.account ? ` <span class="chip">${esc(a.account)}</span>` : ''}${tag(a.state === 'ok' ? ['Working', 'done'] : a.state === 'none' ? ['Not connected', 'todo'] : a.state === 'expiring' ? ['Sign-in ends soon', 'warn'] : ['Sign-in stopped working', 'blocked'])}</div>
+          <div class="d">${esc(!has ? `Connect the ${P[p]} account this channel posts to.` : a.state === 'ok' ? 'The sign-in is working.' : `${String(a.text || '').replace(/^./, (x) => x.toUpperCase()).replace(/\.+$/, '')}.`)}</div></div>
+        <div class="btns"><label class="switch" title="Post this channel's videos to ${esc(P[p])}"><input type="checkbox" data-act="plat" data-p="${p}" ${on ? 'checked' : ''}><i></i><span class="small">${on ? 'Posting here' : 'Off'}</span></label>
+          <button class="btn sm ${bad || (!has && on) ? 'primary' : ''}" type="button" data-act="connect" data-p="${p}">${has ? 'Reconnect' : 'Connect'}</button>
+          ${has ? `<button class="btn sm danger" type="button" data-act="disconnect" data-p="${p}">Disconnect</button>` : ''}</div></div>`;
+    }).join('');
+    const pal = (APP.palette || []);
+    const isCustom = !pal.some((x) => x.hex.toLowerCase() === String(c.color).toLowerCase());
+    body = `<section class="card" style="${cv(c.color)}"><div class="card-head"><h2>Platforms and accounts</h2><span class="meta">where this channel's videos go</span></div>${plats}</section>
+      <div class="grid">
+        <section class="card span2"><div class="card-head"><h2>Post time</h2></div>
+          <div class="field"><label for="ctime">One video a day at this time (${esc(TZ || 'local time')})</label><select id="ctime" data-act="ctime">${hours.map((h) => `<option ${h === c.time ? 'selected' : ''}>${h}</option>`).join('')}${hours.includes(c.time) ? '' : `<option selected>${esc(c.time)}</option>`}</select></div>
+          <p class="small muted">Videos already planned keep their time. Change one from its own page.</p></section>
+        <section class="card span2"><div class="card-head"><h2>Colour</h2><span class="meta">used on the web and on every LINE card</span></div>
+          <div class="swatches">${pal.map((x) => `<button class="swatch ${x.hex.toLowerCase() === String(c.color).toLowerCase() ? 'on' : ''}" type="button" data-act="color" data-color="${esc(x.hex)}" style="--c:${esc(okHex(x.hex))}" title="${esc(x.name)}" aria-label="${esc(x.name)}" aria-pressed="${x.hex.toLowerCase() === String(c.color).toLowerCase()}"><i></i></button>`).join('')}</div>
+          <label class="custom-color"><input type="color" value="${esc(okHex(c.color))}" data-act="color-custom" aria-label="Pick another colour">${isCustom ? `Own colour ${esc(c.color)}` : 'or pick another colour'}</label></section>
+        <section class="card span4"><div class="card-head"><h2>${c.active ? 'This channel is on' : 'This channel is paused'}</h2></div>
+          <p class="small muted">${c.active ? 'Pause it to stop planning new videos. Videos that are already approved still go out.' : 'While paused, no new videos are planned for this channel.'}</p>
+          <div class="btns"><button class="btn ${c.active ? '' : 'primary'}" type="button" data-act="active" data-on="${c.active ? '0' : '1'}">${c.active ? 'Pause this channel' : 'Switch it back on'}</button></div></section>
+      </div>`;
+  }
+  const last = c.last ? VSTATUS[c.last.status]?.[0] || c.last.status : 'None yet';
+  return `<div class="ch-hero" style="${cv(c.color)}"><div style="position:relative;z-index:1;min-width:0"><h1>${esc(c.name)}</h1>
+        <p>${c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}` : 'Paused: nothing new is planned'}</p></div>
+      <div class="ch-stats"><div class="ch-stat"><b class="num">${queue.length}</b><span>waiting in Drive</span></div>
+        <div class="ch-stat"><b>${c.next ? `${esc(fmtDay(c.next.date))} ${esc(c.next.time)}` : 'Not planned'}</b><span>next post</span></div>
+        <div class="ch-stat"><b>${esc(last)}</b><span>last post</span></div></div></div>
+    <div class="page-head" style="align-items:center">${seg}<div class="tags">${accountChips(c)}</div></div>
+    ${att.length ? `<div class="list">${attentionList(att)}</div>` : ''}
+    ${body}`;
+}
+
+// ---- Video ------------------------------------------------------------------------------
+async function loadVideo(id) {
+  try {
+    D = PREVIEW ? await api(`preview/${encodeURIComponent(id)}?${PREVIEW.q}`) : await api(`video/${encodeURIComponent(id)}`);
+    if (!TODAY) TODAY = D.today;
+  } catch (e) { D = { error: e.message, video: { id } }; }
+  if (route().view === 'video' && route().id === id) show({ enter: true });
+}
+function videoSide() {
+  const v = D.video; const c = D.channel;
+  const ups = latestUploads(D.uploads);
+  const plats = [...new Set([...(c?.platforms || []), ...ups.keys()])];
+  const unsure = [...ups.values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status));
+  const failed = [...ups.values()].filter((u) => u.status === 'failed');
+  const can = D.signedIn;
+  const b = (a, label, icon, cls = '') => `<button class="btn ${cls}" type="button" data-act="vid" data-a="${a}">${icon ? ic(icon) : ''}${label}</button>`;
+  let actions = ''; let say = '';
+  if (v.status === 'proposed') { actions = b('approve', 'Approve', 'tick', 'primary') + b('reject', 'Reject', 'x') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : ''); say = `Planned for ${fmtDay(v.plan_date)} at ${v.plan_time}. It is only posted after someone approves it.`; }
+  else if (v.status === 'approved') { actions = b('now', 'Post now', 'bolt', 'primary') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : '') + b('undo', 'Undo approve', 'undo'); say = `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}. It will be posted ${fmtDay(v.plan_date).toLowerCase()} at ${v.plan_time}.`; }
+  else if (v.status === 'rejected') { actions = b('undo', 'Undo reject', 'undo'); say = `Rejected${v.decided_by ? ` by ${v.decided_by}` : ''}. It will not be posted unless someone undoes this.`; }
+  else if (v.status === 'uploading') { say = 'Posting right now. This page updates by itself.'; }
+  else if (['partial', 'failed'].includes(v.status)) {
+    actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '') + (failed.length || !unsure.length ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '');
+    say = unsure.length ? `It may already be on ${unsure.map((u) => P[u.platform]).join(', ')}. Check the account first: "It is there" marks it posted, "Post again" sends it again.` : 'It did not post everywhere. "Try again" sends it only to the platforms that failed.';
+  } else if (v.status === 'posted') { say = 'Posted everywhere it should go.'; }
+  else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
+  else if (v.status === 'missing') { say = 'Its folder is no longer in Drive.'; }
+  const rows = plats.map((p) => {
+    const u = ups.get(p);
+    const acct = c?.connected?.[p];
+    const link = safeUrl(u?.url);
+    return `<div class="plat"><div class="t">${esc(P[p] || p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
+      <div class="tags">${u ? tag(USTATUS[u.status], u.status) : `<span class="tag todo">${acct ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}</div>
+      ${u && u.status !== 'posted' && u.plain ? `<div class="d">${esc(u.plain)}</div>` : ''}
+      ${u && u.status !== 'posted' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
+      ${u?.finished ? `<div class="raw">${esc(fmtTime(u.finished))}${u.by ? ` · started by ${esc(u.by)}` : ''}</div>` : ''}</div>`;
+  }).join('');
+  const liffLink = APP.liffId ? `https://liff.line.me/${APP.liffId}/video/${encodeURIComponent(v.id)}` : `${BASE}/video/${encodeURIComponent(v.id)}`;
+  return `<section class="card" style="${cv(c?.color)}">
+      <div class="band cband"><b>${esc(c?.name || v.channel || '')}</b><span>${esc([v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '))}</span></div>
+      <h1 class="vtitle">${esc(vTitle(v))}</h1>
+      <div class="tags">${vtag(v.status)}${v.plan_date ? `<span class="chip">${ic('clock', 'sm')}${esc(fmtDay(v.plan_date))} ${esc(v.plan_time)}</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}</div>
+      ${say ? `<p class="small muted">${esc(say)}</p>` : ''}
+      ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
+      ${can ? (actions ? `<div class="btns">${actions}</div>` : '') : `<div class="note">You are looking at this through a link from LINE. Sign in to approve, change or retry it.<div class="btns" style="margin-top:8px"><a class="btn primary sm" href="${esc(liffLink)}">Sign in with LINE</a></div></div>`}
+    </section>
+    <section class="card"><div class="card-head"><h2>Where it goes</h2><span class="meta">one row per platform</span></div>${rows || '<p class="empty">No platforms are chosen for this channel yet.</p>'}</section>
+    <section class="card"><div class="card-head"><h2>Post text</h2><span class="meta">from post.txt in Drive</span></div>
+      ${v.caption || v.hashtags ? `<div class="posttext">${esc([v.caption, v.hashtags].filter(Boolean).join('\n\n'))}</div>` : '<p class="empty">This video has no caption.</p>'}
+      ${v.file_name ? `<p class="small muted">File: ${esc(v.file_name)}${v.found_at ? ` · found ${esc(fmtTime(v.found_at))}` : ''}</p>` : ''}</section>`;
+}
+function vVideo(r) {
+  if (!D) return '<p class="empty">Loading…</p>';
+  if (D.error) return `<div class="gate"><div class="card"><h2>${esc(D.error)}</h2><p class="muted">${PREVIEW ? 'Get a new link from the card in LINE.' : 'It may have been removed from Drive.'}</p>${PREVIEW ? '' : `<a class="btn" data-link href="${BASE}">${ic('back')}Overview</a>`}</div></div>`;
+  const v = D.video; const c = D.channel;
+  const back = c && !PREVIEW ? `${BASE}/channel/${encodeURIComponent(c.id)}${['posted', 'partial', 'failed', 'rejected', 'missing'].includes(v.status) ? '?tab=posted' : ''}` : '';
+  const step = (x, icon, label) => (x ? `<a class="icon-btn" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" title="${esc(label)}: ${esc(x.title)}" aria-label="${esc(label)}: ${esc(x.title)}">${ic(icon)}</a>` : `<button class="icon-btn" type="button" disabled aria-label="${esc(label)}">${ic(icon)}</button>`);
+  const file = safeUrl(D.media.file); const thumb = safeUrl(D.media.thumb);
+  return `<div class="page-head" style="align-items:center">
+      ${back ? `<a class="btn" data-link href="${esc(back)}">${ic('back')}${esc(c.name)}</a>` : `<span class="btag" style="${cv(c?.color)}">${esc(c?.name || v.channel || '')}</span>`}
+      ${PREVIEW ? '' : `<div class="btns">${step(D.prev, 'chev-l', 'Previous video')}${step(D.next, 'chev-r', 'Next video')}</div>`}</div>
+    <div class="vgrid">
+      <div class="card player">${file && v.status !== 'missing' ? `<video id="player" controls playsinline preload="metadata" ${thumb ? `poster="${esc(thumb)}"` : ''} src="${esc(file)}"></video>` : '<div class="nov">The video file cannot be shown right now.</div>'}</div>
+      <div class="vside" id="vside">${videoSide()}</div>
+    </div>`;
+}
+
+// ---- Activity ---------------------------------------------------------------------------
+async function loadActivity() {
+  const q = new URLSearchParams(Object.entries(AF).filter(([, v]) => v !== '' && v != null));
+  try { const r = await api(`activity?${q}`); AROWS = r.rows; AROWS.text = r.text; } catch (e) { AROWS = []; AROWS.error = e.message; }
+  if (route().view === 'activity') { const t = $('#arows'); if (t) t.innerHTML = activityRows(); else show(); }
+}
+function activityRows() {
+  if (!AROWS) return '<p class="empty">Loading…</p>';
+  if (AROWS.error) return `<p class="empty">${esc(AROWS.error)}</p>`;
+  if (!AROWS.length) return '<p class="empty">Nothing in the log matches these filters.</p>';
+  const rows = AROWS.map((r) => {
+    const c = chByName(r.channel);
+    const m = /\(([^()]+)\)\s*$/.exec(r.video || '');
+    const vid = m && S?.videos.some((x) => x.id === m[1]) ? m[1] : '';
+    const vname = String(r.video || '').replace(/\s*\([^()]+\)\s*$/, '');
+    const meta = [r.platform, vname ? (vid ? `<a data-link href="${BASE}/video/${encodeURIComponent(vid)}">${esc(vname)}</a>` : esc(vname)) : '', r.chat ? `via ${esc(r.chat)}` : ''].filter(Boolean);
+    return `<tr><td class="when num">${esc(fmtTime(r.time))}</td><td>${tag(LEVEL[r.level], r.level)}</td>
+      <td>${r.channel ? btag(r.channel, c?.color, c ? `${BASE}/channel/${encodeURIComponent(c.id)}` : '') : ''}</td>
+      <td>${esc(r.who === 'bot' ? APP.name || 'bot' : r.who)}</td>
+      <td class="what">${esc(r.detail)}${meta.length ? `<small>${meta.map((x, i) => (i === 0 && r.platform ? esc(x) : x)).join(' · ')}</small>` : ''}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table class="otable"><thead><tr><th>When</th><th>Level</th><th>Channel</th><th>Who</th><th>What happened</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${AROWS.length >= AF.limit && AF.limit < 1000 ? '<div class="btns"><button class="btn sm" type="button" data-act="more">Show older rows</button></div>' : ''}`;
+}
+function vActivity() {
+  const kinds = APP.kinds || {};
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
+  return `<div class="page-head"><div><h1>Activity</h1><p>Everything the system did and who asked for it, newest first</p></div>
+      <div class="btns"><button class="btn" type="button" data-act="copy">${ic('copy')}Copy as text</button></div></div>
+    <section class="card"><div class="filters" id="afilters">
+        <select data-f="channel" aria-label="Channel">${opt('', 'All channels', AF.channel)}${(S?.channels || []).map((c) => opt(c.name, c.name, AF.channel)).join('')}</select>
+        <select data-f="kind" aria-label="Kind">${opt('', 'All kinds', AF.kind)}${Object.entries(kinds).map(([k, l]) => opt(k, l, AF.kind)).join('')}</select>
+        <select data-f="level" aria-label="Level">${opt('', 'All levels', AF.level)}${opt('error', 'Errors', AF.level)}${opt('warning', 'Warnings', AF.level)}${opt('info', 'Info', AF.level)}</select>
+        <input type="date" data-f="from" value="${esc(AF.from)}" aria-label="From date" title="From date">
+        <input type="date" data-f="to" value="${esc(AF.to)}" aria-label="To date" title="To date">
+        <input type="search" data-f="q" value="${esc(AF.q)}" placeholder="Search the log" aria-label="Search the log">
+        ${Object.values(AF).some((v, i) => v && i < 6) ? '<button class="btn sm" type="button" data-act="clearf">Clear</button>' : ''}
+      </div><div id="arows">${activityRows()}</div></section>`;
+}
+
+// ---- Help -------------------------------------------------------------------------------
+async function loadStatus() {
+  try { STATUS = await api('status'); } catch (e) { STATUS = { error: e.message }; }
+  if (route().view === 'help') show();
+}
+function vHelp() {
+  const at = esc(APP.at || '@bot');
+  const cmds = [['today', 'the card for today\'s videos'], ['queue', 'what is planned and what is waiting'], ['channels', 'platforms, post time, on or off'], ['connect', 'sign-in links for the platform accounts'], ['scan', 're-read Drive now'], ['status', 'messages left this month, AI, Drive'], ['board', 'a link to this web app'], ['<any question>', 'ask about the videos in plain words']];
+  const st = STATUS;
+  const fact = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
+  const status = !st ? '<p class="empty">Loading…</p>' : st.error ? `<p class="empty">${esc(st.error)}</p>` : `<dl class="facts">
+      ${fact('LINE messages', st.push ? `${esc(st.push.used)} of ${esc(st.push.limit)} pushes used this month` : '<span class="muted">could not ask LINE</span>')}
+      ${fact('Team', st.members.length ? esc(st.members.join(', ')) : '<span class="muted">nobody yet</span>')}
+      ${fact('Morning card', `every day at ${String(st.reviewHour).padStart(2, '0')}:00 (${esc(st.timeZone)})`)}
+      ${fact('Drive', esc(st.drive))}
+      ${fact('AI', st.ai ? `${esc(st.ai.label)}${st.ai.resting ? ' (resting)' : ''}` : '<span class="muted">not set up</span>')}
+      ${st.dryRun ? fact('Dry run', '<span class="tag warn">On: nothing is really posted</span>') : ''}
+      ${st.tiktokMode ? fact('TikTok', esc(st.tiktokMode === 'inbox' ? 'sent as drafts to the TikTok inbox' : st.tiktokMode)) : ''}
+      ${st.revision ? fact('Version', esc(st.revision)) : ''}</dl>`;
+  return `<div class="page-head"><div><h1>Help</h1><p>How ${esc(APP.name || 'this')} works, in LINE and here</p></div>
+      <div class="btns"><button class="btn" type="button" data-act="scan">${ic('refresh')}Re-read Drive</button><button class="btn" type="button" data-act="signout">Sign out</button></div></div>
+    <div class="grid">
+      <section class="card span2"><div class="card-head"><h2>How a video gets posted</h2></div>
+        <ul class="list">
+          <li class="li"><span class="ico num">1</span><span><span class="t">A new episode folder appears in Drive</span><br><span class="d">The channel's Drive folder is read every hour. "Re-read Drive" does it now.</span></span></li>
+          <li class="li"><span class="ico num">2</span><span><span class="t">Each morning the next video is planned</span><br><span class="d">A card goes to the LINE group. Nothing is posted without an OK.</span></span></li>
+          <li class="li"><span class="ico num">3</span><span><span class="t">Someone approves it, in LINE or here</span><br><span class="d">You can also reject it, change the time, or swap it for another video.</span></span></li>
+          <li class="li"><span class="ico num">4</span><span><span class="t">It is posted at its time</span><br><span class="d">A report card says what worked. If a platform failed, it says why and offers a retry.</span></span></li>
+        </ul></section>
+      <section class="card span2"><div class="card-head"><h2>In the LINE group</h2><span class="meta">normal chat is ignored</span></div>
+        <ul class="list">${cmds.map(([c, d]) => `<li class="li" style="grid-template-columns:minmax(0,1fr)"><span><span class="cmd">${at} ${esc(c)}</span> <span class="d">${esc(d)}</span></span></li>`).join('')}</ul></section>
+      <section class="card span2"><div class="card-head"><h2>Ask a question</h2><span class="meta">the same as asking in LINE</span></div>
+        <form class="field" data-form="ask"><label for="ask">For example: what did we post last week?</label><textarea id="ask" rows="2" maxlength="500"></textarea>
+          <div class="btns"><button class="btn primary" type="submit">Ask</button></div></form>
+        <div id="answer"></div></section>
+      <section class="card span2"><div class="card-head"><h2>System status</h2></div>${status}</section>
+      <section class="card span4"><div class="card-head"><h2>What the words mean</h2></div>
+        <dl class="facts">${Object.entries(VSTATUS).map(([k, [l, cls]]) => `<dt>${tag([l, cls])}</dt><dd>${esc({ queued: 'In Drive, not planned for a day yet.', proposed: 'Planned for a day; waiting for someone to approve it.', approved: 'Approved; it goes out at its time.', uploading: 'Being sent to the platforms right now.', posted: 'On every platform it should be on.', partial: 'On some platforms; at least one failed or needs checking.', failed: 'Not on any platform; open it to see why and retry.', rejected: 'Someone said no. It stays out unless that is undone.', missing: 'Its folder was removed from Drive.' }[k])}</dd>`).join('')}</dl></section>
+    </div>`;
+}
+
+// ---- dialogs ----------------------------------------------------------------------------
+function closeModal() { $('#layer').innerHTML = ''; }
+function modal(title, body, okLabel, onOk) {
+  $('#layer').innerHTML = `<div class="overlay" data-act="backdrop"><form class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" type="button" data-act="close" aria-label="Close">${ic('x')}</button></div>
+    ${body}<div class="modal-actions"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">${esc(okLabel)}</button></div></form></div>`;
+  const form = $('#layer form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+    try { await onOk(new FormData(form)); closeModal(); } catch (err) { btn.disabled = false; toast(err.message); }
+  });
+  if (window.innerWidth > 860) form.querySelector('input,select')?.focus();
+}
+function timeDialog() {
+  const v = D.video;
+  const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+  modal('Change the time', `<div class="fields"><div class="field"><label for="tdate">Day</label><input id="tdate" name="date" type="date" required min="${esc(D.today)}" value="${esc(v.plan_date || D.today)}"></div>
+      <div class="field"><label for="ttime">Time</label><select id="ttime" name="time">${hours.map((h) => `<option ${h === v.plan_time ? 'selected' : ''}>${h}</option>`).join('')}</select></div></div>
+    <p class="small muted">Videos go out on the hour.</p>`, 'Save', (f) => act('time', { date: f.get('date'), time: f.get('time') }));
+}
+function swapDialog() {
+  modal('Swap for another video', `<p class="small muted">The one you pick takes this day and time. This one goes back to the queue.</p>
+    <div class="list">${D.swap.map((x, i) => `<label class="opt"><input type="radio" name="other" value="${esc(x.id)}" ${i ? '' : 'checked'}><span><b>${esc(x.title)}</b>${x.episode ? `<br><span class="small muted">${esc(x.episode)}</span>` : ''}</span></label>`).join('')}</div>`,
+  'Swap', (f) => act('swap', { other: f.get('other') }));
+}
+
+// ---- doing things -----------------------------------------------------------------------
+async function refresh({ quiet = true } = {}) {
+  if (PREVIEW || !S) return;
+  try {
+    S = await api('state'); TODAY = S.today; TZ = S.timeZone || undefined;
+    const r = route();
+    if (r.view === 'video') {
+      const d = await api(`video/${encodeURIComponent(r.id)}`).catch(() => null);
+      if (d && route().view === 'video' && route().id === r.id) { D = d; frame(); const side = $('#vside'); if (side) side.innerHTML = videoSide(); else show(); }
+      return;
+    }
+    if (r.view === 'activity') { frame(); if (!quiet) loadActivity(); return; }
+    if ($('#layer').firstChild || document.activeElement?.matches?.('input,select,textarea')) { frame(); return; }
+    show();
+  } catch (e) { if (e.status === 401) location.reload(); else if (!quiet) toast(e.message); }
+}
+async function busy(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message); } finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+async function act(action, more = {}) {
+  const id = D.video.id;
+  const r = await api(`video/${encodeURIComponent(id)}/act`, { action, ...more });
+  toast(r.text);
+  if (r.started) fastUntil = Date.now() + 4 * 60_000;
+  if (r.id && r.id !== id) { D = null; await refresh(); go(`${BASE}/video/${encodeURIComponent(r.id)}`, { replace: true }); return; }
+  await refresh();
+}
+async function saveChannel(patch, btn) {
+  const r = route(); if (r.view !== 'channel') return;
+  await busy(btn, async () => { const out = await api('channel', { id: r.id, ...patch }); toast(out.text === 'Nothing changed.' ? out.text : `Saved: ${out.text}`); S = await api('state'); show(); });
+}
+function openOutside(url) {
+  try { if (window.liff?.isInClient?.()) { window.liff.openWindow({ url, external: true }); return; } } catch { /* fall through */ }
+  if (!window.open(url, '_blank', 'noopener')) location.href = url;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* older browsers and LINE's in-app browser */ }
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; } t.remove(); return ok;
+}
+
+document.addEventListener('click', async (e) => {
+  const link = e.target.closest('a[data-link]');
+  if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && link.getAttribute('href')) {
+    e.preventDefault(); $('#q-list').hidden = true;
+    if (PREVIEW) { location.href = link.href; return; }
+    go(link.getAttribute('href'), { keepScroll: link.hasAttribute('data-keep') }); return;
+  }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'backdrop') { if (e.target === el) closeModal(); return; }
+  if (a === 'close') return closeModal();
+  if (a === 'theme') {
+    const next = document.documentElement.getAttribute('data-ui') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-ui', next); try { localStorage.setItem('app-ui', next); } catch { /* private mode */ }
+    $('#theme-btn').innerHTML = ic(next === 'dark' ? 'sun' : 'moon'); return;
+  }
+  if (a === 'scan') return busy(el, async () => { toast('Reading Drive…'); const r = await api('scan', {}); toast(r.text); await refresh({ quiet: false }); });
+  if (a === 'signout') return busy(el, async () => { await api('logout', {}); try { if (window.liff?.isLoggedIn?.()) window.liff.logout(); } catch { /* not in LIFF */ } S = null; gate('You are signed out.', 'Open the web app from LINE again to sign in.'); });
+  if (a === 'vid') {
+    if (el.dataset.a === 'time') return timeDialog();
+    if (el.dataset.a === 'swap') return swapDialog();
+    return busy(el, () => act(el.dataset.a));
+  }
+  if (a === 'connect') return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/connect`, { platform: el.dataset.p }); openOutside(out.url); toast(`Sign in to ${P[el.dataset.p]} in the page that opened. This page updates when it is done.`); fastUntil = Date.now() + 5 * 60_000; });
+  if (a === 'disconnect') {
+    if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Really disconnect?'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = 'Disconnect'; } }, 4000); return; }
+    return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/disconnect`, { platform: el.dataset.p }); toast(out.text); S = await api('state'); show(); });
+  }
+  if (a === 'color') return saveChannel({ color: el.dataset.color }, el);
+  if (a === 'active') return saveChannel({ active: el.dataset.on === '1' }, el);
+  if (a === 'copy') { const ok = AROWS?.text ? await copyText(AROWS.text) : false; return toast(ok ? `Copied ${plural(AROWS.length, 'row')} as text.` : 'Nothing to copy.'); }
+  if (a === 'more') { AF.limit = 1000; return loadActivity(); }
+  if (a === 'clearf') { AF = { channel: '', kind: '', level: '', from: '', to: '', q: '', limit: 300 }; AROWS = null; return show(); }
 });
-load().catch((e) => { $('#view').innerHTML = `<p class="empty">${esc(e.message)}</p>`; });
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset.f) { AF[el.dataset.f] = el.value; AF.limit = 300; AROWS = null; show(); return; }
+  if (el.dataset.act === 'plat') {
+    const list = [...document.querySelectorAll('[data-act=plat]')].filter((i) => i.checked).map((i) => i.dataset.p);
+    return saveChannel({ platforms: list }, el);
+  }
+  if (el.dataset.act === 'ctime') return saveChannel({ time: el.value }, el);
+  if (el.dataset.act === 'color-custom') return saveChannel({ color: el.value }, el);
+});
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('[data-form=ask]'); if (!f) return;
+  e.preventDefault();
+  const text = $('#ask').value.trim(); if (!text) return;
+  const btn = f.querySelector('[type=submit]');
+  $('#answer').innerHTML = '<p class="empty">Thinking…</p>';
+  await busy(btn, async () => { try { const r = await api('ask', { text }); $('#answer').innerHTML = `<div class="posttext">${esc(r.answer)}</div>`; } catch (err) { $('#answer').innerHTML = `<p class="empty">${esc(err.message)}</p>`; } });
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); $('#q-list').hidden = true; } });
+// find a video
+$('#q').addEventListener('input', () => {
+  const want = $('#q').value.trim().toLowerCase(); const box = $('#q-list');
+  if (!want || !S) { box.hidden = true; return; }
+  const hits = S.videos.filter((v) => [v.title, v.episode, v.series, v.channel].join(' ').toLowerCase().includes(want)).slice(0, 8);
+  box.innerHTML = hits.length ? hits.map((v) => `<a data-link href="${BASE}/video/${encodeURIComponent(v.id)}">${esc(vTitle(v))}<small>${esc([v.channel, v.series, VSTATUS[v.status]?.[0]].filter(Boolean).join(' · '))}</small></a>`).join('') : '<a><small>No video with those words.</small></a>';
+  box.hidden = false;
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#search')) $('#q-list').hidden = true; });
+
+// ---- start ------------------------------------------------------------------------------
+const seen = () => document.documentElement.classList.toggle('bg', document.hidden);
+seen(); document.addEventListener('visibilitychange', seen);
+function gate(title, text, button = '') {
+  frame();
+  $('#view').innerHTML = `<div class="gate"><div class="card"><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>${button}</div></div>`;
+}
+async function signIn() {
+  if (!APP.liffId || !window.liff) throw Object.assign(new Error(`Open this from LINE: type "${APP.at || '@bot'} board" in the team group and tap the link.`), { gate: 'Sign in with LINE' });
+  await window.liff.init({ liffId: APP.liffId });
+  if (!window.liff.isLoggedIn()) { window.liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
+  try { await api('login', { idToken: window.liff.getIDToken() }); } catch (e) {
+    // an old LINE token: sign in again once
+    if (e.status === 401 && !sessionStorage.getItem('relogin')) { sessionStorage.setItem('relogin', '1'); window.liff.logout(); window.liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
+    throw Object.assign(e, { gate: e.status === 403 ? 'This is for the team only' : 'Sign-in did not work' });
+  }
+  try { sessionStorage.removeItem('relogin'); } catch { /* private mode */ }
+}
+async function start() {
+  // a deep link opened through LINE arrives as ?liff.state=/video/<id>
+  const ls = new URLSearchParams(location.search).get('liff.state');
+  if (ls && !PREVIEW) {
+    if (APP.liffId && window.liff) { try { await window.liff.init({ liffId: APP.liffId }); } catch { /* signIn() reports it */ } }
+    if (new URLSearchParams(location.search).has('liff.state')) history.replaceState(null, '', BASE + (/^\/[\w\-/.~%?=&]*$/.test(ls) ? ls : ''));
+  }
+  try { S = await api('state'); } catch (e) {
+    if (e.status !== 401) throw e;
+    if (PREVIEW) { frame(); show(); return; }       // a signed link: show that one video
+    await signIn(); S = await api('state');
+  }
+  TODAY = S.today; TZ = S.timeZone || undefined;
+  if (PREVIEW) { const id = PREVIEW.id; PREVIEW = null; history.replaceState(null, '', `${BASE}/video/${encodeURIComponent(id)}`); }
+  show({ enter: true });
+  setInterval(() => { if (!document.hidden && (Date.now() < fastUntil || S.videos.some((v) => v.status === 'uploading'))) refresh(); }, 6000);
+  setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+}
+start().catch((e) => gate(e.gate || 'This page could not load', e.message || 'Try again in a moment.'));
 </script>
 </body>
 </html>

@@ -46,12 +46,12 @@ test('preview: watch page and video bytes need a signed link; Range requests wor
   try {
     const v = await w.video('The door');
     assert.equal((await fetch(`${s.base}/media/watch/${v.id}`)).status, 403);
-    const page = await fetch(local(w.links.url(`/media/watch/${v.id}`, 60_000)));
-    const html = await page.text();
-    assert.match(html, /The door/);
-    assert.match(html, /She waited/);
-    const src = html.match(/src="([^"]+)"/)[1].replace(/&amp;/g, '&');
-    const part = await fetch(local(src), { headers: { range: 'bytes=0-99' } });
+    // without the web app mounted, a signed watch link sends people on to the video's page in it
+    const page = await fetch(local(w.links.url(`/media/watch/${v.id}`, 60_000)), { redirect: 'manual' });
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.get('location'), `/board/video/${v.id}`);
+    assert.equal((await fetch(`${s.base}/media/file/${v.id}`)).status, 403);
+    const part = await fetch(local(w.links.url(`/media/file/${v.id}`, 60_000)), { headers: { range: 'bytes=0-99' } });
     assert.equal(part.status, 206);
     assert.equal((await part.arrayBuffer()).byteLength, 100);
     const thumb = await fetch(local(w.links.url(`/media/thumb/${(await w.video('Ep 1')).id}`, 60_000)));

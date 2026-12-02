@@ -33,7 +33,7 @@ test('normal chat is ignored; other groups and 1:1 chats get no service', async 
   await w.tap('Kiak', tapData('approve', { v: 'x' }), undefined, { group: 'Cother' });
   assert.equal(w.client.replies.length, 0, 'buttons from other groups do nothing');
   await w.bot.handle({ type: 'message', replyToken: 'r', source: { type: 'user', userId: 'Ukiak' }, message: { type: 'text', text: 'hi' } });
-  assert.match(flat(w.client.lastReply()), /only work in the DekBiz team group/);
+  assert.match(flat(w.client.lastReply()), /only work in the Helper team group/);
   assert.equal(w.provider.calls.length, 0, 'no AI');
 });
 
@@ -103,7 +103,7 @@ test('connect: signed links per channel and platform, opened in the external bro
   assert.match(s, /connect\/instagram\//);
 });
 
-test('@DekBiz <question> goes to the AI with the team data; AI resting says when it is back', async () => {
+test('@<name> <question> goes to the AI with the team data; AI resting says when it is back', async () => {
   const w = await makeWorld();
   w.provider.next({ answer: 'Night Tales has 3 videos waiting.' });
   let r = await w.say('Kiak', 'how many night tales videos are left?');

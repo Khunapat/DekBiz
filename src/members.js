@@ -1,6 +1,6 @@
-// Who is on the team. DekBiz lives in ONE LINE group: everyone in that group is
+// Who is on the team. The bot lives in ONE LINE group: everyone in that group is
 // on the team (all admins). The group is chosen once with a one-time code
-// (GROUP_CODE, printed by setup.sh): "@DekBiz use this group <code>".
+// (GROUP_CODE, printed by setup.sh): "@<name> use this group <code>".
 // People are remembered by LINE user id and display name only; no emails or phones.
 
 export class Members {

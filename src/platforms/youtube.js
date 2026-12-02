@@ -13,6 +13,7 @@ const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.g
 
 export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }) {
   const c = cfg.platforms.youtube;
+  const app = cfg.botName;
 
   async function accessToken(tok) {
     if (tok.access_token && tok.expires_at > Date.now() + 120_000) return tok.access_token;
@@ -37,12 +38,15 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
       const { data } = await call(fetch, TOKEN, {
         method: 'POST', form: { code, client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' },
       });
-      if (!data.refresh_token) throw new PlatformError('Google gave no refresh token. Remove DekBiz at myaccount.google.com/permissions and connect again.');
+      if (!data.refresh_token) throw new PlatformError(`Google gave no refresh token. Remove ${app} at myaccount.google.com/permissions and connect again.`);
       const { data: ch } = await call(fetch, `${API}/channels?part=snippet&mine=true`, { headers: { Authorization: `Bearer ${data.access_token}` } });
       const first = ch.items?.[0];
       if (!first) throw new PlatformError('This Google account has no YouTube channel. Pick the account that owns the channel.');
       return { token: { refresh_token: data.refresh_token, channel_id: first.id }, account: first.snippet?.title || first.id };
     },
+
+    /** Does the saved sign-in still work? Asks Google for a fresh access token (nothing is posted). */
+    async check({ token }) { await accessToken({ ...token, access_token: '', expires_at: 0 }); },
 
     async upload({ token, video, file }) {
       const at = await accessToken(token);

@@ -103,7 +103,7 @@ export class Line {
         : low && after > this.pace(limit) ? 'pace' : '';
     if (why) {
       console.warn(`push skipped (${kind}, ${why}): ${used}/${limit} used this month`);
-      await this.db.log('bot', to, 'push_skipped', `${kind} ${why} ${used}/${limit}`);
+      await this.db.log('bot', 'LINE', 'push_skipped', `A LINE message (${kind}) was not sent to save the month's allowance: ${used} of ${limit} messages are used${why === 'limit' ? ' and this one would go over the limit' : why === '90%' ? ' and only urgent messages may use the last 10%' : ' and the month is ahead of its pace'}.`);
       return false;
     }
     await this.client.pushMessage({ to, messages: list });

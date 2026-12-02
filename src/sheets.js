@@ -1,4 +1,4 @@
-// The DekBiz Google Sheet is the database. Each tab is a table whose first row is
+// The bot's Google Sheet is the database. Each tab is a table whose first row is
 // the header; the bot creates missing tabs and columns on start and never
 // renames or removes anything people added. Values are written RAW (as typed),
 // so dates stay 'YYYY-MM-DD' strings.
@@ -12,12 +12,16 @@ import { google } from 'googleapis';
 google.options({ timeout: 20_000 });
 import { withLock } from './lock.js';
 
+export const LOG_COLUMNS = ['time', 'who', 'chat', 'action', 'detail', 'level', 'channel', 'video', 'platform'];
+
 export const SCHEMA = {
   // People in the team group (filled in automatically the first time they tap or type).
   Members: ['line_user_id', 'name', 'role', 'first_seen', 'last_seen'],
   // One row per top-level Drive folder. platforms: "youtube, tiktok, instagram, facebook".
   // The <platform> columns show which account is connected (a name, never a token).
-  Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated'],
+  // color: the channel's own colour on LINE cards and the web ("#2F6A9E").
+  // New columns are always added at the END of a live Sheet's header (see Db.init).
+  Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated', 'color'],
   // One row per episode folder found in Drive.
   Videos: ['id', 'folder_id', 'video_file_id', 'thumb_file_id', 'text_file_id', 'channel_id', 'channel', 'series',
     'episode', 'sort', 'file_name', 'size', 'title', 'caption', 'hashtags', 'ai', 'status', 'plan_date', 'plan_time',
@@ -25,7 +29,11 @@ export const SCHEMA = {
   // One row per video x platform attempt result.
   Uploads: ['video_id', 'platform', 'status', 'url', 'remote_id', 'privacy', 'error', 'started', 'finished', 'by'],
   Kv: ['key', 'value', 'updated'],
-  Log: ['time', 'who', 'chat', 'action', 'detail'],
+  // The activity log: one readable row per event (src/activity.js writes it).
+  // The first five columns are the original ones; the rest were appended later.
+  Log: [...LOG_COLUMNS],
+  // Log rows older than about a year are moved here once a day, so Log stays small.
+  LogArchive: [...LOG_COLUMNS],
 };
 
 const colName = (n) => { let s = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
@@ -64,6 +72,16 @@ export class GoogleSheetsBackend {
   async clearRow(tab, rowNumber) {
     await this.api.spreadsheets.values.clear({ spreadsheetId: this.id, range: `'${tab}'!A${rowNumber}:ZZ${rowNumber}` });
   }
+  /** Remove whole rows `from`..`to` (1-based, both included) so the tab really gets shorter. */
+  async deleteRows(tab, from, to) {
+    const meta = await this.api.spreadsheets.get({ spreadsheetId: this.id, fields: 'sheets.properties(sheetId,title)' });
+    const sheet = (meta.data.sheets || []).find((x) => x.properties.title === tab);
+    if (!sheet) throw new Error(`no tab named ${tab}`);
+    await this.api.spreadsheets.batchUpdate({
+      spreadsheetId: this.id,
+      requestBody: { requests: [{ deleteDimension: { range: { sheetId: sheet.properties.sheetId, dimension: 'ROWS', startIndex: from - 1, endIndex: to } } }] },
+    });
+  }
 }
 
 /** In-memory backend with the same shape, for tests and local dry runs. */
@@ -75,6 +93,7 @@ export class MemoryBackend {
   async setRow(t, n, values) { this.calls++; const rows = this.tabs[t]; while (rows.length < n) rows.push([]); rows[n - 1] = [...values]; }
   async appendRows(t, rows) { this.calls++; this.tabs[t].push(...rows.map((r) => [...r])); }
   async clearRow(t, n) { this.calls++; if (this.tabs[t][n - 1]) this.tabs[t][n - 1] = []; }
+  async deleteRows(t, from, to) { this.calls++; this.tabs[t].splice(from - 1, to - from + 1); }
 }
 
 export class Db {
@@ -86,7 +105,11 @@ export class Db {
     this.locks = new Map();
   }
 
-  /** Create missing tabs, header rows and columns. */
+  /**
+   * Create missing tabs, header rows and columns. Safe for a live Sheet: an
+   * existing header is never reordered, renamed or shortened, and no data row
+   * is touched. A missing column is only ever added after the last one.
+   */
   async init(schema = SCHEMA) {
     const have = new Set(await this.b.listTabs());
     for (const [tab, cols] of Object.entries(schema)) {
@@ -194,9 +217,37 @@ export class Db {
     });
   }
 
+  /**
+   * Move the oldest rows of `tab` (those whose `time` is before `beforeIso`) to
+   * `archiveTab`, at most `max` per call. The log is written in time order, so
+   * the old rows are one block at the top: they are copied to the archive first
+   * and only then removed. Returns how many rows moved.
+   */
+  async archiveOld(tab, archiveTab, beforeIso, { max = 500 } = {}) {
+    return withLock(this.locks, tab, async () => {
+      const { header, rows } = await this.table(tab, { fresh: true });
+      const old = [];
+      for (const r of rows) {
+        if (old.length >= max || !r.obj.time || r.obj.time >= beforeIso) break;
+        old.push(r);
+      }
+      if (!old.length) return 0;
+      const target = await this.table(archiveTab, { fresh: true });
+      await this.b.appendRows(archiveTab, old.map((r) => this.toRow(target.header.length ? target.header : header, r.obj)));
+      const first = old[0].row;
+      const last = old[old.length - 1].row;
+      if (this.b.deleteRows && last - first + 1 === old.length) await this.b.deleteRows(tab, first, last);
+      else for (const r of [...old].reverse()) await this.b.clearRow(tab, r.row);
+      this.cache.delete(tab);
+      this.cache.delete(archiveTab);
+      return old.length;
+    });
+  }
+
+  /** Old helper, kept for callers that have no Activity object: one plain Log row. */
   async log(who, chat, action, detail = '') {
     try {
-      await this.insert('Log', { time: new Date(this.clock()).toISOString(), who, chat, action, detail: String(detail).slice(0, 500) });
+      await this.insert('Log', { time: new Date(this.clock()).toISOString(), who, chat, action, detail: String(detail).slice(0, 1000), level: 'info' });
     } catch (err) { console.warn('log failed', err?.message || err); }
   }
 }

@@ -29,7 +29,11 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
       method: 'POST', form: { client_key: c.clientKey, client_secret: c.clientSecret, grant_type: 'refresh_token', refresh_token: tok.refresh_token },
     }).catch((err) => { throw /invalid_grant|refresh/i.test(err.message) ? new PlatformError('TikTok access expired: connect the account again', { status: 401 }) : err; });
     if (!data.access_token) throw new PlatformError(data.error_description || 'TikTok refused the refresh token: connect again', { status: 401 });
-    const next = { ...tok, access_token: data.access_token, expires_at: Date.now() + (data.expires_in || 86400) * 1000, refresh_token: data.refresh_token || tok.refresh_token };
+    const next = {
+      ...tok, access_token: data.access_token, expires_at: Date.now() + (data.expires_in || 86400) * 1000, refresh_token: data.refresh_token || tok.refresh_token,
+      // when the sign-in ends for good (TikTok: about a year after connecting)
+      ...(data.refresh_expires_in ? { refresh_expires_at: Date.now() + data.refresh_expires_in * 1000 } : {}),
+    };
     Object.assign(tok, next);
     await onToken?.(next); // refresh tokens can change: saved to Secret Manager
     return next.access_token;
@@ -58,10 +62,16 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
       const { data: me } = await call(fetch, `${API}/user/info/?fields=open_id,display_name`, { headers: { Authorization: `Bearer ${data.access_token}` } });
       const name = me?.data?.user?.display_name || 'TikTok account';
       return {
-        token: { access_token: data.access_token, refresh_token: data.refresh_token, open_id: data.open_id, expires_at: Date.now() + (data.expires_in || 86400) * 1000 },
+        token: {
+          access_token: data.access_token, refresh_token: data.refresh_token, open_id: data.open_id, expires_at: Date.now() + (data.expires_in || 86400) * 1000,
+          ...(data.refresh_expires_in ? { refresh_expires_at: Date.now() + data.refresh_expires_in * 1000 } : {}),
+        },
         account: name,
       };
     },
+
+    /** Does the saved sign-in still work? Refreshes the access token when it is old (nothing is posted). */
+    async check({ token, onToken }) { await accessToken(token, onToken); },
 
     async upload({ token, video, file, onToken }) {
       const at = await accessToken(token, onToken);
@@ -97,7 +107,7 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
 
       const final = await poll(async () => {
         const s = await api('/post/publish/status/fetch/', at, { publish_id: init.publish_id });
-        if (s.status === 'FAILED') throw new PlatformError(`TikTok failed: ${s.fail_reason || 'unknown reason'}`);
+        if (s.status === 'FAILED') throw new PlatformError(`TikTok failed: ${s.fail_reason || 'unknown reason'}`, { status: 422 });
         if (['PUBLISH_COMPLETE', 'SEND_TO_USER_INBOX'].includes(s.status)) return s;
         return undefined;
       }, { everyMs: 5000, timeoutMs: 8 * 60_000, wait });
