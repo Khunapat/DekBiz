@@ -87,13 +87,17 @@ See **[docs/platforms.md](docs/platforms.md)** for what each platform allows. In
 - **TikTok**: until TikTok audits the app, uploads go to the TikTok app's **inbox as a
   draft** (`TIKTOK_MODE=inbox`). Someone finishes the post in TikTok. After the
   audit: `TIKTOK_MODE=direct`.
-- **Instagram** (Business/Creator account, Instagram Login) and **Facebook Page**: automatic
-  while the Meta app is in Development mode, for team members with a role on the app.
+- **Instagram** (Business/Creator account linked to a Facebook Page) and **Facebook Page**:
+  automatic while the Meta app is in Development mode, for team members with a role on the app.
+  Both sign in with Facebook Login on the same Meta app (`META_APP_ID`, `META_APP_SECRET`):
+  new Meta apps no longer offer Instagram Login. Optional Login for Business configuration
+  IDs: `META_LOGIN_CONFIG_ID` (Facebook) and `INSTAGRAM_LOGIN_CONFIG_ID` (Instagram). The
+  exact Meta dashboard steps are in [docs/platforms.md](docs/platforms.md#meta-app-setup-for-facebook-and-instagram).
 
 **Tokens** are never in the Sheet or the repo. They live in one Secret Manager secret
 (`dekbiz-bot-tokens`), which only the bot's own service account can read and update.
-Old versions are destroyed after each change. TikTok and Instagram tokens are
-refreshed and saved automatically.
+Old versions are destroyed after each change. TikTok tokens are refreshed and saved
+automatically. Instagram and Facebook keep a Page token, which does not expire.
 
 **Big files**: video bytes are streamed from Drive straight to each platform, never
 held in memory (TikTok gets 10 MB chunks). Cloud Run has 1 GiB of memory and a 60-minute

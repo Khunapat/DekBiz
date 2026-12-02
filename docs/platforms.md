@@ -6,21 +6,97 @@ need a second look in each developer console.
 
 | | YouTube | TikTok | Instagram | Facebook Page |
 | --- | --- | --- | --- | --- |
-| API | Data API v3 `videos.insert` (resumable) | Content Posting API (Direct Post or Upload to inbox) | Graph API Reels (`/media` + `/media_publish`), resumable upload | `/{page}/video_reels` start → upload → finish |
-| Account | Any YouTube channel | Any TikTok account | Professional (Business or Creator); with Instagram Login no Page is needed | A Page (not a personal profile) |
+| API | Data API v3 `videos.insert` (resumable) | Content Posting API (Direct Post or Upload to inbox) | Instagram API with Facebook Login: `graph.facebook.com/{ig-user-id}/media` (Reels, resumable upload) + `/media_publish` | `/{page}/video_reels` start → upload → finish |
+| Account | Any YouTube channel | Any TikTok account | Professional (Business or Creator), linked to a Facebook Page the person manages | A Page (not a personal profile) |
 | Review before full use | None for uploads: since 2 Nov 2026, uploads from unverified projects are no longer locked private (?). An audit is only for more quota | **Audit needed for public posts.** Before the audit: Direct Post is SELF_ONLY only, the account must be private, up to 5 users | Development mode works for accounts with a role on the Meta app, without App Review (?) | Same as Instagram |
 | Native scheduling | `publishAt` | No (the bot posts at the time) | No (the bot posts at the time) | `scheduled_publish_time` |
 | Limits | 100 uploads a day per project (separate bucket since 2026) | 6 starts a minute; daily cap per creator (number not published); inbox: 5 pending drafts in 24 h | 50–100 API posts in 24 h (docs disagree: the bot reads the real number) (?) | 30 Reels per Page in 24 h |
 | File | Up to 256 GB; vertical ≤ 3 min = a Short | ≤ 10 min, chunks of 5–64 MB | MP4/MOV, about 3 s–15 min, ≤ 300 MB (?) | MP4, 9:16, 3–90 s, ≥ 720p |
 | AI label | `status.containsSyntheticMedia` (the bot sets it) | `is_aigc` (the bot sets it in direct mode) | `is_ai_generated` reported in 2026 (?) (not sent yet; optional caption line `AI_CAPTION_NOTE`) | Same as Instagram |
-| Tokens | Refresh token (app must be "In production", or it expires after 7 days) | 24 h access, 365-day refresh (bot refreshes and saves) | 60-day token (bot refreshes when under 20 days) | Page token from a long-lived user token does not expire |
+| Tokens | Refresh token (app must be "In production", or it expires after 7 days) | 24 h access, 365-day refresh (bot refreshes and saves) | The linked Page's token, taken from a long-lived user token: does not expire | Page token from a long-lived user token does not expire |
 
 ## What DekBiz does about it
 
 - **YouTube**: posts public by default (`YOUTUBE_PRIVACY`). If YouTube still makes it private, the report says so, and someone flips it public in YouTube Studio.
 - **TikTok**: until the app passes TikTok's audit, `TIKTOK_MODE=inbox` (the default). The video lands in the TikTok app as a draft: open TikTok, tap the notification, post. After the audit, switch to `TIKTOK_MODE=direct` and `TIKTOK_PRIVACY=PUBLIC_TO_EVERYONE`. The audit also checks TikTok's posting UX rules (showing the account, privacy choice and consent before posting), which may need a small extra screen.
-- **Instagram / Facebook**: automatic for your own accounts while the Meta app is in Development mode and the team members have roles on it.
+- **Instagram / Facebook**: automatic for your own accounts while the Meta app is in Development mode and the team members have roles on it. Both use the same Meta app and Facebook Login; see the steps below.
 - **Never** scraping or browser automation of logins. Every upload needs an Approve tap in the team group.
+
+## Meta app setup for Facebook and Instagram
+
+New Meta apps no longer offer "API setup with Instagram login" (the dashboard only
+offers Unified login, that is Facebook Login for Business). So DekBiz signs in to
+Instagram **with Facebook**, on the same Meta app as Facebook Pages. There is no
+separate Instagram app ID or secret. Instagram is set up as soon as `META_APP_ID` and
+`META_APP_SECRET` are set.
+
+| Setting | Used for | Where |
+| --- | --- | --- |
+| `META_APP_ID`, `META_APP_SECRET` | Facebook and Instagram | Meta app > App settings > Basic |
+| `META_LOGIN_CONFIG_ID` | Facebook Page posting only (optional) | Facebook Login for Business > Configurations |
+| `INSTAGRAM_LOGIN_CONFIG_ID` | Instagram posting only (optional) | Facebook Login for Business > Configurations |
+
+Instagram has its own configuration ID because a configuration is a fixed list of
+permissions, and the Facebook one has no Instagram permissions. When
+`INSTAGRAM_LOGIN_CONFIG_ID` is empty, the sign-in asks for the four permissions as
+plain scopes instead. If you would rather have one configuration with the permissions
+of both lists, put the same ID in both settings.
+
+All of this works in **Development mode**, for people with a role on the app. Do not
+submit anything for App Review.
+
+Steps in the Meta dashboard (developers.facebook.com > My Apps > your app). Menu names
+move around between dashboard versions; look for the same words nearby.
+
+1. **App settings > Basic**: copy the App ID and App secret into `~/dekbiz/.env` as
+   `META_APP_ID` and `META_APP_SECRET` (with the Cloud Shell editor, never in a chat).
+   Fill in Privacy policy URL (`https://<service>/privacy`), Terms of service URL
+   (`https://<service>/terms`) and App domains (`<service>`). `./scripts/setup.sh --urls`
+   prints these.
+2. **Permissions**: in the Instagram use case (Use cases > "Manage messaging & content on
+   Instagram" > Customize, the **API setup with Facebook login** part), add
+   `instagram_basic` and `instagram_content_publish`. Make sure `pages_show_list` and
+   `pages_read_engagement` are added too (the Facebook Page use case usually has them).
+   In Development mode "Standard access" is enough.
+3. **Facebook Login for Business > Settings**: under Valid OAuth Redirect URIs add both
+   `https://<service>/oauth/facebook` and `https://<service>/oauth/instagram`. Keep
+   Client OAuth login, Web OAuth login and Enforce HTTPS on.
+4. **Facebook Login for Business > Configurations > Create configuration** (for Instagram):
+   - Name: `DekBiz Instagram`. Login variation: General.
+   - Access token: **User access token**.
+   - Permissions: `instagram_basic`, `instagram_content_publish`, `pages_show_list`,
+     `pages_read_engagement`.
+   - Assets, if it asks: Pages and Instagram accounts.
+   - Create, then copy the **Configuration ID** into `.env` as `INSTAGRAM_LOGIN_CONFIG_ID`.
+5. **Link the Instagram account to the Page.** The Instagram account must be Professional
+   (in Instagram: Settings > Account type and tools > Switch to professional account,
+   Business or Creator). Link it to the Facebook Page that DekBiz posts to: on Facebook,
+   open the Page > Settings > Linked accounts > Instagram > Connect (or Meta Business
+   Suite > Settings > Instagram accounts). If the Page is in the DekBiz business
+   portfolio, add the Instagram account to the same portfolio, and give the person who
+   signs in full control of the Page.
+6. **App roles > Roles**:
+   - The **Facebook** account that signs in must be an Administrator, Developer or
+     Tester of the app. Development mode only lets these people sign in.
+   - **Instagram Tester**: Add People > Instagram Tester > the Instagram username. Then
+     accept it in Instagram (instagram.com > Settings > Apps and websites > Tester
+     invites). Facebook Login checks the Facebook role, not this one; add it anyway
+     if the dashboard offers it, so the account is covered in Development mode.
+7. Run `./scripts/setup.sh` again (or `NO_PROMPT=1 ./scripts/setup.sh` once `.env` is
+   filled in) so Cloud Run gets the new settings.
+8. In the LINE group: `@DekBiz connect`, pick Instagram, sign in **with Facebook**, and
+   tick both the Page **and** its Instagram account. If several Pages have an Instagram
+   account, DekBiz asks which one to use.
+
+If something goes wrong:
+
+- "No Instagram account found": the Instagram account is personal, not linked to a Page,
+  or its Page or Instagram account was not ticked when signing in. Fix it and connect again.
+- "Invalid Scopes" on the Facebook sign-in page: the app only accepts configurations.
+  Set `INSTAGRAM_LOGIN_CONFIG_ID` (step 4).
+- "(#10)" or "(#200)" permission errors when posting: the configuration is missing
+  `instagram_content_publish`, or the person has no role on the app (step 6).
+- An Instagram account connected with the old Instagram Login must be connected again.
 
 ## Other platforms (later)
 
