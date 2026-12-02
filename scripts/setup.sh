@@ -103,11 +103,10 @@ ask YOUTUBE_CLIENT_ID      "YouTube: OAuth client ID (Google Cloud > APIs & Serv
 ask YOUTUBE_CLIENT_SECRET  "YouTube: OAuth client secret" secret optional
 ask TIKTOK_CLIENT_KEY      "TikTok: client key (developers.tiktok.com > your app)" "" optional
 ask TIKTOK_CLIENT_SECRET   "TikTok: client secret" secret optional
-ask INSTAGRAM_APP_ID       "Instagram: Instagram app ID (Meta app > Instagram > API setup with Instagram login)" "" optional
-ask INSTAGRAM_APP_SECRET   "Instagram: Instagram app secret" secret optional
-ask META_APP_ID            "Facebook: Meta app ID (Meta app > Settings > Basic)" "" optional
-ask META_APP_SECRET        "Facebook: Meta app secret" secret optional
-ask META_LOGIN_CONFIG_ID   "Facebook: Login for Business configuration ID (only if Meta made you create one)" "" optional
+ask META_APP_ID            "Facebook + Instagram: Meta app ID (Meta app > Settings > Basic)" "" optional
+ask META_APP_SECRET        "Facebook + Instagram: Meta app secret" secret optional
+ask META_LOGIN_CONFIG_ID   "Facebook: Login for Business configuration ID for Pages (only if Meta made you create one)" "" optional
+ask INSTAGRAM_LOGIN_CONFIG_ID "Instagram: Login for Business configuration ID for Instagram (see docs/platforms.md)" "" optional
 note "Web board (optional, see README > Web board):"
 ask LINE_LOGIN_CHANNEL_ID "LINE Login channel ID (numbers), Enter to skip" "" optional
 ask LIFF_ID "LIFF ID (looks like 2001234567-AbCdEfGh), Enter to skip" "" optional
@@ -159,8 +158,8 @@ deploy() {
       "GEMINI_MODELS","ANTHROPIC_API_KEY","CLAUDE_MODEL","LLM_PROVIDER","BOT_NAME","TIMEZONE","CRON_SECRET","SESSION_SECRET",
       "REVIEW_HOUR","UPLOAD_TIME","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
-      "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY","INSTAGRAM_APP_ID","INSTAGRAM_APP_SECRET",
-      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
+      "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY",
+      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
     const env = Object.fromEntries(fs.readFileSync(".env","utf8").split("\n").filter(l => l.includes("=") && !l.startsWith("#"))
       .map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     console.log(keep.filter(k => env[k]).map(k => k + ": " + JSON.stringify(env[k])).join("\n"));

@@ -1,66 +1,74 @@
-// Instagram Reels through the Instagram API with Instagram Login (a Professional
-// account: Business or Creator; no Facebook Page needed). The file is pushed
-// with a resumable upload (a Drive link can't be fetched by Instagram).
-// Works in Development mode for accounts that have a role on the Meta app.
+// Instagram Reels through the Instagram API with Facebook Login (Meta's "Unified
+// login"; new Meta apps no longer offer Instagram Login). The person signs in
+// with Facebook, using the same Meta app as Facebook Pages (META_APP_ID /
+// META_APP_SECRET). The Instagram account must be Professional (Business or
+// Creator) and linked to a Facebook Page they manage. We keep that Page's token:
+// taken from a long-lived user token it does not expire, and it can publish for
+// the linked Instagram account.
+// Upload: container (resumable) -> push the bytes -> wait FINISHED -> media_publish.
+// Works in Development mode for people with a role on the Meta app.
 
 import { call, sendStream, poll, captionOf, PlatformError } from './http.js';
 
-const DAY = 86400_000;
+export const INSTAGRAM_SCOPES = 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement';
 
 export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream, wait }) {
   const c = cfg.platforms.instagram;
-  const G = `https://graph.instagram.com/${cfg.platforms.graphVersion}`;
-
-  /** Long-lived tokens last 60 days; refresh when less than 20 days are left. */
-  async function accessToken(tok, onToken) {
-    if (tok.expires_at - Date.now() > 20 * DAY) return tok.access_token;
-    if (tok.expires_at < Date.now()) throw new PlatformError('Instagram access expired: connect the account again', { status: 401 });
-    const { data } = await call(fetch, `https://graph.instagram.com/refresh_access_token?${new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: tok.access_token })}`);
-    const next = { ...tok, access_token: data.access_token, expires_at: Date.now() + (data.expires_in || 60 * 86400) * 1000 };
-    Object.assign(tok, next);
-    await onToken?.(next);
-    return next.access_token;
-  }
+  const V = cfg.platforms.graphVersion;
+  const G = `https://graph.facebook.com/${V}`;
 
   return {
     id: 'instagram',
     name: 'Instagram',
     configured: () => !!(c.appId && c.appSecret),
-    authUrl: ({ redirectUri, state }) => `https://www.instagram.com/oauth/authorize?${new URLSearchParams({
-      client_id: c.appId, redirect_uri: redirectUri, response_type: 'code', state,
-      scope: 'instagram_business_basic,instagram_business_content_publish',
+    authUrl: ({ redirectUri, state }) => `https://www.facebook.com/${V}/dialog/oauth?${new URLSearchParams({
+      client_id: c.appId, redirect_uri: redirectUri, state, response_type: 'code',
+      ...(c.configId ? { config_id: c.configId } : { scope: INSTAGRAM_SCOPES }),
     })}`,
 
+    /** Returns one Instagram account, or `choices` when several Pages have one linked. */
     async exchange({ code, redirectUri }) {
-      const { data: short } = await call(fetch, 'https://api.instagram.com/oauth/access_token', {
-        method: 'POST', form: { client_id: c.appId, client_secret: c.appSecret, grant_type: 'authorization_code', redirect_uri: redirectUri, code },
-      });
-      const { data: long } = await call(fetch, `https://graph.instagram.com/access_token?${new URLSearchParams({
-        grant_type: 'ig_exchange_token', client_secret: c.appSecret, access_token: short.access_token,
+      const { data: short } = await call(fetch, `${G}/oauth/access_token?${new URLSearchParams({ client_id: c.appId, client_secret: c.appSecret, redirect_uri: redirectUri, code })}`);
+      const { data: long } = await call(fetch, `${G}/oauth/access_token?${new URLSearchParams({
+        grant_type: 'fb_exchange_token', client_id: c.appId, client_secret: c.appSecret, fb_exchange_token: short.access_token,
       })}`);
-      const { data: me } = await call(fetch, `${G}/me?${new URLSearchParams({ fields: 'user_id,username,account_type', access_token: long.access_token })}`);
-      return {
-        token: { access_token: long.access_token, user_id: String(me.user_id || short.user_id), expires_at: Date.now() + (long.expires_in || 60 * 86400) * 1000 },
-        account: me.username ? `@${me.username}` : 'Instagram account',
-      };
+      const { data: pages } = await call(fetch, `${G}/me/accounts?${new URLSearchParams({
+        fields: 'id,name,access_token,instagram_business_account{id,username}', limit: '100', access_token: long.access_token,
+      })}`);
+      const list = (pages.data || []).filter((p) => p.access_token && p.instagram_business_account?.id).map((p) => {
+        const ig = p.instagram_business_account;
+        return {
+          token: { ig_user_id: String(ig.id), page_id: p.id, access_token: p.access_token },
+          account: ig.username ? `@${ig.username} (${p.name})` : `Instagram of ${p.name}`,
+        };
+      });
+      if (!list.length) {
+        throw new PlatformError('No Instagram account found. The Instagram account must be Professional (Business or Creator) and linked to a Facebook Page you manage, and you must allow DekBiz to use both the Page and the Instagram account when signing in.');
+      }
+      return list.length === 1 ? list[0] : { choices: list };
     },
 
-    async upload({ token, video, file, onToken }) {
-      const at = await accessToken(token, onToken);
-      const params = {
-        media_type: 'REELS', upload_type: 'resumable', share_to_feed: 'true',
-        caption: captionOf(video, { max: 2200, note: cfg.aiCaptionNote }), access_token: at,
-      };
-      const { data: box } = await call(fetch, `${G}/${token.user_id}/media`, { method: 'POST', form: params });
-      if (!box.id || !box.uri) throw new PlatformError('Instagram did not start the upload');
-      await send({ url: box.uri, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+    async upload({ token, video, file }) {
+      if (!token.ig_user_id) throw new PlatformError('Instagram must be connected again (it now signs in with Facebook)', { status: 401 });
+      const at = token.access_token;
+      const ig = token.ig_user_id;
+      const { data: box } = await call(fetch, `${G}/${ig}/media`, {
+        method: 'POST',
+        form: {
+          media_type: 'REELS', upload_type: 'resumable', share_to_feed: 'true',
+          caption: captionOf(video, { max: 2200, note: cfg.aiCaptionNote }), access_token: at,
+        },
+      });
+      if (!box.id) throw new PlatformError('Instagram did not start the upload');
+      const uploadUrl = box.uri || `https://rupload.facebook.com/ig-api-upload/${V}/${box.id}`;
+      await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${box.id}?${new URLSearchParams({ fields: 'status_code,status', access_token: at })}`);
         if (s.status_code === 'FINISHED') return true;
         if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new PlatformError(`Instagram could not process the video: ${s.status || s.status_code}`);
         return undefined;
       }, { everyMs: 8000, timeoutMs: 10 * 60_000, wait });
-      const { data: pub } = await call(fetch, `${G}/${token.user_id}/media_publish`, { method: 'POST', form: { creation_id: box.id, access_token: at } });
+      const { data: pub } = await call(fetch, `${G}/${ig}/media_publish`, { method: 'POST', form: { creation_id: box.id, access_token: at } });
       let url = '';
       try {
         const { data: m } = await call(fetch, `${G}/${pub.id}?${new URLSearchParams({ fields: 'permalink', access_token: at })}`);

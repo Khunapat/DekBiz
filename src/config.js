@@ -74,9 +74,13 @@ export function loadConfig(env = process.env) {
         mode: env.TIKTOK_MODE === 'direct' ? 'direct' : 'inbox',
         privacy: env.TIKTOK_PRIVACY || 'SELF_ONLY',
       },
+      // Instagram signs in with Facebook Login on the same Meta app as Facebook Pages
+      // (new Meta apps no longer offer Instagram Login).
       instagram: {
-        appId: env.INSTAGRAM_APP_ID || '',
-        appSecret: env.INSTAGRAM_APP_SECRET || '',
+        appId: env.META_APP_ID || '',
+        appSecret: env.META_APP_SECRET || '',
+        // Its own Login for Business configuration (Instagram permissions); empty = scopes
+        configId: env.INSTAGRAM_LOGIN_CONFIG_ID || '',
       },
       facebook: {
         appId: env.META_APP_ID || '',
