@@ -54,16 +54,20 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
       if (!token.ig_user_id) throw new PlatformError('Instagram must be connected again (it now signs in with Facebook)', { status: 401 });
       const at = token.access_token;
       const ig = token.ig_user_id;
+      const base = {
+        media_type: 'REELS', share_to_feed: 'true',
+        caption: captionOf(video, { max: 2200, note: cfg.aiCaptionNote }), access_token: at,
+      };
+      // Preferred: Instagram fetches the video from the bot's signed link (video_url).
+      // Without a public link: resumable upload of the bytes to rupload.facebook.com.
       const { data: box } = await call(fetch, `${G}/${ig}/media`, {
-        method: 'POST',
-        form: {
-          media_type: 'REELS', upload_type: 'resumable', share_to_feed: 'true',
-          caption: captionOf(video, { max: 2200, note: cfg.aiCaptionNote }), access_token: at,
-        },
+        method: 'POST', form: file.url ? { ...base, video_url: file.url } : { ...base, upload_type: 'resumable' },
       });
       if (!box.id) throw new PlatformError('Instagram did not start the upload');
-      const uploadUrl = box.uri || `https://rupload.facebook.com/ig-api-upload/${V}/${box.id}`;
-      await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+      if (!file.url) {
+        const uploadUrl = box.uri || `https://rupload.facebook.com/ig-api-upload/${V}/${box.id}`;
+        await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+      }
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${box.id}?${new URLSearchParams({ fields: 'status_code,status', access_token: at })}`);
         if (s.status_code === 'FINISHED') return true;

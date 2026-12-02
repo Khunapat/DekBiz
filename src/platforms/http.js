@@ -38,7 +38,8 @@ export function errorText(d) {
   const e = d.error;
   if (typeof e === 'string') return [e, d.error_description].filter(Boolean).join(': ');
   if (e?.message) return [e.code && e.code !== 'ok' ? e.code : '', e.message, e.error_user_msg].filter(Boolean).join(': ');
-  return d.message || d.error_message || '';
+  if (d.debug_info?.message) return [d.debug_info.type, d.debug_info.message].filter(Boolean).join(': ');
+  return d.message || d.error_message || (typeof d.raw === 'string' ? d.raw.slice(0, 200) : '');
 }
 
 /** Send a Node stream as the request body. `transport` is injectable for tests. */

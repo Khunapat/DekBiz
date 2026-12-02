@@ -6,14 +6,17 @@ import { PLATFORMS, PLATFORM_NAME } from './library.js';
 import { tokenKey } from './tokens.js';
 
 export class Publisher {
-  constructor({ cfg, library, drive, tokens, platforms, now = () => new Date() }) {
-    Object.assign(this, { cfg, library, drive, tokens, platforms, now });
+  constructor({ cfg, library, drive, tokens, platforms, links = null, now = () => new Date() }) {
+    Object.assign(this, { cfg, library, drive, tokens, platforms, links, now });
   }
 
   fileOf(v) {
     return {
       id: v.video_file_id, size: Number(v.size) || 0, mimeType: /\.mov$/i.test(v.file_name) ? 'video/quicktime' : 'video/mp4',
       open: async () => (await this.drive.stream(v.video_file_id)).stream,
+      // Signed link to the bytes (/media/file, Range support) for platforms that fetch
+      // the video themselves (Instagram). '' when the bot has no public address yet.
+      url: this.links?.url(`/media/file/${v.id}`, 2 * 3600_000) || '',
     };
   }
 
