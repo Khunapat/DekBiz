@@ -617,7 +617,8 @@ function videoSide() {
   else if (v.status === 'rejected') { actions = b('undo', 'Undo reject', 'undo'); say = `Rejected${v.decided_by ? ` by ${v.decided_by}` : ''}. It will not be posted unless someone undoes this.`; }
   else if (v.status === 'uploading') { say = 'Posting right now. This page updates by itself.'; }
   else if (['partial', 'failed'].includes(v.status)) {
-    actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '') + (failed.length || !unsure.length ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '');
+    actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '') + (failed.length || !unsure.length ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
+      + ((S?.attention || []).some((a) => a.videoId === v.id) ? b('dismiss', 'Stop reminding', 'x') : '');
     say = unsure.length ? `It may already be on ${unsure.map((u) => P[u.platform]).join(', ')}. Check the account first: "It is there" marks it posted, "Post again" sends it again.` : 'It did not post everywhere. "Try again" sends it only to the platforms that failed.';
   } else if (v.status === 'posted') { say = 'Posted everywhere it should go.'; }
   else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
@@ -627,7 +628,7 @@ function videoSide() {
     const acct = c?.connected?.[p];
     const link = safeUrl(u?.url);
     return `<div class="plat"><div class="t">${esc(P[p] || p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
-      <div class="tags">${u ? tag(USTATUS[u.status], u.status) : `<span class="tag todo">${acct ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}</div>
+      <div class="tags">${u ? tag(USTATUS[u.status], u.status) : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}</div>
       ${u && u.status !== 'posted' && u.plain ? `<div class="d">${esc(u.plain)}</div>` : ''}
       ${u && u.status !== 'posted' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
       ${u?.finished ? `<div class="raw">${esc(fmtTime(u.finished))}${u.by ? ` · started by ${esc(u.by)}` : ''}</div>` : ''}</div>`;

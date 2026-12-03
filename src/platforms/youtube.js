@@ -65,7 +65,9 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
       });
       const location = start.headers.get('location');
       if (!location) throw new PlatformError('YouTube did not start the upload');
-      const res = await send({ url: location, method: 'PUT', headers: { 'Content-Type': file.mimeType || 'video/mp4' }, body: await file.open(), size: file.size });
+      const body = await file.open();
+      file.mark?.();
+      const res = await send({ url: location, method: 'PUT', headers: { 'Content-Type': file.mimeType || 'video/mp4' }, body, size: file.size });
       const id = res.data.id;
       if (!id) throw new PlatformError('YouTube did not return a video id');
       const privacy = res.data.status?.privacyStatus || c.privacy;

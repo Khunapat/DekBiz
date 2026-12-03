@@ -157,11 +157,16 @@ request limit, and uploads run inside an open request so the CPU stays on.
 
 ## Running unattended
 
-- **Never twice.** Before any bytes go to a platform, the Uploads row is marked
-  `sending`. If the bot stops in the middle, or the platform never answers, the row
-  becomes `unconfirmed` and the bot does **not** send it again by itself: the card and
-  the video's page ask a person to look, then tap **It is there** or **Post again**.
-  A platform that already has the video is skipped on every retry.
+- **Never twice.** Before anything goes to a platform, the Uploads row is marked
+  `sending`. Once any byte, or any publish call, *may* have left the bot, the try is never
+  repeated by itself and never called a plain failure: unless the platform itself said
+  "this video failed", the row becomes `unconfirmed`, and the card and the video's page
+  ask a person to look, then tap **It is there** or **Post again**. Right before each
+  platform the run checks that it still holds the video and reads that platform's row
+  again, so two runs (or a run and a person's tap) cannot both send it. **It is there**
+  is refused while an upload is running. A platform that already has the video is
+  skipped on every retry, and a video the platform accepted stays `posted` with its link
+  even if writing that to the Sheet fails at first (the write is tried again).
 - **Passing failures are retried.** When a platform is busy or unreachable *and nothing
   was sent yet*, the bot waits (`UPLOAD_RETRY_WAIT` seconds, then three times longer)
   and tries again, up to `UPLOAD_RETRIES` more times. If it still fails, the report card
@@ -171,6 +176,11 @@ request limit, and uploads run inside an open request so the CPU stays on.
   the daily summary, with what to do (connect it again).
 - **Running out of videos.** A channel with `LOW_QUEUE_DAYS` days of videos left (or
   none) is flagged the same way.
+- **Failed videos** are listed under "needs attention" for `FAILED_ALERT_DAYS` days
+  (default 14), not for ever; **Stop reminding** on the video's page removes one sooner
+  (it comes back if the video fails again).
+- **One Drive scan at a time**, also across two running copies of the bot (a lock row in
+  the Kv tab), and a Drive folder that already has a row is never added again.
 - **One short daily summary** card: what was posted yesterday, what is planned today,
   and what needs attention. It costs no extra push on days with a review card. On a
   day without one it is pushed alone only when something *new* needs attention, or the
@@ -184,8 +194,11 @@ sign-in problems, settings changes, scans that found something, alerts, errors. 
 has the time, level (info / warning / error), channel, video, platform, who did it,
 a short action word and a full sentence that can be read months later without the code.
 
-Quiet hourly checks write nothing; one `daily_summary` row a day says how many ran. Rows
-older than `LOG_KEEP_DAYS` (default 365) move to the **LogArchive** tab. Tokens, signed
+Quiet hourly checks write nothing; one `daily_summary` row a day says how many ran. A
+`startup` row is written once per new version, not on every cold start. Adding a row does
+not read the whole tab. Rows older than `LOG_KEEP_DAYS` (default 365) move to the
+**LogArchive** tab: one copy of the bot at a time, columns people added go along, and rows
+are removed only if they are still exactly where they were when copied. Tokens, signed
 links, app secrets and the group code are removed before anything is written or printed.
 Read it on the web's Activity page, or in the Sheet.
 
@@ -219,7 +232,7 @@ end**; existing columns and rows are never reordered or cleared.
   also `rejected` and `missing`.
 - **Uploads**: one row per video × platform: status (`sending`, `posted`, `failed`,
   `unconfirmed`, `skipped`), url, remote id, privacy, error
-- **Kv**: team group, push counter, notices, account health
+- **Kv**: team group, push counter, notices, account health, dismissed reminders, the scan and archive locks
 - **Log**: time, who, chat, action, detail, **level, channel, video, platform**
 - **LogArchive**: the same columns; rows older than about a year
 
@@ -250,8 +263,12 @@ prints the redirect URLs for each platform app:
 `https://<service>/oauth/youtube|tiktok|instagram|facebook`.
 
 Settings added for running unattended (all optional, defaults shown in `.env.example`):
-`BOT_NAME`, `LOW_QUEUE_DAYS`, `EXPIRY_WARN_DAYS`, `UPLOAD_RETRIES`, `UPLOAD_RETRY_WAIT`,
-`LOG_KEEP_DAYS`, `DAILY_SUMMARY`.
+`BOT_NAME`, `LOW_QUEUE_DAYS`, `EXPIRY_WARN_DAYS`, `FAILED_ALERT_DAYS`, `UPLOAD_RETRIES`,
+`UPLOAD_RETRY_WAIT`, `LOG_KEEP_DAYS`, `DAILY_SUMMARY`.
+
+If the Sheet cannot be fully prepared on start (for example a tab whose grid is too narrow
+and cannot be widened), the bot still starts and posts, writes one `setup_problem` row
+saying which columns are missing, and tries again on every start.
 
 ## Development
 

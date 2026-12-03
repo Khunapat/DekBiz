@@ -94,12 +94,14 @@ export function boardRouter({
 
   // ---- reading ---------------------------------------------------------------
   const uploadOut = (u) => ({
-    video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: u.error || '', finished: u.finished || '', by: u.by || '',
+    video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: tidy(u.error), finished: u.finished || '', by: u.by || '',
     plain: u.status === 'posted' ? '' : explain(u.error || '', u.platform).plain,
   });
+  /** Text a platform or an error left on a row: cleaned again on the way out, whatever wrote it. */
+  const tidy = (s, max = 300) => (s ? activity.clean(s, max) : '');
   const videoOut = (v) => ({
     id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
-    plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: v.note, ai: v.ai, updated: v.updated,
+    plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: tidy(v.note, 200), ai: v.ai, updated: v.updated,
   });
 
   api.get('/state', signedIn, safe('read the data', async (req, res) => {
@@ -138,7 +140,10 @@ export function boardRouter({
     const v = await library.video(id);
     if (!v) return null;
     const ch = await library.channel(v.channel_id);
-    const ups = (await library.uploads(v.id)).map(uploadOut);
+    // Someone with only a signed link gets what is needed to watch this one video:
+    // no account names, no error text, no notes, no names of people.
+    const ups = (await library.uploads(v.id)).map(uploadOut).map((u) => (viewer ? u : { video_id: u.video_id, platform: u.platform, status: u.status, url: u.status === 'posted' ? u.url : '' }));
+    const base = viewer ? videoOut(v) : { ...videoOut(v), note: '', decided_by: '' };
     // previous / next: the channel's videos in the order they are posted
     const list = (await library.videos()).filter((x) => x.channel_id === v.channel_id);
     const i = list.findIndex((x) => x.id === v.id);
@@ -146,8 +151,8 @@ export function boardRouter({
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
-      video: { ...videoOut(v), caption: v.caption, hashtags: v.hashtags, file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at },
-      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, platforms: ch.platformList, connected: Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) } : null,
+      video: { ...base, caption: v.caption, hashtags: v.hashtags, ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at } : {}) },
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -209,6 +214,7 @@ export function boardRouter({
       case 'retry': r = await A.retry(id, by, 'web'); break;
       case 'again': r = await A.retry(id, by, 'web', { again: true }); break;
       case 'confirm': r = await A.confirmPosted(id, by, 'web'); break;
+      case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
       default: return res.status(400).json({ error: 'Unknown action' });
     }
     if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text });

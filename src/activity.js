@@ -22,10 +22,10 @@ export const LEVELS = ['info', 'warning', 'error'];
 /** Groups of actions for the "kind" filter on the web's Activity page. */
 export const KINDS = {
   uploads: { label: 'Uploads', actions: ['upload', 'upload_retry', 'upload_stuck', 'retry', 'post_again', 'confirm_posted', 'post_now'] },
-  decisions: { label: 'Approvals', actions: ['review_sent', 'approve', 'reject', 'undo', 'time', 'swap'] },
+  decisions: { label: 'Approvals', actions: ['review_sent', 'approve', 'reject', 'undo', 'time', 'swap', 'dismiss'] },
   accounts: { label: 'Accounts', actions: ['connect', 'connect_failed', 'disconnect', 'sign_in_problem', 'sign_in_ok'] },
   settings: { label: 'Settings', actions: ['settings', 'register_group'] },
-  system: { label: 'System', actions: ['startup', 'scan', 'daily_summary', 'alert', 'push_skipped', 'cron_error', 'webhook_error', 'error', 'archive', 'question'] },
+  system: { label: 'System', actions: ['startup', 'setup_problem', 'scan', 'daily_summary', 'alert', 'push_skipped', 'push_failed', 'cron_error', 'webhook_error', 'error', 'archive', 'question'] },
 };
 export const kindOf = (action) => Object.entries(KINDS).find(([, k]) => k.actions.includes(action))?.[0] || 'system';
 
@@ -131,10 +131,10 @@ export class Activity {
   }
 
   /** Move rows older than `keepDays` to the LogArchive tab. Returns how many moved. */
-  async archive(keepDays = 365) {
+  async archive(keepDays = 365, { pauseMs = 0 } = {}) {
     const before = new Date(this.now().getTime() - keepDays * 86400_000).toISOString();
     try {
-      const n = await this.db.archiveOld('Log', 'LogArchive', before);
+      const n = await this.db.archiveOld('Log', 'LogArchive', before, { pauseMs });
       if (n) await this.info('archive', `Moved ${n} log row${n === 1 ? '' : 's'} older than ${keepDays} days from the Log tab to the LogArchive tab, to keep the Log tab small.`);
       return n;
     } catch (err) {

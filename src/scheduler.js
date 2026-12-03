@@ -54,7 +54,7 @@ export class Scheduler {
 
   /** Log a Drive scan only when it found something or failed (an empty scan is just counted). */
   async noteScan(r) {
-    if (!r || r.skipped) return;
+    if (!r || r.skipped || r.busy) return;
     if (r.error) {
       // the same error every hour would flood the log: write it once per day
       const key = `scan_error:${zonedClock(this.cfg.timeZone, this.now()).day}`;
@@ -86,7 +86,7 @@ export class Scheduler {
         + `${checks.checked} account sign-in${checks.checked === 1 ? '' : 's'} checked, ${checks.broken} not working. `
         + (needs.length ? `Needs attention: ${needs.map((a) => a.text).join(' ')}` : 'Nothing needs attention.'),
     });
-    await this.activity.archive(this.cfg.care.logKeepDays);
+    await this.activity.archive(this.cfg.care.logKeepDays, { pauseMs: this.cfg.claimPauseMs ?? 0 });
     return { summary: s, checks: ticks?.n ?? null, needs };
   }
 
@@ -100,8 +100,13 @@ export class Scheduler {
     if (!group) return { planned: today.length, sent: false, why: 'no team group' };
     if (!waiting.length) {
       // No review card today. The summary goes out alone only when it is worth a push.
-      const sentSummary = summaryCard && (mode === 'always' || await this.worthAlerting(daily.needs))
-        ? await this.line.push(group, summaryCard, { kind: 'summary' }) : false;
+      let sentSummary = false;
+      if (summaryCard && (mode === 'always' || await this.worthAlerting(daily.needs))) {
+        sentSummary = await this.line.push(group, summaryCard, { kind: 'summary' }).catch(async (err) => {
+          await this.activity.error('push_failed', `LINE did not accept the daily summary card, so it was not sent: ${err?.message || err}`, { chat: 'schedule' });
+          return false;
+        });
+      }
       if (sentSummary) {
         await this.rememberAlerts(daily.needs);
         await this.activity.info('alert', `Sent the daily summary card to the LINE group on its own (no videos to review today) because something needs attention: ${daily.needs.map((a) => a.text).join(' ') || 'daily summary is set to always'}`, { chat: 'schedule' });
@@ -109,14 +114,25 @@ export class Scheduler {
       return { planned: today.length, sent: false, why: 'nothing to review', summary: sentSummary };
     }
     const msg = await this.bot.todayMessage({ skipped });
-    const sent = await this.line.push(group, [msg, summaryCard], { kind: 'review' });
+    // The summary card rides along in the same push. If LINE turns the pair down, the
+    // review card must still go out: it is sent again on its own.
+    let withSummary = !!summaryCard;
+    let sent;
+    try {
+      sent = await this.line.push(group, [msg, summaryCard], { kind: 'review' });
+    } catch (err) {
+      if (!summaryCard) throw err;
+      withSummary = false;
+      await this.activity.error('push_failed', `LINE did not accept the review card together with the daily summary card (${err?.message || err}). The review card is sent again without the summary.`, { chat: 'schedule' });
+      sent = await this.line.push(group, msg, { kind: 'review' });
+    }
     if (sent) {
-      if (daily?.needs) await this.rememberAlerts(daily.needs);
-      await this.activity.info('review_sent', `Sent the review card to the LINE group with ${waiting.length} video${waiting.length === 1 ? '' : 's'} to approve: ${waiting.map((v) => `"${v.title || v.episode}" (${v.channel}, ${v.plan_time})`).join(', ')}.${summaryCard ? ' The daily summary card went with it.' : ''}`, { chat: 'schedule' });
+      if (daily?.needs && withSummary) await this.rememberAlerts(daily.needs);
+      await this.activity.info('review_sent', `Sent the review card to the LINE group with ${waiting.length} video${waiting.length === 1 ? '' : 's'} to approve: ${waiting.map((v) => `"${v.title || v.episode}" (${v.channel}, ${v.plan_time})`).join(', ')}.${withSummary ? ' The daily summary card went with it.' : ''}`, { chat: 'schedule' });
     } else {
       await this.activity.warn('push_skipped', `The review card for ${waiting.length} video${waiting.length === 1 ? '' : 's'} was NOT sent: the month's LINE message allowance is nearly used up. The videos can still be approved on the web.`, { chat: 'schedule' });
     }
-    return { planned: today.length, waiting: waiting.length, sent, summary: sent && !!summaryCard };
+    return { planned: today.length, waiting: waiting.length, sent, summary: sent && withSummary };
   }
 
   /** A stand-alone alert is worth a push only when something is new, or was last said 3+ days ago. */
@@ -140,8 +156,10 @@ export class Scheduler {
         const r = await this.publisher.publish(id, { by, force });
         if (!r.busy) reports.push(r);
       } catch (err) {
-        console.error('publish failed', id, err?.message || err);
-        const v = await this.library.db.update('Videos', 'id', id, { status: 'failed', note: String(err?.message || err).slice(0, 200) });
+        // the error text may hold a link or a token from a platform: cleaned before it goes anywhere
+        const why = this.activity.clean(err?.message || err, 200);
+        console.error('publish failed', id, why);
+        const v = await this.library.db.update('Videos', 'id', id, (cur) => (cur.status === 'uploading' ? { status: 'failed', note: why } : {})).catch(() => null);
         await this.activity.error('upload', `Posting "${v?.title || v?.episode || id}" stopped with an unexpected error: ${err?.message || err}. It is marked as not posted; someone can tap Retry.`, { channel: v?.channel || '', video: v ? `${v.title || v.episode} (${v.id})` : id, chat: by === 'schedule' ? 'schedule' : 'button' });
       }
     }

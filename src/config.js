@@ -113,6 +113,8 @@ export function loadConfig(env = process.env) {
       uploadRetries: Math.max(0, Math.min(5, num(env.UPLOAD_RETRIES, 2))),
       // Seconds to wait before the first new try (the next wait is three times longer).
       retryWaitSeconds: Math.max(0, num(env.UPLOAD_RETRY_WAIT, 20)),
+      // A video that did not post everywhere is listed under "needs attention" for this many days.
+      failedAlertDays: Math.max(1, num(env.FAILED_ALERT_DAYS, 14)),
       // Log rows older than this many days move to the LogArchive tab.
       logKeepDays: Math.max(30, num(env.LOG_KEEP_DAYS, 365)),
       // The short daily summary card in LINE:

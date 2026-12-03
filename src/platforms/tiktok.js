@@ -98,7 +98,9 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
       for (let i = 0; i < count; i++) {
         const start = i * chunkSize;
         const end = i === count - 1 ? file.size - 1 : start + chunkSize - 1;
-        const body = count === 1 ? await file.open() : await readRange(drive, file.id, start, end);
+        // file.open() and file.range() tell the publisher that bytes are about to leave
+        const body = count === 1 ? await file.open() : file.range ? await file.range(start, end) : await readRange(drive, file.id, start, end);
+        file.mark?.();
         await send({
           url: init.upload_url, method: 'PUT', body, size: end - start + 1,
           headers: { 'Content-Type': file.mimeType || 'video/mp4', 'Content-Range': `bytes ${start}-${end}/${file.size}` },
@@ -107,7 +109,7 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
 
       const final = await poll(async () => {
         const s = await api('/post/publish/status/fetch/', at, { publish_id: init.publish_id });
-        if (s.status === 'FAILED') throw new PlatformError(`TikTok failed: ${s.fail_reason || 'unknown reason'}`, { status: 422 });
+        if (s.status === 'FAILED') throw new PlatformError(`TikTok failed: ${s.fail_reason || 'unknown reason'}`, { status: 422, definite: true });
         if (['PUBLISH_COMPLETE', 'SEND_TO_USER_INBOX'].includes(s.status)) return s;
         return undefined;
       }, { everyMs: 5000, timeoutMs: 8 * 60_000, wait });

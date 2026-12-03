@@ -73,12 +73,14 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
       if (!box.id) throw new PlatformError('Instagram did not start the upload');
       if (!file.url) {
         const uploadUrl = box.uri || `https://rupload.facebook.com/ig-api-upload/${V}/${box.id}`;
-        await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+        const body = await file.open();
+        file.mark?.();
+        await send({ url: uploadUrl, method: 'POST', body, size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
       }
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${box.id}?${new URLSearchParams({ fields: 'status_code,status', access_token: at })}`);
         if (s.status_code === 'FINISHED') return true;
-        if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new PlatformError(`Instagram could not process the video: ${s.status || s.status_code}`, { status: 422 });
+        if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new PlatformError(`Instagram could not process the video: ${s.status || s.status_code}`, { status: 422, definite: true });
         return undefined;
       }, { everyMs: 8000, timeoutMs: 10 * 60_000, wait });
       const { data: pub } = await call(fetch, `${G}/${ig}/media_publish`, { method: 'POST', form: { creation_id: box.id, access_token: at } });

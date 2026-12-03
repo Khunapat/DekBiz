@@ -25,10 +25,12 @@ export const newId = () => randomBytes(6).toString('base64url').replace(/[-_]/g,
 export const platformsOf = (ch) => String(ch?.platforms || '').toLowerCase().split(/[\s,]+/).filter((p) => PLATFORMS.includes(p));
 export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.active || '').trim());
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+/** Rows in Sheet order, keeping only the first one for each value of `key` (rows without a value are all kept). */
+const firstOf = (rows, key) => { const seen = new Set(); return rows.filter((r) => { if (!r[key]) return true; if (seen.has(r[key])) return false; seen.add(r[key]); return true; }); };
 
 export class Library {
-  constructor({ db, drive, cfg, now = () => new Date() }) {
-    Object.assign(this, { db, drive, cfg, now });
+  constructor({ db, drive, cfg, now = () => new Date(), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+    Object.assign(this, { db, drive, cfg, now, wait });
     this.tz = cfg.timeZone;
     this.locks = new Map();
   }
@@ -40,7 +42,7 @@ export class Library {
 
   // ---- reading ---------------------------------------------------------------
   async channels() {
-    const rows = (await this.db.all('Channels')).filter((c) => c.id);
+    const rows = firstOf((await this.db.all('Channels')).filter((c) => c.id), 'id');
     // A channel with no colour in the Sheet yet still shows one (the next free palette
     // colour, in Sheet order); ensureColors() writes it down so it never changes.
     const colors = assignColors(rows);
@@ -51,7 +53,9 @@ export class Library {
   }
   /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
   async ensureColors() {
-    const rows = (await this.db.all('Channels', { fresh: true })).filter((c) => c.id);
+    const t = await this.db.table('Channels', { fresh: true });
+    if (!t.header.includes('color')) return 0; // the column could not be added yet: colours are worked out on the fly
+    const rows = firstOf(t.rows.map((r) => ({ ...r.obj })).filter((c) => c.id), 'id');
     const colors = assignColors(rows);
     let n = 0;
     for (const c of rows) {
@@ -66,35 +70,61 @@ export class Library {
     const n = String(name || '').trim().toLowerCase();
     return (await this.channels()).find((c) => c.name.toLowerCase() === n) || null;
   }
+  /**
+   * One row per Drive folder. Should two rows ever exist for the same folder (two
+   * scans at the very same moment), only the first one counts everywhere: it is the
+   * only one that can be planned, approved or posted.
+   */
   async videos() {
-    return (await this.db.all('Videos')).filter((v) => v.id).sort((a, b) => natural(a.channel, b.channel) || natural(a.sort, b.sort));
+    return firstOf((await this.db.all('Videos')).filter((v) => v.id), 'folder_id').sort((a, b) => natural(a.channel, b.channel) || natural(a.sort, b.sort));
   }
   async video(id) { return (await this.videos()).find((v) => v.id === id) || null; }
   async queueOf(channelId) { return (await this.videos()).filter((v) => v.channel_id === channelId && v.status === 'queued'); }
-  async uploads(videoId) { return (await this.db.all('Uploads')).filter((u) => !videoId || u.video_id === videoId); }
+  async uploads(videoId, opts) { return (await this.db.all('Uploads', opts)).filter((u) => !videoId || u.video_id === videoId); }
 
   // ---- Drive -> Sheet ------------------------------------------------------
   /** New channels and episodes are added; text of open videos is refreshed; vanished ones marked missing. */
   async sync() {
     if (!this.drive || !this.cfg.driveFolderId) return { skipped: 'no Drive folder set' };
+    // One scan at a time. Inside this copy of the bot a second caller waits for the
+    // first and then finds nothing new. Another copy (a new revision starting) is
+    // kept out by a lease in the Kv tab that both can see.
+    return withLock(this.locks, 'sync', async () => {
+      let release = null;
+      for (let n = 0; n < 4 && !release; n++) {
+        if (n) await this.wait(5000);
+        release = await this.db.lease('scan', { pauseMs: this.cfg.claimPauseMs ?? 0 });
+      }
+      if (!release) return { busy: true };
+      try { return await this.scan(); } finally { await release().catch(() => {}); }
+    });
+  }
+
+  async scan() {
     const { channels, episodes } = await scanLibrary(this.drive, this.cfg.driveFolderId);
     const stamp = this.stamp();
-    const haveCh = new Map((await this.db.all('Channels')).map((c) => [c.id, c]));
+    const haveCh = new Map();
+    for (const c of await this.db.all('Channels', { fresh: true })) if (!haveCh.has(c.id)) haveCh.set(c.id, c);
     const newCh = channels.filter((c) => !haveCh.has(c.id));
     if (newCh.length) {
       const used = [...assignColors([...haveCh.values()].filter((c) => c.id)).values()];
-      await this.db.insert('Channels', newCh.map((c) => {
+      const rows = newCh.map((c) => {
         const color = nextColor(used);
         used.push(color);
         return { id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp, color };
-      }));
+      });
+      // Look once more right before writing: a channel that got a row in the meantime is not added again.
+      const now = new Set((await this.db.all('Channels', { fresh: true })).map((c) => c.id));
+      const fresh = rows.filter((c) => !now.has(c.id));
+      if (fresh.length) await this.db.insert('Channels', fresh);
     }
     for (const c of channels) {
       const had = haveCh.get(c.id);
       if (had && had.name !== c.name) await this.db.update('Channels', 'id', c.id, { name: c.name, updated: stamp }); // renamed in Drive
     }
 
-    const have = new Map((await this.db.all('Videos')).map((v) => [v.folder_id, v]));
+    const have = new Map();
+    for (const v of await this.db.all('Videos', { fresh: true })) if (!have.has(v.folder_id)) have.set(v.folder_id, v);
     const seen = new Set();
     const added = [];
     for (const e of episodes) {
@@ -117,7 +147,13 @@ export class Library {
         }
       }
     }
-    if (added.length) await this.db.insert('Videos', added);
+    if (added.length) {
+      // Look once more right before writing: a folder that got a row in the meantime is not added again.
+      const now = new Set((await this.db.all('Videos', { fresh: true })).map((v) => v.folder_id));
+      const fresh = added.filter((v) => !now.has(v.folder_id));
+      added.length = 0; added.push(...fresh);
+      if (added.length) await this.db.insert('Videos', added);
+    }
     let missing = 0;
     for (const v of have.values()) {
       if (!seen.has(v.folder_id) && OPEN.has(v.status)) { missing++; await this.db.update('Videos', 'id', v.id, { status: 'missing', updated: stamp }); }
@@ -258,16 +294,33 @@ export class Library {
     return r;
   }
 
-  /** Work out a video's status again from its upload rows (after a person confirmed a post by hand). */
+  /** Does the run that claimed `v` still hold it? (read from the Sheet now, not from memory) */
+  async holds(v) {
+    const cur = (await this.db.all('Videos', { fresh: true })).find((x) => x.id === v.id);
+    return !!cur && cur.status === 'uploading' && cur.updated === v.updated;
+  }
+
+  /** The run that holds `v` is done: write the video's result. Returns null when the run no longer holds it (nothing is written). */
+  async release(v, patch) {
+    await this.db.table('Videos', { fresh: true });
+    const r = await this.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? patch : 'taken over'));
+    return r.ok ? r.video : null;
+  }
+
+  /**
+   * Work out a video's status again from its upload rows (after a person confirmed a
+   * post by hand). Never while it is uploading: that run writes the status itself.
+   * Returns { ok, video } or { ok: false, why }.
+   */
   async settle(id) {
     const v = await this.video(id);
-    if (!v) return null;
+    if (!v) return { ok: false, why: 'gone' };
     const ch = await this.channel(v.channel_id);
     const wanted = (ch?.platformList || []);
-    const ups = await this.uploads(id);
+    const ups = await this.uploads(id, { fresh: true });
     const ok = wanted.filter((p) => ups.some((u) => u.platform === p && u.status === 'posted')).length;
     const status = wanted.length && ok === wanted.length ? 'posted' : ok ? 'partial' : 'failed';
-    return this.db.update('Videos', 'id', id, { status, updated: this.stamp() });
+    return this.change(id, (cur) => (cur.status === 'uploading' ? 'uploading' : { status }));
   }
 
   // ---- channel settings ------------------------------------------------------

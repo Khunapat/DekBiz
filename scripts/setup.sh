@@ -163,7 +163,7 @@ deploy() {
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
       "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY",
       "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_PAGE_IDS","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN",
-      "LOW_QUEUE_DAYS","EXPIRY_WARN_DAYS","UPLOAD_RETRIES","UPLOAD_RETRY_WAIT","LOG_KEEP_DAYS","DAILY_SUMMARY","CLAIM_PAUSE_MS"];
+      "LOW_QUEUE_DAYS","EXPIRY_WARN_DAYS","FAILED_ALERT_DAYS","UPLOAD_RETRIES","UPLOAD_RETRY_WAIT","LOG_KEEP_DAYS","DAILY_SUMMARY","CLAIM_PAUSE_MS"];
     const env = Object.fromEntries(fs.readFileSync(".env","utf8").split("\n").filter(l => l.includes("=") && !l.startsWith("#"))
       .map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     console.log(keep.filter(k => env[k]).map(k => k + ": " + JSON.stringify(env[k])).join("\n"));

@@ -38,8 +38,11 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Tokens only in Secret Manager, never in the Sheet, repo, log or chat.
   Never ask Jai to paste secrets into chat; they go in `.env` via `scripts/setup.sh`.
 - Official platform APIs only, no scraping or login automation; label AI content.
-- **Never post the same video to the same platform twice.** An upload whose outcome is
-  unknown becomes `unconfirmed` and waits for a person (`src/publisher.js`).
+- **Never post the same video to the same platform twice.** Once anything may have left
+  for a platform, an outcome that is not a clear "failed" from the platform itself is
+  `unconfirmed` and waits for a person; never retried by itself (`src/publisher.js`,
+  `PlatformError.definite`). New platform code must call `file.open()` / `file.range()` /
+  `file.mark()` before sending anything. Tests: `test/safety.test.js`.
 - **The Sheet is the database**: add columns only at the END of a tab; never reorder,
   rename or clear existing ones (`Db.init` in `src/sheets.js` does this safely).
 - **Every meaningful event gets one plain-sentence row** in the activity log

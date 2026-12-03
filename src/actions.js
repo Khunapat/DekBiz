@@ -9,7 +9,7 @@ import { PLATFORMS, PLATFORM_NAME } from './library.js';
 import { roundUpHour, isDayKey, isTime } from './dates.js';
 import { tokenKey } from './tokens.js';
 import { normalizeColor } from './colors.js';
-import { healthKey } from './health.js';
+import { healthKey, DISMISSED } from './health.js';
 import { quietActivity } from './activity.js';
 
 const title = (v) => v?.title || v?.episode || 'the video';
@@ -120,19 +120,34 @@ export class Actions {
     };
   }
 
-  /** A person looked at the account and the video IS there: mark the unconfirmed platforms as posted. */
+  /**
+   * A person looked at the account and the video IS there: mark the unconfirmed
+   * platforms as posted. Only when no upload of this video is running: a run that
+   * is still sending writes its own results, and nothing may change under it.
+   */
   async confirmPosted(id, by, via = 'LINE') {
-    const v = await this.library.video(id);
+    const v = (await this.library.db.all('Videos', { fresh: true })).find((x) => x.id === id);
     if (!v) return this.no({ why: 'gone' });
-    const unsure = (await this.library.uploads(id)).filter((u) => ['sending', 'unconfirmed'].includes(u.status));
+    if (!['partial', 'failed'].includes(v.status)) return this.no({ why: v.status, video: v });
+    const unsure = (await this.library.uploads(id, { fresh: true })).filter((u) => ['sending', 'unconfirmed'].includes(u.status));
     if (!unsure.length) return { ok: false, why: v.status, video: v, text: 'Nothing is waiting to be confirmed for this video.' };
     for (const u of unsure) {
       await this.library.recordUpload({ video_id: id, platform: u.platform, status: 'posted', error: `confirmed by ${by}`, finished: this.library.stamp() });
     }
     const names = unsure.map((u) => PLATFORM_NAME[u.platform]).join(', ');
-    const video = await this.library.settle(id);
+    const done = await this.library.settle(id);
     await this.activity.info('confirm_posted', `${by} checked ${names} and confirmed that "${title(v)}" is there. Marked as posted; it will not be sent again.`, this.about(v, by, via));
-    return { ok: true, video, text: `✓ ${by} confirmed it is on ${names}.` };
+    return { ok: true, video: done.video || v, text: `✓ ${by} confirmed it is on ${names}.` };
+  }
+
+  /** Stop reminding about a video that did not post everywhere (it stays as it is; a new failure reminds again). */
+  async dismiss(id, by, via = 'web') {
+    const v = await this.library.video(id);
+    if (!v) return this.no({ why: 'gone' });
+    if (!['partial', 'failed'].includes(v.status)) return this.no({ why: v.status, video: v });
+    await this.db.kvUpdate(DISMISSED, (m) => ({ ...(m || {}), [v.id]: this.library.stamp() }), {});
+    await this.activity.info('dismiss', `${by} dismissed the reminder about "${title(v)}" (${v.status === 'partial' ? 'posted on some platforms only' : 'not posted'}). It is no longer listed under "needs attention"; nothing else changed.`, this.about(v, by, via));
+    return { ok: true, video: v, text: `Reminder dismissed for "${title(v)}" (${by}).` };
   }
 
   // ---- channels --------------------------------------------------------------
@@ -225,6 +240,7 @@ export class Actions {
       return { ok: false, result: r, text: `I can't read the Drive folder yet: ${r.error.slice(0, 200)}\nShare the folder with the bot's service account (Viewer).` };
     }
     if (r.skipped) return { ok: false, result: r, text: 'No Drive folder is set (DRIVE_FOLDER_ID). Re-run the setup script.' };
+    if (r.busy) return { ok: true, result: r, text: 'Drive is being re-read right now by another check. Look again in a minute.' };
     const lines = [`Drive checked ✓ ${r.channels} channel${r.channels === 1 ? '' : 's'}, ${r.added} new video${r.added === 1 ? '' : 's'}.`];
     if (r.newChannels.length) lines.push(`New channel${r.newChannels.length > 1 ? 's' : ''}: ${r.newChannels.join(', ')}. Pick platforms: ${this.brand.cmd('channels')}`);
     if (r.missing) lines.push(`${r.missing} video${r.missing > 1 ? 's are' : ' is'} no longer in Drive.`);

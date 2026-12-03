@@ -58,6 +58,8 @@ export function accountHealth({ token, record = null, now = Date.now(), warnDays
 }
 
 export const healthKey = (platform, channelId) => `acct:${platform}:${channelId}`;
+/** Kv key: { <video id>: time a person dismissed the reminder about that failed video }. */
+export const DISMISSED = 'attention:dismissed';
 
 export class Care {
   constructor({ cfg, db, library, tokens, platforms = {}, activity, now = () => new Date() }) {
@@ -128,6 +130,9 @@ export class Care {
     const [channels, videos] = await Promise.all([this.library.channels(), this.library.videos()]);
     const items = [];
     const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
+    const nowMs = this.now().getTime();
+    const keepMs = (this.cfg.care.failedAlertDays ?? 14) * 86400_000;
+    const dismissed = await this.db.kvGet(DISMISSED, {}).catch(() => ({})) || {};
     for (const ch of channels) {
       if (!ch.isActive) continue;
       if (!ch.platformList.length) {
@@ -149,7 +154,12 @@ export class Care {
           text: waiting ? `${ch.name} has only ${waiting} video${waiting === 1 ? '' : 's'} left in Drive (about ${days} day${days === 1 ? '' : 's'}).` : `${ch.name} has no videos left in Drive.`,
         });
       }
+      // A video that did not post everywhere is listed for a while (FAILED_ALERT_DAYS, default 14),
+      // not for ever, and not after someone dismissed it (until it fails again).
       for (const v of videos.filter((x) => x.channel_id === ch.id && ['partial', 'failed'].includes(x.status))) {
+        const at = Date.parse(v.updated || '') || 0;
+        if (nowMs - at > keepMs) continue;
+        if (dismissed[v.id] && Date.parse(dismissed[v.id]) >= at) continue;
         items.push({ key: `failed:${v.id}`, level: 'error', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text: `${ch.name}: "${v.title || v.episode}" did not post everywhere. Open it to retry.` });
       }
     }

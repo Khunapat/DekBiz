@@ -46,7 +46,9 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
       const { data: start } = await call(fetch, `${G}/${token.page_id}/video_reels`, { method: 'POST', form: { upload_phase: 'start', access_token: at } });
       if (!start.video_id) throw new PlatformError('Facebook did not start the upload');
       const uploadUrl = start.upload_url || `https://rupload.facebook.com/video-upload/${V}/${start.video_id}`;
-      await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+      const body = await file.open();
+      file.mark?.();
+      await send({ url: uploadUrl, method: 'POST', body, size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
       const { data: fin } = await call(fetch, `${G}/${token.page_id}/video_reels`, {
         method: 'POST',
         form: {
@@ -54,12 +56,12 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
           description: captionOf(video, { max: 5000, note: cfg.aiCaptionNote }), title: video.title || '',
         },
       });
-      if (fin.success === false) throw new PlatformError('Facebook refused to publish the Reel', { status: 422 });
+      if (fin.success === false) throw new PlatformError('Facebook refused to publish the Reel', { status: 422, definite: true });
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${start.video_id}?${new URLSearchParams({ fields: 'status', access_token: at })}`);
         const st = s.status || {};
         if (st.video_status === 'error' || st.processing_phase?.status === 'error') {
-          throw new PlatformError(`Facebook could not process the video: ${st.processing_phase?.error?.message || 'error'}`, { status: 422 });
+          throw new PlatformError(`Facebook could not process the video: ${st.processing_phase?.error?.message || 'error'}`, { status: 422, definite: true });
         }
         if (st.video_status === 'ready' || st.publishing_phase?.status === 'complete') return true;
         return undefined;

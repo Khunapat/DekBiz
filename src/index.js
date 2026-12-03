@@ -20,6 +20,7 @@ import { makeBrand } from './brand.js';
 import { Activity } from './activity.js';
 import { Actions } from './actions.js';
 import { Care } from './health.js';
+import { greet } from './startup.js';
 
 const cfg = loadConfig();
 const brand = makeBrand(cfg);
@@ -54,12 +55,10 @@ scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, act
 let ready = null;
 let greeted = false;
 function init() {
-  ready ||= db.init().then(async () => {
+  ready ||= db.init().then(async (problems) => {
     if (greeted) return;
     greeted = true;
-    // One row per start-up, so the log shows every new version and every restart.
-    const filled = await library.ensureColors().catch(() => 0);
-    await activity.info('startup', `${brand.name} started${cfg.revision ? ` (revision ${cfg.revision})` : ''}. The Sheet opened fine; AI: ${ai.label}; Drive folder: ${cfg.driveFolderId ? 'set' : 'not set'}; web sign-in: ${cfg.board.liffId ? 'set' : 'not set'}${cfg.dryRun ? '; DRY RUN is on, so nothing is really posted' : ''}.${filled ? ` Gave a colour to ${filled} channel${filled === 1 ? '' : 's'} that had none.` : ''}`);
+    await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems });
   }).catch((err) => { ready = null; throw err; });
   return ready;
 }
