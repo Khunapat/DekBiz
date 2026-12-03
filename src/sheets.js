@@ -57,7 +57,7 @@ export const SCHEMA = {
   // (never 0). remote_id: the id the numbers were read with (for TikTok it can be a post
   // id found later; Uploads.remote_id is never changed). daily: {"YYYY-MM-DD": views}, the
   // last number seen on each day (35 days). note: why a number is missing, in plain words.
-  Views: ['video_id', 'platform', 'channel_id', 'remote_id', 'views', 'likes', 'comments', 'shares', 'fetched_at', 'note', 'daily', 'published_at'],
+  Views: ['video_id', 'platform', 'channel_id', 'remote_id', 'views', 'likes', 'comments', 'shares', 'fetched_at', 'note', 'daily', 'published_at', 'tried_at'],
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

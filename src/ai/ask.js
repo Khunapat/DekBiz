@@ -65,7 +65,8 @@ function platformLine(l, u, timeZone, vrow = null) {
     else bits.push(`posted${when ? ` at ${when}` : ''}`);
     // views only for a post that is published now (never a draft)
     const vt = isPublished(u) ? viewsText(vrow) : '';
-    if (vt) bits.push(`${vt}${vrow?.fetched_at ? ` (checked ${at(vrow.fetched_at, timeZone)})` : ''}`);
+    // "checked" only when nothing is wrong: a note says why numbers are missing or old
+    if (vt) bits.push(`${vt}${vrow?.fetched_at && !vrow.note ? ` (checked ${at(vrow.fetched_at, timeZone)})` : ''}${vrow?.note ? ` (${String(vrow.note).slice(0, 120)})` : ''}`);
   } else if (l.key === 'checking') bits.push(`try started ${at(u?.started, timeZone) || 'at an unknown time'}; not known whether it arrived${u?.status === 'held' ? ` (held: ${String(u.error || '').slice(0, 160)})` : ''}`);
   else if (l.key === 'failed') bits.push(`failed${when ? ` at ${when}` : ''}${u?.error ? `: ${String(u.error).slice(0, 120)}` : ''}`);
   else if (l.key === 'uploading') bits.push(`being sent now${u?.started ? ` (started ${at(u.started, timeZone)})` : ''}`);

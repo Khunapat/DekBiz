@@ -121,8 +121,8 @@ post, practice mode and a dry run have no views and are never read.
 | --- | --- | --- | --- | --- |
 | Call | `videos.list?part=statistics` (up to 50 ids per call, 1 quota unit) | Display API `POST /v2/video/query/` (up to 20 ids; fields `view_count`, `like_count`, `comment_count`, `share_count`) | `GET /{media-id}?fields=like_count,comments_count,total_views_count`, else `/{media-id}/insights?metric=views` | `GET /{video-id}?fields=likes.summary(true),comments.summary(true)` and `/{video-id}/video_insights?metric=blue_reels_play_count` |
 | Permission | `youtube.readonly` (the bot already asks for it) | `video.list` scope (?) | `instagram_manage_insights` (?) | `read_insights` (?) |
-| Without it | - | "Views need a reconnect" | Likes and comments still show; views say "Views need a reconnect" | Likes and comments still show; views say "Views need a reconnect" |
-| Notes | Likes can be hidden by the channel | Only a post that is public and whose TikTok post id is known; for a post sent in direct mode the bot asks `status/fetch` for the id first (?) | `total_views_count` may need the Page token (the bot uses it) (?) | Reels plays; `pages_manage_engagement` may also be needed for comment counts (?) |
+| Without it | - | "Views for TikTok are not switched on yet" (or, once in `VIEWS_PERMISSIONS`, "Views need a reconnect") | Likes and comments still show; views say the same | Likes and comments still show; views say the same |
+| Notes | Likes can be hidden by the channel | Only a post that is public and whose TikTok post id is known: a pasted `tiktok.com/@x/video/<id>` link first, then the post id; for a post known only by its `publish_id` (an inbox draft someone marked public) the bot asks `status/fetch` for the id, at most every 6 hours (?). Ids are 19 digits and kept as exact text | `total_views_count` may need the Page token (the bot uses it) (?) | Reels plays; `pages_manage_engagement` may also be needed for comment counts (?) |
 
 Problems (a missing permission, a broken sign-in, a slow or busy platform) become a short
 note on the video's numbers and on the Help page ("Views" line). They **never** mark a
@@ -135,15 +135,18 @@ What Jai must do once, in each platform's dashboard, then **reconnect** each acc
 
 - **YouTube**: nothing.
 - **TikTok** (developers.tiktok.com > your app): add the **Display API** product and the
-  `video.list` scope, and submit it with the next app review if it asks (?). Then reconnect
-  TikTok. Until then TikTok rows say "Views need a reconnect".
+  `video.list` scope, and submit it with the next app review if it asks (?). Then add
+  `VIEWS_PERMISSIONS=tiktok` to `.env`, run `setup.sh`, and reconnect TikTok. Until then
+  TikTok rows say "Views for TikTok are not switched on yet".
 - **Meta** (Facebook and Instagram): in the use cases add `instagram_manage_insights`
   (Instagram use case) and `read_insights` (Facebook Page use case). If
   `INSTAGRAM_LOGIN_CONFIG_ID` / `META_LOGIN_CONFIG_ID` are set, edit those configurations
   and tick the same permissions (a configuration is a fixed list: the bot cannot add them).
-  Then reconnect Instagram and Facebook.
-- If a platform app cannot get the permission yet, set `VIEWS_PERMISSIONS=off` in `.env`
-  and run `setup.sh` again: connecting then asks only for the posting permissions.
+  Then add `instagram,facebook` to `VIEWS_PERMISSIONS` in `.env`, run `setup.sh`, and
+  reconnect Instagram and Facebook.
+- `VIEWS_PERMISSIONS` empty (the default) asks no platform for anything new: deploying
+  this never changes a sign-in screen, and a platform app without the permission keeps
+  connecting as before. A platform is added only after its app has the permission.
 
 ## Other platforms (later)
 

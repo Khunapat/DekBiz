@@ -530,6 +530,12 @@ export class Actions {
       return this.refuseConnect(ch, platform, by, via);
     }
     await this.library.updateChannel(channelId, { [platform]: account });
+    // removed while the account name was being written: both are undone at once
+    if ((await this.library.channel(channelId, { fresh: true }).catch(() => null))?.isRemoved) {
+      await this.tokens.del(tokenKey(platform, channelId)).catch(() => {});
+      await this.library.updateChannel(channelId, { [platform]: '' }).catch(() => null);
+      return this.refuseConnect(ch, platform, by, via);
+    }
     await this.db.kvDel(healthKey(platform, channelId)).catch(() => {});
     await this.activity.info('connect', `${PLATFORM_NAME[platform]} account "${account}" was connected to ${ch?.name || 'a channel'}${ch?.[platform] && ch[platform] !== account ? ` (it replaced "${ch[platform]}")` : ''}.`, this.aboutCh(ch, by, via, platform));
     if (ch?.[platform] !== account) await this.recheck(channelId, by, via, `the ${PLATFORM_NAME[platform]} account changed`);
@@ -608,7 +614,11 @@ export class Actions {
     return { ok: true, channel: m.channel, text: `${ch.name} was removed. Nothing more is planned or posted for it${dropped ? ', and its sign-ins were deleted' : ''}. Its videos and history stay. It can be restored from Help.` };
   }
 
-  /** Bring a removed channel back: listed again, but paused and with no accounts connected. One log row. */
+  /**
+   * Bring a removed channel back: listed again, but paused and with no accounts connected
+   * (its sign-ins, account names and sign-in health are cleared again, in case anything came
+   * back while it was removed). One log row.
+   */
   async restoreChannel(channelId, by = 'someone', via = 'web') {
     const ch = await this.library.channel(channelId, { fresh: true });
     if (!ch) return { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
@@ -617,10 +627,13 @@ export class Actions {
     if (!r.ok) return r.why === 'not removed' ? { ok: false, status: 409, why: r.why, text: `${ch.name} is not removed.` } : { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
     // nothing of it may be left planned or signed in from before (no write when there is nothing)
     await this.library.requeueChannel(ch.id).catch(() => 0);
-    await this.dropTokens(ch.id);
+    const dropped = await this.dropTokens(ch.id);
+    if (PLATFORMS.some((p) => ch[p])) await this.library.updateChannel(ch.id, Object.fromEntries(PLATFORMS.map((p) => [p, '']))).catch(() => null);
+    for (const p of PLATFORMS) await this.db.kvDel(healthKey(p, ch.id)).catch(() => {});
     const where = via === 'web' ? 'on the web' : via === 'LINE' ? 'in LINE' : via;
-    await this.activity.info('channel_restored', `${by} restored the channel ${ch.name} (${where}). It is back in the lists, but paused: nothing is planned until someone starts planning again, and its accounts must be connected again before anything is posted.`, this.aboutCh(ch, by, via));
-    return { ok: true, channel: r.channel, text: `${ch.name} is back. It is paused and has no accounts connected: connect its accounts and start planning again in its Settings.` };
+    const left = dropped ? '' : ' Old saved sign-ins could not be deleted just now; connecting an account again replaces them.';
+    await this.activity.info('channel_restored', `${by} restored the channel ${ch.name} (${where}). It is back in the lists, but paused: nothing is planned until someone starts planning again, and its accounts must be connected again before anything is posted.${left}`, this.aboutCh(ch, by, via));
+    return { ok: true, channel: r.channel, text: `${ch.name} is back. It is paused and has no accounts connected: connect its accounts and start planning again in its Settings.${left}` };
   }
 
   // ---- Drive -----------------------------------------------------------------

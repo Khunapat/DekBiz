@@ -38,10 +38,19 @@ const isRemoved = (ch) => !!(ch?.isRemoved || String(ch?.removed_at || '').trim(
 export const cellNum = (s) => { const t = String(s ?? '').trim().replace(/,/g, ''); return t === '' || !Number.isFinite(Number(t)) ? null : Number(t); };
 const say = (n) => Number(n).toLocaleString('en-US');
 
-/** The note on a row when a whole platform could not be read, in plain words. */
-export function problemNote(kind, platform) {
+/**
+ * Whether connecting asks this platform for the permission to read views (VIEWS_PERMISSIONS,
+ * cfg.views.ask). YouTube needs no extra permission, so it always counts as asked.
+ */
+export const askedFor = (cfg, platform) => platform === 'youtube' || (cfg?.views?.ask || []).includes(platform);
+
+/**
+ * The note on a row when a whole platform could not be read, in plain words. `asked`:
+ * whether connecting asks for the views permission (when not, a reconnect would not help).
+ */
+export function problemNote(kind, platform, asked = true) {
   const name = PLATFORM_NAME[platform] || platform;
-  if (kind === 'permission') return `Views need a reconnect: ${name} did not allow reading views yet`;
+  if (kind === 'permission') return asked ? `Views need a reconnect: ${name} did not allow reading views yet` : `Views for ${name} are not switched on yet`;
   if (kind === 'signin') return `No new numbers: the ${name} sign-in did not work`;
   if (kind === 'none') return `No numbers: ${name} is not connected`;
   if (kind === 'later') return `${name} was busy: numbers are read again later`;
@@ -51,7 +60,8 @@ export function problemNote(kind, platform) {
 /**
  * The id the numbers are read with, or '' when there is none:
  *   YouTube   the video id (or from a youtube.com/shorts/<id> link)
- *   TikTok    a post id (digits): a direct post's id, the number in a pasted public link,
+ *   TikTok    a post id (digits): the number in a pasted tiktok.com/@x/video/<id> link (a
+ *             person's link is the post itself), a direct post's id, an embed link's number,
  *             or one found earlier (the Views row). Never an inbox draft's publish_id.
  *   Instagram the media id
  *   Facebook  the reel's video id (or from a facebook.com/reel/<id> link)
@@ -61,8 +71,10 @@ export function statsIdOf(platform, u, row = null) {
   const url = String(u?.url || '');
   if (platform === 'youtube') return rid || (/(?:shorts\/|[?&]v=|youtu\.be\/)([\w-]{6,})/.exec(url) || [])[1] || '';
   if (platform === 'tiktok') {
+    const link = /tiktok\.com\/@[^/?#]+\/video\/(\d+)/.exec(url);
+    if (link) return link[1];
     if (/^\d+$/.test(rid)) return rid;
-    const m = /tiktok\.com\/(?:@[^/?#]+\/video|embed\/v2|embed|video)\/(\d+)/.exec(url);
+    const m = /tiktok\.com\/(?:embed\/v2|embed|video)\/(\d+)/.exec(url);
     if (m) return m[1];
     const found = String(row?.remote_id || '').trim();
     return /^\d+$/.test(found) ? found : '';
@@ -70,8 +82,8 @@ export function statsIdOf(platform, u, row = null) {
   if (platform === 'facebook') return rid || (/facebook\.com\/(?:reel|[^/]+\/videos|watch\/?\?v=)\/?(\d+)/.exec(url) || [])[1] || '';
   return rid;
 }
-/** A TikTok inbox draft that a person marked public: its publish_id may give the public post id. */
-const publishIdOf = (platform, u) => (platform === 'tiktok' && u?.published_at && String(u.remote_id || '').trim() && !/^\d+$/.test(String(u.remote_id).trim()) ? String(u.remote_id).trim() : '');
+/** A published TikTok post known only by its publish_id (an inbox draft a person marked public): it may give the public post id. */
+export const publishIdOf = (platform, u) => (platform === 'tiktok' && String(u?.remote_id || '').trim() && !/^\d+$/.test(String(u.remote_id).trim()) ? String(u.remote_id).trim() : '');
 
 // ---- the day-by-day record ------------------------------------------------------------
 /** { "YYYY-MM-DD": views } from the cell ({} when empty or unreadable). */
@@ -110,29 +122,38 @@ export function gainedViews(row, { today, days, dayOf = (iso) => String(iso || '
   return { gained: Math.max(0, now - Number(daily[keys[0]])), since: keys[0] };
 }
 
-/** One channel's views gained in the last 7 and 30 days: { d7, d30, since7, since30 } (since: the latest partial start, or null). */
+/**
+ * One channel's views gained in the last 7 and 30 days: { d7, d30, since7, since30, known }
+ * (since: the latest partial start, or null). d7/d30 are null when no post's number is known
+ * (shown as "â€“", never as 0); known: how many rows have a views number.
+ */
 export function channelTotals(rows, { today, dayOf }) {
-  const out = { d7: 0, d30: 0, since7: null, since30: null };
+  const out = { d7: null, d30: null, since7: null, since30: null, known: 0 };
   for (const r of rows) {
+    if (cellNum(r.views) !== null) out.known++;
     for (const days of [7, 30]) {
       const g = gainedViews(r, { today, days, dayOf });
       if (g.gained === null) continue;
-      out[`d${days}`] += g.gained;
+      out[`d${days}`] = (out[`d${days}`] || 0) + g.gained;
       if (g.since && (!out[`since${days}`] || g.since > out[`since${days}`])) out[`since${days}`] = g.since;
     }
   }
   return out;
 }
 
-/** Per video: { [videoId]: { total, d30, platforms: { [p]: { views, likes, comments, shares, at, note } } } }. */
+/**
+ * Per video: { [videoId]: { total, d30, platforms: { [p]: { views, likes, comments, shares, at, note } } } }.
+ * total/d30 are null while no platform's views are known (shown as "â€“", never as 0).
+ */
 export function videoTotals(rows, { today, dayOf, notes = true } = {}) {
   const out = {};
   for (const r of rows) {
-    const v = (out[r.video_id] ||= { total: 0, d30: 0, platforms: {} });
+    const v = (out[r.video_id] ||= { total: null, d30: null, platforms: {} });
     const n = Object.fromEntries(FIELDS.map((f) => [f, cellNum(r[f])]));
     v.platforms[r.platform] = { ...n, at: r.fetched_at || '', note: notes ? String(r.note || '') : '' };
-    if (n.views !== null) v.total += n.views;
-    if (today) v.d30 += gainedViews(r, { today, days: 30, dayOf }).gained || 0;
+    if (n.views !== null) v.total = (v.total || 0) + n.views;
+    const g = today ? gainedViews(r, { today, days: 30, dayOf }).gained : null;
+    if (g !== null) v.d30 = (v.d30 || 0) + g;
   }
   return out;
 }
@@ -152,21 +173,24 @@ export function liveRows(rows, uploads, { channels = null } = {}) {
  * The web's numbers (GET /api/board/state): small, and only for published posts.
  * { videos: { [id]: { total, d30, platforms } }, channels: { [id]: { d7, d30, since7, since30, top } }, checkedAt, notes }
  */
-export function boardViews({ rows, uploads, videos = [], channels = [], today, dayOf, last = null }) {
+export function boardViews({ rows, uploads, videos = [], channels = [], today, dayOf, last = null, cfg = {} }) {
   const known = new Set(videos.map((v) => v.id));
   const live = liveRows(rows, uploads, { channels }).filter((r) => known.has(r.video_id));
   const vids = videoTotals(live, { today, dayOf });
-  const out = { videos: vids, channels: {}, checkedAt: last?.at || '', notes: [] };
+  // days: how far back posts are read (VIEWS_DAYS), so the web can say why an older post has none
+  const out = { videos: vids, channels: {}, checkedAt: last?.at || '', notes: [], days: Math.max(1, Number(cfg?.views?.days) || 60) };
   for (const c of channels) {
     const mine = live.filter((r) => r.channel_id === c.id);
     if (!mine.length) continue;
     const ids = [...new Set(mine.map((r) => r.video_id))];
-    out.channels[c.id] = { ...channelTotals(mine, { today, dayOf }), top: ids.sort((a, b) => vids[b].total - vids[a].total).slice(0, 5) };
+    // top: only posts whose views are known, the most watched first
+    const top = ids.filter((id) => vids[id].total !== null).sort((a, b) => vids[b].total - vids[a].total).slice(0, 5);
+    out.channels[c.id] = { ...channelTotals(mine, { today, dayOf }), top };
   }
   const names = new Set(channels.filter((c) => !isRemoved(c)).map((c) => c.id));
   for (const [k, kind] of Object.entries(last?.problems || {})) {
     const [channelId, platform] = k.split(':');
-    if (names.has(channelId) && ['permission', 'signin'].includes(kind)) out.notes.push({ channelId, platform, kind, text: problemNote(kind, platform) });
+    if (names.has(channelId) && ['permission', 'signin'].includes(kind)) out.notes.push({ channelId, platform, kind, text: problemNote(kind, platform, askedFor(cfg, platform)) });
   }
   return out;
 }
@@ -204,25 +228,33 @@ export class Views {
 
     // what is due, per channel x platform (one token each)
     const groups = new Map();
+    // every channel x platform that has posts to read now (due or not): a problem kept for
+    // anything else (a channel removed, a platform switched off, posts too old) is dropped
+    const eligible = new Set();
     for (const u of latest.values()) {
       if (!PLATFORMS.includes(u.platform) || !isPublished(u)) continue;
+      const p = this.platforms[u.platform];
+      if (!p?.stats || (p.configured && !p.configured())) continue;
       const v = vidOf.get(u.video_id);
       const ch = v && chOf.get(v.channel_id);
       if (!ch || isRemoved(ch)) continue;
       const pubIso = u.published_at || u.finished || u.started || '';
       const pubDay = this.dayOf(pubIso);
       if (!pubDay || pubDay < from) continue;
+      const g = `${ch.id}:${u.platform}`;
+      eligible.add(g);
       const row = have.get(viewsKey(u)) || null;
       const id = statsIdOf(u.platform, u, row);
       const publishId = id ? '' : publishIdOf(u.platform, u);
-      const fetched = Date.parse(row?.fetched_at || '');
+      // the last time it was asked: tried_at (any answer, even "no permission") or, on an
+      // older row, fetched_at (when numbers were read)
+      const last = Math.max(0, ...[row?.tried_at, row?.fetched_at].map((s) => Date.parse(s || '')).filter((n) => !Number.isNaN(n)));
       // a TikTok post whose id is still being looked for is asked at most every 6 hours
       const every = !id && publishId ? 6 * HOUR : now - Date.parse(pubIso) < RECENT_MS ? HOUR : 6 * HOUR;
-      const due = !row?.fetched_at || Number.isNaN(fetched) || now - fetched >= every - SLACK_MS;
+      const due = !last || now - last >= every - SLACK_MS;
       if (!due) continue;
-      const g = `${ch.id}:${u.platform}`;
       if (!groups.has(g)) groups.set(g, { ch, platform: u.platform, items: [] });
-      groups.get(g).items.push({ key: viewsKey(u), id, url: u.url || '', publishId, u, row, pubIso, fetched: Number.isNaN(fetched) ? 0 : fetched });
+      groups.get(g).items.push({ key: viewsKey(u), id, url: u.url || '', publishId, u, row, pubIso, fetched: last });
     }
 
     const saved = await this.db.kvGet(VIEWS_KEY, null).catch(() => null);
@@ -238,9 +270,10 @@ export class Views {
       if (!more()) break;
       const key = tokenKey(platform, ch.id);
       const token = await this.tokens.get(key).catch(() => null);
+      const asked = askedFor(this.cfg, platform);
       const base = (it) => ({
         video_id: it.u.video_id, platform, channel_id: ch.id, published_at: it.pubIso,
-        ...Object.fromEntries(['remote_id', ...FIELDS, 'fetched_at', 'note', 'daily'].map((f) => [f, it.row?.[f] ?? ''])),
+        ...Object.fromEntries(['remote_id', ...FIELDS, 'fetched_at', 'note', 'daily', 'tried_at'].map((f) => [f, it.row?.[f] ?? ''])),
       });
       if (!token) {
         // nothing to ask with: only the note (no fetched_at, so nothing is written again and again)
@@ -251,33 +284,47 @@ export class Views {
       tried++;
       const res = await Promise.resolve(p.stats({
         token, items: items.map(({ key: k, id, url, publishId }) => ({ key: k, id, url, publishId })),
-        onToken: (next) => this.tokens.set(key, next), more, timeoutMs: CALL_TIMEOUT_MS,
+        onToken: (next) => this.saveToken(ch.id, key, next), more, timeoutMs: CALL_TIMEOUT_MS,
       })).catch((err) => ({ got: {}, problem: { kind: 'error', text: String(err?.message || err) } }));
       const problem = res?.problem || null;
       if (problem) {
         problems[gk] = problem.kind;
         console.warn(`views: ${PLATFORM_NAME[platform]} numbers for one channel could not be read (${problem.kind}): ${String(problem.text || '').replace(/access_token=[^&\s]+/g, 'access_token=...').slice(0, 160)}`);
       } else delete problems[gk];
+      // fetched_at: when numbers were actually read; tried_at: when it was last asked (any answer)
+      const num = (x) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
+      const passing = !!problem && ['later', 'error'].includes(problem.kind);
       for (const it of items) {
         const r = res?.got?.[it.key];
         const b = base(it);
         if (r) {
-          const next = { ...b, fetched_at: nowIso, remote_id: String(r.id || it.id || b.remote_id || '') };
+          const views = num(r.views);
+          const next = { ...b, remote_id: String(r.id || it.id || b.remote_id || '') };
+          let any = false;
           for (const f of FIELDS) {
-            const n = r[f] === null || r[f] === undefined || !Number.isFinite(Number(r[f])) ? null : Number(r[f]);
-            // views kept from before while a permission is missing; otherwise unknown is an empty cell
-            if (n !== null) next[f] = String(n); else if (!(f === 'views' && problem?.kind === 'permission')) next[f] = '';
+            const n = num(r[f]);
+            if (n !== null) any = true;
+            // a number missing because of a problem (no permission, busy) keeps the one from
+            // before; with no problem, unknown is an empty cell
+            if (n !== null) next[f] = String(n); else if (!problem) next[f] = '';
           }
-          if (r.views !== null && r.views !== undefined) { next.daily = withSnapshot(b.daily, today, r.views); got++; }
+          if (views !== null) { next.daily = withSnapshot(b.daily, today, views); got++; }
+          // views missing for a passing reason (busy, an error): neither time moves, so it is
+          // asked again at the next hourly check (other numbers it gave are still kept)
+          const settled = !(passing && views === null);
+          if (settled) next.tried_at = nowIso;
+          if (settled && any) next.fetched_at = nowIso;
           // views not given because a permission is missing: say so, also next to older numbers kept from before
-          next.note = String(r.note || '') || (problem?.kind === 'permission' && (r.views === null || r.views === undefined) ? problemNote('permission', platform) : '');
+          next.note = String(r.note || '') || (problem?.kind === 'permission' && views === null ? problemNote('permission', platform, asked) : '');
           writes.push(next);
         } else if (problem && ['permission', 'signin'].includes(problem.kind)) {
-          writes.push({ ...b, fetched_at: nowIso, note: problemNote(problem.kind, platform) });
+          // asked, but nothing could be read: only tried_at moves (fetched_at keeps the last real read)
+          writes.push({ ...b, tried_at: nowIso, note: problemNote(problem.kind, platform, asked) });
         }
         // otherwise not tried (out of time, busy): the row stays as it is, and is due next hour
       }
     }
+    for (const k of Object.keys(problems)) if (!eligible.has(k)) delete problems[k];
     const out = { checked: tried, numbers: got };
     if (writes.length) {
       const w = await this.db.upsertMany(VIEWS_TAB, viewsKey, writes).catch((err) => { console.warn('views: could not write the Views tab', String(err?.message || err).slice(0, 160)); return null; });
@@ -293,9 +340,18 @@ export class Views {
     return out;
   }
 
+  /**
+   * Save a token a platform refreshed while reading numbers, unless the channel was removed
+   * meanwhile (Remove deletes its tokens; a late save must not bring one back).
+   */
+  async saveToken(channelId, key, next) {
+    if (this.library.keepToken) await this.library.keepToken(this.tokens, channelId, key, next);
+    else await this.tokens.set(key, next);
+  }
+
   /** "Night Tales 1,234; Cat Facts 56 (since 2026-12-02)" for the daily summary row ('' when there are no numbers). */
   async weekLine() {
-    const [rows, uploads, channels] = await Promise.all([this.db.all(VIEWS_TAB).catch(() => []), this.library.uploads(), this.library.channels()]);
+    const [rows, uploads, channels] = await Promise.all([this.db.all(VIEWS_TAB).catch(() => []), this.library.uploads(), this.library.liveChannels()]);
     const today = this.dayOf(this.now().toISOString());
     const live = liveRows(rows, uploads, { channels });
     const parts = [];
@@ -303,6 +359,7 @@ export class Views {
       const mine = live.filter((r) => r.channel_id === c.id);
       if (!mine.length) continue;
       const t = channelTotals(mine, { today, dayOf: (iso) => this.dayOf(iso) });
+      if (t.d7 === null) continue;
       parts.push(`${c.name} ${say(t.d7)}${t.since7 ? ` (since ${t.since7})` : ''}`);
     }
     return parts.join('; ');

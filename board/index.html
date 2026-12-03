@@ -459,7 +459,8 @@ const vTitle = (v) => v.title || v.episode || 'Untitled';
 function latestUploads(list) { const m = new Map(); for (const u of list) m.set(u.platform, u); return m; }
 const upsOf = (id) => latestUploads(S.uploads.filter((u) => u.video_id === id));
 // ---- views (only of published posts; the server leaves out drafts) ----
-const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+// a number not known yet is "–", never 0
+const fmtN = (n) => (n === null || n === undefined || n === '' ? '–' : Number(n).toLocaleString('en-US'));
 const VW = () => S?.views || { videos: {}, channels: {}, notes: [] };
 const sameDay = (iso) => { try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ }) === TODAY; } catch { return false; } };
 /** "1,234 views · 56 likes · 7 comments" (only the numbers the platform gave). */
@@ -468,11 +469,21 @@ function viewWords(x) {
   return [['views', 'view'], ['likes', 'like'], ['comments', 'comment'], ['shares', 'share']]
     .filter(([k]) => x[k] !== null && x[k] !== undefined).map(([k, one]) => `${fmtN(x[k])} ${x[k] === 1 ? one : k}`).join(' · ');
 }
-/** The numbers under a published platform row on the video page. */
-function viewsHtml(x) {
-  if (!x) return '<div class="raw">Views show after the next hourly check.</div>';
+/**
+ * The numbers under a published platform row on the video page. ctx: { removed (the channel
+ * was removed), days (how far back posts are read), since (when this post went out) }.
+ */
+function viewsHtml(x, ctx = {}) {
+  if (!x) {
+    if (ctx.removed) return '<div class="raw">No views: this channel was removed.</div>';
+    const days = Number(ctx.days) || 60;
+    const t = Date.parse(ctx.since || '');
+    if (!Number.isNaN(t) && Date.now() - t > days * 86400000) return `<div class="raw">No views recorded (only posts of the last ${esc(days)} days are read).</div>`;
+    return '<div class="raw">Views show after the next hourly check.</div>';
+  }
   const line = viewWords(x);
-  const when = x.at ? `checked ${fmtTime(x.at, !sameDay(x.at))}` : '';
+  // "checked" only when nothing is wrong: with a note, the note says why numbers are missing
+  const when = x.at && !x.note ? `checked ${fmtTime(x.at, !sameDay(x.at))}` : '';
   return `${line ? `<div class="d num">${esc(line)}</div>` : ''}${when || x.note ? `<div class="raw">${esc([when, x.note].filter(Boolean).join(' · '))}</div>` : ''}`;
 }
 
@@ -596,10 +607,10 @@ function vOverview() {
   }).join('');
   // the most watched videos of the last 30 days, all channels
   const top = Object.entries(VW().videos || {}).filter(([id, x]) => vById(id) && (x.d30 > 0 || x.total > 0))
-    .sort((a, b) => b[1].d30 - a[1].d30 || b[1].total - a[1].total).slice(0, 5);
+    .sort((a, b) => (b[1].d30 ?? 0) - (a[1].d30 ?? 0) || (b[1].total ?? 0) - (a[1].total ?? 0)).slice(0, 5);
   const topCard = top.length ? `<section class="card"><div class="card-head"><h2>Top videos (30 days)</h2><span class="meta">${VW().checkedAt ? `views checked ${esc(fmtTime(VW().checkedAt))}` : 'views of published posts'}</span></div>
       <ul class="list">${top.map(([id, x]) => { const tv = vById(id); const tc = chById(tv.channel_id); return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(id)}" style="${cv(tc?.color)}"><span class="ico"><i></i></span>
-        <span><span class="t">${esc(vTitle(tv))}</span><br><span class="d">${btag(tv.channel, tc?.color)}${x.d30 < x.total ? ` ${esc(fmtN(x.d30))} in the last 30 days` : ''}</span></span><span class="r"><span class="chip num">${esc(fmtN(x.total))} views</span></span></a></li>`; }).join('')}</ul></section>` : '';
+        <span><span class="t">${esc(vTitle(tv))}</span><br><span class="d">${btag(tv.channel, tc?.color)}${x.d30 !== null && x.d30 < x.total ? ` ${esc(fmtN(x.d30))} in the last 30 days` : ''}</span></span><span class="r"><span class="chip num">${esc(fmtN(x.total))} views</span></span></a></li>`; }).join('')}</ul></section>` : '';
   const pct = push && push.limit ? Math.round((push.used / push.limit) * 100) : 0;
   const forecast = push ? `<section class="card"><div class="card-head"><h2>LINE messages this month</h2><span class="meta">free plan: ${esc(push.limit)} a month</span></div>
       <dl class="facts"><dt>Used</dt><dd class="num"><b>${esc(push.used)}</b> (${pct}%)</dd>
@@ -656,7 +667,7 @@ function vChannel(r) {
   } else if (tab === 'views') {
     // published videos, most watched first; drafts have no views
     const vv = VW().videos || {};
-    const seen = mine.filter((x) => vv[x.id]).sort((a, b) => vv[b.id].total - vv[a.id].total);
+    const seen = mine.filter((x) => vv[x.id]).sort((a, b) => (vv[b.id].total ?? -1) - (vv[a.id].total ?? -1));
     const notes = (VW().notes || []).filter((n) => n.channelId === c.id);
     const per = (x) => Object.entries(vv[x.id].platforms).map(([p, n]) => `${P[p] || p} ${n.views === null ? '–' : fmtN(n.views)}`).join(' · ');
     body = `${notes.length ? `<div class="note warn">${notes.map((n) => `${esc(n.text)}.`).join(' ')} Connect the account again in <a data-link data-keep href="${href}?tab=settings">Settings</a>.</div>` : ''}
@@ -787,7 +798,7 @@ function videoSide() {
     const pub = can && l.key === 'draft' ? `<button class="btn sm primary" type="button" data-act="pub" data-p="${esc(p)}">${ic('tick', 'sm')}It's public now</button>` : '';
     const dup = can && !gone && u?.status === 'held' ? `<button class="btn sm danger" type="button" data-act="dupok" data-p="${esc(p)}">Post anyway</button>` : '';
     // views only for a published post; a draft never has any
-    const nums = l.key === 'published' ? viewsHtml(D.views?.platforms?.[p]) : l.key === 'draft' ? `<div class="raw">${p === 'tiktok' ? 'Views show once it is public and its link is known.' : 'Views show once it is public.'}</div>` : '';
+    const nums = l.key === 'published' ? viewsHtml(D.views?.platforms?.[p], { removed: !!D.channel?.removed, days: D.views?.days, since: u?.published_at || u?.finished || u?.started }) : l.key === 'draft' ? `<div class="raw">${p === 'tiktok' ? 'Views show once it is public and its link is known.' : 'Views show once it is public.'}</div>` : '';
     return `<div class="plat"><div class="t">${pname(p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
       <div class="tags">${l.key ? `<span class="tag ${TONE[l.tone] || 'todo'}">${esc(l.label)}${l.key === 'published' ? ' ✓' : ''}</span>` : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}${pub}${dup}</div>
       ${nums}
@@ -844,7 +855,8 @@ function activityRows() {
     const m = /\(([^()]+)\)\s*$/.exec(r.video || '');
     // an old row may name a video only by its id: show its title instead, the id under "Details"
     const bare = !m && /^[\w-]{8,}$/.test(String(r.video || '').trim()) ? String(r.video).trim() : '';
-    const vid = m && S?.videos.some((x) => x.id === m[1]) ? m[1] : bare && vById(bare) ? bare : '';
+    // a video named with its id is linked even when it is not in the lists (a removed channel's video keeps its page)
+    const vid = m && /^[\w-]{8,}$/.test(m[1]) ? m[1] : bare && vById(bare) ? bare : '';
     const vname = bare ? (vById(bare) ? vTitle(vById(bare)) : 'a video') : String(r.video || '').replace(/\s*\([^()]+\)\s*$/, '');
     const ids = [...new Set([bare, ...(String(r.detail || '').match(/\b(?=[\w-]*\d)[\w-]{16,}\b/g) || [])].filter(Boolean))];
     const detail = ids.reduce((t, id) => t.split(id).join(vById(id) ? `"${vTitle(vById(id))}"` : 'a video'), String(r.detail || ''));

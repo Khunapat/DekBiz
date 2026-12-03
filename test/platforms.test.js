@@ -25,7 +25,7 @@ function fakeFetch(routes) {
     for (const [re, answer] of routes) {
       if (re.test(String(url))) {
         const a = typeof answer === 'function' ? answer(String(url), opts) : answer;
-        return new Response(JSON.stringify(a.body ?? a), { status: a.http || 200, headers: a.headers || {} });
+        return new Response(a.raw !== undefined ? a.raw : JSON.stringify(a.body ?? a), { status: a.http || 200, headers: a.headers || {} });
       }
     }
     return new Response('{"error":{"message":"no route"}}', { status: 404 });
@@ -118,6 +118,21 @@ test('TikTok direct mode: asks creator_info, posts SELF_ONLY with is_aigc until 
   assert.equal(init.post_info.privacy_level, 'SELF_ONLY');
 });
 
+test('TikTok direct mode: a 19-digit post id is kept exactly (never rounded by JSON)', async () => {
+  const BIG = '7350123456789012345';
+  const c = loadConfig({ TIKTOK_CLIENT_KEY: 'tk', TIKTOK_CLIENT_SECRET: 'ts', TIKTOK_MODE: 'direct' });
+  const fetch = fakeFetch([
+    [/creator_info/, { data: { privacy_level_options: ['SELF_ONLY'] }, error: { code: 'ok' } }],
+    [/video\/init/, { data: { publish_id: 'p1', upload_url: 'https://up/1' }, error: { code: 'ok' } }],
+    [/status\/fetch/, { raw: `{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[${BIG}]},"error":{"code":"ok"}}` }],
+  ]);
+  const tt = makeTiktok({ cfg: c, fetch, send: fakeSend(), wait: noWait });
+  const out = await tt.upload({ token: { access_token: 'at', expires_at: Date.now() + 86400_000, refresh_token: 'rt' }, video, file: fileOf(2 * MB) });
+  assert.equal(out.remoteId, BIG);
+  assert.equal(out.url, `https://www.tiktok.com/embed/v2/${BIG}`);
+  assert.notEqual(String(Number(BIG)), BIG, 'plain JSON would have rounded it');
+});
+
 test('TikTok: a failed post says why', async () => {
   const fetch = fakeFetch([
     [/inbox\/video\/init/, { data: { publish_id: 'p1', upload_url: 'https://up/1' }, error: { code: 'ok' } }],
@@ -176,10 +191,11 @@ test('Instagram: Facebook Login with the Meta app; config ID or the scopes (with
   assert.equal(u.origin + u.pathname, 'https://www.facebook.com/v24.0/dialog/oauth');
   assert.equal(u.searchParams.get('client_id'), 'fb');
   assert.equal(u.searchParams.get('redirect_uri'), 'https://b/oauth/instagram');
-  assert.equal(u.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement');
-  // VIEWS_PERMISSIONS=off: only what posting needs (the four permissions of before)
-  const off = new URL(makeInstagram({ cfg: loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', VIEWS_PERMISSIONS: 'off' }) }).authUrl({ redirectUri: 'r', state: 's' }));
-  assert.equal(off.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement');
+  // the default (VIEWS_PERMISSIONS empty): only what posting needs (the four permissions of before)
+  assert.equal(u.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement');
+  // VIEWS_PERMISSIONS=instagram: also reading a Reel's views
+  const on = new URL(makeInstagram({ cfg: loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', VIEWS_PERMISSIONS: 'instagram' }) }).authUrl({ redirectUri: 'r', state: 's' }));
+  assert.equal(on.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement');
   assert.equal(u.searchParams.get('config_id'), null);
 
   const c = loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', META_LOGIN_CONFIG_ID: '987', INSTAGRAM_LOGIN_CONFIG_ID: '654' });

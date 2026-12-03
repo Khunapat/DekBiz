@@ -217,6 +217,13 @@ test('remove: a run that claimed the video just before the removal sends nothing
     assert.equal(w.client.pushes.length, pushes, `${when}: no push`);
     const v = await w.video('The door');
     assert.deepEqual([v.status, v.plan_date, v.note], ['queued', '', 'Channel removed'], when);
+    if (when === 'after the claim') {
+      // the publisher's own check right after the claim stopped it (one calm warn row)
+      const warn = (await w.log()).filter((x) => x.action === 'upload' && /the channel Night Tales was removed\. Nothing was sent\./.test(x.detail));
+      assert.equal(warn.length, 1, 'the after-claim check said so once');
+      assert.match(warn[0].detail, /^Did not post /);
+      assert.equal(warn[0].level, 'warning');
+    }
     if (when === 'between platforms') {
       const ups = await w.library.uploads(door.id, { fresh: true });
       assert.deepEqual(ups.map((u) => [u.platform, u.status, u.error]), [['youtube', 'skipped', REMOVED_SKIP], ['tiktok', 'skipped', REMOVED_SKIP]]);
@@ -453,4 +460,68 @@ test('web page: the danger zone, the type-the-name dialog, "Removed channels" wi
   }
   // OK stays off until the name matches exactly
   assert.match(html, /ok\.disabled = box\.value\.trim\(\)\.normalize\('NFC'\) !== want/);
+});
+
+// ---- races with a removal ---------------------------------------------------------------------
+test('remove: a sign-in that finishes at the same moment as the removal leaves no token and no account name', async () => {
+  const w = await makeWorld();
+  const ch = await w.channel('Night Tales');
+  // the removal lands right after the account name is written
+  const real = w.library.updateChannel.bind(w.library);
+  w.library.updateChannel = async (id, patch, ...rest) => {
+    const r = await real(id, patch, ...rest);
+    if (patch.youtube === 'yt-acct') await w.db.update('Channels', 'id', id, { removed_at: at('12:00').toISOString(), removed_by: 'Kiak' });
+    return r;
+  };
+  const r = await w.actions.connected(ch.id, 'youtube', { token: { refresh_token: 'z' }, account: 'yt-acct' }, 'Jai', 'web');
+  assert.equal(r.ok, false);
+  assert.equal(r.why, 'removed');
+  assert.equal(await w.tokens.get(`youtube:${ch.id}`), null, 'the token is deleted again');
+  const now = (await w.library.channels({ fresh: true })).find((c) => c.id === ch.id);
+  assert.equal(now.youtube, '', 'the account name is cleared again');
+  const log = await w.log();
+  assert.ok(log.some((x) => x.action === 'connect_failed'));
+  assert.equal(log.some((x) => x.action === 'connect'), false, 'never logged as connected');
+});
+
+test('remove: a token a platform refreshes after the removal is not saved back (Sheet down: saved, so a sign-in is never lost)', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  const ch = await w.channel('Night Tales');
+  const key = `youtube:${ch.id}`;
+  assert.equal(await w.library.keepToken(w.tokens, ch.id, key, { refresh_token: 'new' }), true);
+  assert.equal((await w.tokens.get(key)).refresh_token, 'new');
+  await remove(w, ch);
+  assert.equal(await w.library.keepToken(w.tokens, ch.id, key, { refresh_token: 'late' }), false);
+  assert.equal(await w.tokens.get(key), null);
+  const live = (await w.channel('Cat Facts')).id;
+  const down = Object.create(w.library);
+  down.channels = async () => { throw new Error('the Sheet did not answer'); };
+  assert.equal(await down.keepToken(w.tokens, live, `youtube:${live}`, { refresh_token: 'kept' }), true);
+  assert.equal((await w.tokens.get(`youtube:${live}`)).refresh_token, 'kept');
+});
+
+test('restore: account names, sign-ins and sign-in health that came back while removed are cleared; a failed delete is said', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  const ch = await w.channel('Night Tales');
+  await remove(w, ch);
+  // something wrote back while it was removed (an old copy of the Sheet, a hand edit, a late save)
+  await w.db.update('Channels', 'id', ch.id, { youtube: 'old-acct' });
+  await w.tokens.set(`youtube:${ch.id}`, { refresh_token: 'late' });
+  await w.db.kvSet(healthKey('youtube', ch.id), { state: 'broken', at: at('10:00').toISOString() });
+  const r = await w.actions.restoreChannel(ch.id, 'Jai', 'web');
+  assert.ok(r.ok, r.text);
+  assert.doesNotMatch(r.text, /could not be deleted/);
+  const now = (await w.library.channels({ fresh: true })).find((c) => c.id === ch.id);
+  assert.equal(now.youtube, '');
+  assert.equal(await w.tokens.get(`youtube:${ch.id}`), null);
+  assert.equal(await w.db.kvGet(healthKey('youtube', ch.id)), null);
+  // the token store says no: the channel still comes back, and the answer and the log say so
+  await remove(w, await w.channel('Night Tales'));
+  w.tokens.delMany = async () => { throw new Error('permission denied'); };
+  const r2 = await w.actions.restoreChannel(ch.id, 'Jai', 'web');
+  assert.ok(r2.ok);
+  assert.match(r2.text, /Old saved sign-ins could not be deleted just now/);
+  assert.match((await w.log()).filter((x) => x.action === 'channel_restored').at(-1).detail, /could not be deleted just now/);
 });

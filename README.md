@@ -245,12 +245,20 @@ How many people watched what the bot published, read-only and quiet (`src/views.
   problem), in `@<name>` answers, and one line in the daily summary when there is
   something ("Views gained in the last 7 days").
 - **Quiet**: no LINE push, no activity-log row, nothing in "needs attention". A missing
-  permission or a broken sign-in only becomes a short note ("Views need a reconnect") on
-  the numbers and on the Help page; it never marks a sign-in broken.
-- **Permissions**: YouTube needs nothing new. TikTok (`video.list`), Instagram
-  (`instagram_manage_insights`) and Facebook (`read_insights`) need one more permission in
-  each platform app and a reconnect; see [docs/platforms.md](docs/platforms.md#views-read-only-numbers).
-  `VIEWS_PERMISSIONS=off` makes connecting ask only for the posting permissions.
+  permission or a broken sign-in only becomes a short note on the numbers and on the Help
+  page ("Views for TikTok are not switched on yet", or "Views need a reconnect" once it is
+  switched on); it never marks a sign-in broken. A number not known yet shows as "–", never 0.
+- **Permissions**: YouTube needs nothing new: its views work as soon as this is deployed.
+  TikTok (`video.list`), Instagram (`instagram_manage_insights`) and Facebook
+  (`read_insights`) need one more permission in each platform app; see
+  [docs/platforms.md](docs/platforms.md#views-read-only-numbers). Connecting asks for it
+  only for the platforms listed in `VIEWS_PERMISSIONS` (default: none), e.g.
+  `VIEWS_PERMISSIONS=tiktok`; then reconnect that account. Instagram and Facebook likes and
+  comments show without it.
+- **When**: a post of the last 3 days is read every hour, an older one every 6 hours.
+  `fetched_at` on a Views row is when numbers were last read, `tried_at` when it was last
+  asked (even when the answer was "no permission"); a busy platform moves neither, so it
+  is asked again the next hour.
 
 ## Running unattended
 
@@ -468,7 +476,7 @@ prints the redirect URLs for each platform app:
 Settings added for running unattended (all optional, defaults shown in `.env.example`):
 `BOT_NAME`, `LOW_QUEUE_DAYS`, `EXPIRY_WARN_DAYS`, `FAILED_ALERT_DAYS`, `UPLOAD_RETRIES`,
 `UPLOAD_RETRY_WAIT`, `LOG_KEEP_DAYS`, `DAILY_SUMMARY`. For views: `VIEWS_PERMISSIONS`
-(on), `VIEWS_DAYS` (60).
+(empty = none; `tiktok`, `instagram`, `facebook` or `on`), `VIEWS_DAYS` (60).
 
 If the Sheet cannot be fully prepared on start (for example a tab whose grid is too narrow
 and cannot be widened), the bot still starts and posts, writes one `setup_problem` row

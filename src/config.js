@@ -9,6 +9,14 @@ const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? 
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|yes|true|on)$/i.test(String(v)));
 const hhmm = (v, d) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v).padStart(5, '0') : d);
 
+/** VIEWS_PERMISSIONS: "on"/"all" = tiktok, instagram, facebook; "off"/empty = none; or a list like "tiktok,instagram". */
+export function viewsAsk(value) {
+  const all = ['tiktok', 'instagram', 'facebook'];
+  const t = String(value ?? '').trim().toLowerCase();
+  if (/^(on|all|yes|true|1)$/.test(t)) return all;
+  return all.filter((p) => t.split(/[\s,]+/).includes(p));
+}
+
 export function loadConfig(env = process.env) {
   return {
     port: num(env.PORT, 8080),
@@ -102,11 +110,13 @@ export function loadConfig(env = process.env) {
 
     // ---- views (read-only numbers of the videos the bot posted; src/views.js) ----
     views: {
-      // 'on' (default): connecting an account also asks for the permission to read views
-      // (TikTok video.list, Instagram instagram_manage_insights, Facebook read_insights).
-      // 'off': connecting asks only for what posting needs (use it while a platform app
-      // does not have that permission yet, so connecting never breaks).
-      askPermissions: !/^(off|no|false|0)$/i.test(String(env.VIEWS_PERMISSIONS ?? '').trim()),
+      // Which platforms are ALSO asked, when an account is connected, for the permission to
+      // read views: TikTok video.list, Instagram instagram_manage_insights, Facebook
+      // read_insights. Empty (the default) = none: connecting asks only for what posting
+      // needs, so it never breaks while a platform app does not have that permission yet.
+      // Turn a platform on only after its app has the permission (docs/platforms.md),
+      // e.g. VIEWS_PERMISSIONS=tiktok, or "on" for all three. YouTube needs nothing.
+      ask: viewsAsk(env.VIEWS_PERMISSIONS),
       // Numbers are read for videos published in the last this-many days.
       days: Math.max(1, Math.min(365, num(env.VIEWS_DAYS, 60))),
     },

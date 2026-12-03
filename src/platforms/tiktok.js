@@ -61,8 +61,10 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
     return next.access_token;
   }
 
+  // parseBig: a post id is a 19-digit number, which plain JSON.parse would round
   const api = (path, at, json) => call(fetch, `${API}${path}`, { method: 'POST', json, headers: { Authorization: `Bearer ${at}` } })
-    .then(({ data }) => {
+    .then(({ data: plain, text }) => {
+      const data = parseBig(text) || plain;
       if (data.error && data.error.code && data.error.code !== 'ok') throw new PlatformError(`${data.error.code}: ${data.error.message}`, { body: data });
       return data.data || {};
     });
@@ -73,7 +75,7 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
     configured: () => !!(c.clientKey && c.clientSecret),
     authUrl: ({ redirectUri, state }) => `${AUTH}?${new URLSearchParams({
       client_key: c.clientKey, response_type: 'code', redirect_uri: redirectUri, state,
-      scope: tiktokScopes(c.mode, cfg.views?.askPermissions !== false),
+      scope: tiktokScopes(c.mode, (cfg.views?.ask || []).includes('tiktok')),
     })}`,
 
     async exchange({ code, redirectUri }) {
@@ -200,7 +202,7 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
         return undefined;
       }, { everyMs: 5000, timeoutMs: 8 * 60_000, wait });
 
-      const postId = final.publicaly_available_post_id?.[0];
+      const postId = (final.publicaly_available_post_id || []).map(String).find((x) => /^\d+$/.test(x));
       if (c.mode !== 'direct') {
         return { url: '', remoteId: init.publish_id, privacy: 'draft', note: 'In the TikTok app inbox: open TikTok and post it' };
       }

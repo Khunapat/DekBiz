@@ -140,9 +140,12 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   **Views** of published posts (`src/views.js`, each platform's `stats()`): an hourly read-only check after the
   uploads, the new **Views** tab (one row per video × platform, `Db.upsertMany`: one Sheet write
   a run), Kv `views:last`, views on video/channel/overview/Help pages, in AI answers and one
-  line in the daily summary. New settings `VIEWS_PERMISSIONS`, `VIEWS_DAYS`; connecting now
-  also asks TikTok `video.list`, Instagram `instagram_manage_insights`, Facebook `read_insights`
-  (platform dashboards must allow them, then reconnect). Tests: `test/views.test.js`.
+  line in the daily summary. New settings `VIEWS_PERMISSIONS` (which platforms connecting also
+  asks for the views permission: TikTok `video.list`, Instagram `instagram_manage_insights`,
+  Facebook `read_insights`; default none, so a deploy changes no sign-in) and `VIEWS_DAYS`.
+  Views columns `fetched_at` (numbers read) and `tried_at` (asked; a busy answer moves
+  neither). Unknown numbers are null on the web ("–"), never 0. A token refreshed mid-call
+  is saved through `library.keepToken` (never for a removed channel). Tests: `test/views.test.js`.
   **Remove / Restore a channel** (web only): channel Settings > "Remove this channel" (type the name), Help > "Removed channels"
   > Restore. `Actions.removeChannel` / `restoreChannel`, routes `POST /api/board/channel/:id/remove`
   and `/restore`; new Channels columns `removed_at`, `removed_by`; `tokens.delMany`; log actions

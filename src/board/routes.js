@@ -41,7 +41,7 @@ import { logoPath } from '../logos.js';
 import { PALETTE } from '../colors.js';
 import { DAY } from '../links.js';
 import { ask } from '../ai/ask.js';
-import { boardViews, VIEWS_TAB, VIEWS_KEY, problemNote } from '../views.js';
+import { boardViews, VIEWS_TAB, VIEWS_KEY, problemNote, askedFor } from '../views.js';
 import { AiOff, AiResting } from '../ai/index.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'board', 'index.html');
@@ -132,7 +132,7 @@ export function boardRouter({
     const db = library.db;
     if (!db?.all) return { videos: {}, channels: {}, checkedAt: '', notes: [] };
     const [rows, last] = await Promise.all([db.all(VIEWS_TAB).catch(() => []), db.kvGet ? db.kvGet(VIEWS_KEY, null).catch(() => null) : null]);
-    return boardViews({ rows, uploads, videos, channels, today: library.clock().day, dayOf: (iso) => library.dayOf(iso), last });
+    return boardViews({ rows, uploads, videos, channels, today: library.clock().day, dayOf: (iso) => library.dayOf(iso), last, cfg });
   };
   const videoOut = (v) => ({
     id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
@@ -217,7 +217,8 @@ export function boardRouter({
     if (!viewer) st.lines = st.lines.map((l) => ({ ...l, todo: '' }));
     const brief = (x) => (x ? { id: x.id, title: x.title || x.episode } : null);
     // views of this video, per platform (published posts only); someone with only a signed link gets the numbers, no notes
-    const vw = (await viewsData({ uploads: raw, videos: [v], channels: ch ? [ch] : [] })).videos[v.id] || null;
+    const vd = await viewsData({ uploads: raw, videos: [v], channels: ch ? [ch] : [] });
+    const vw = vd.videos[v.id] || null;
     if (vw && !viewer) for (const x of Object.values(vw.platforms)) x.note = '';
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
@@ -230,7 +231,7 @@ export function boardRouter({
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
       swap, today: library.clock().day, signedIn: !!viewer,
-      views: vw ? { total: vw.total, platforms: vw.platforms } : null,
+      views: vw ? { total: vw.total, platforms: vw.platforms, days: vd.days } : { total: null, platforms: {}, days: vd.days ?? 60 },
     };
   };
 
@@ -282,7 +283,7 @@ export function boardRouter({
         problems: Object.entries(vlast?.problems || {}).map(([k, kind]) => {
           const [id, p] = k.split(':');
           const c = chans.find((x) => x.id === id);
-          return c ? { channel: c.name, platform: PLATFORM_NAME[p] || p, kind, text: problemNote(kind, p) } : null;
+          return c ? { channel: c.name, platform: PLATFORM_NAME[p] || p, kind, text: problemNote(kind, p, askedFor(cfg, p)) } : null;
         }).filter(Boolean),
       },
     });

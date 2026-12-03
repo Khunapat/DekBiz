@@ -12,7 +12,7 @@ import { call, sendStream, poll, captionOf, count, PlatformError } from './http.
 import { grantedPages } from './metaPages.js';
 
 export const INSTAGRAM_SCOPES = 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement';
-/** The same, plus reading a Reel's views (insights) when VIEWS_PERMISSIONS is on. */
+/** The same, plus reading a Reel's views (insights) when VIEWS_PERMISSIONS includes instagram. */
 export const INSTAGRAM_VIEWS_SCOPES = 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement';
 
 export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream, wait }) {
@@ -27,7 +27,7 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
     configured: () => !!(c.appId && c.appSecret),
     authUrl: ({ redirectUri, state }) => `https://www.facebook.com/${V}/dialog/oauth?${new URLSearchParams({
       client_id: c.appId, redirect_uri: redirectUri, state, response_type: 'code',
-      ...(c.configId ? { config_id: c.configId } : { scope: cfg.views?.askPermissions === false ? INSTAGRAM_SCOPES : INSTAGRAM_VIEWS_SCOPES }),
+      ...(c.configId ? { config_id: c.configId } : { scope: (cfg.views?.ask || []).includes('instagram') ? INSTAGRAM_VIEWS_SCOPES : INSTAGRAM_SCOPES }),
     })}`,
 
     /** Returns one Instagram account, or `choices` when several Pages have one linked. */

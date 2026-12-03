@@ -118,7 +118,7 @@ export class Care {
         if (!token) continue;
         checked++;
         try {
-          await platform.check({ token, onToken: (next) => this.tokens.set(key, next) });
+          await platform.check({ token, onToken: (next) => this.library.keepToken(this.tokens, ch.id, key, next) });
           await this.markFine(p, ch);
         } catch (err) {
           const why = explain(err, p);

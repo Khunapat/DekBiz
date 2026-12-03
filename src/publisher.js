@@ -436,7 +436,8 @@ export class Publisher {
         const file = this.fileOf(v);
         let out;
         try {
-          out = await platform.upload({ token: go.token, video: v, file, onToken: (next) => this.tokens.set(key, next) });
+          // a refreshed token is not saved back if the channel was removed meanwhile
+          out = await platform.upload({ token: go.token, video: v, file, onToken: (next) => this.library.keepToken(this.tokens, v.channel_id, key, next) });
         } catch (err) {
           const why = explain(err, p);
           const raw = this.activity.clean(why.raw, 300);

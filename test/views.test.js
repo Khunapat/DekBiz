@@ -3,14 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { makeWorld } from './helpers.js';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, viewsAsk } from '../src/config.js';
 import { Db, MemoryBackend, SCHEMA } from '../src/sheets.js';
 import { parseBig } from '../src/platforms/http.js';
 import { makeYoutube } from '../src/platforms/youtube.js';
 import { makeTiktok, tiktokScopes } from '../src/platforms/tiktok.js';
 import { makeInstagram, metaProblem } from '../src/platforms/instagram.js';
 import { makeFacebook, facebookScopes } from '../src/platforms/facebook.js';
-import { gainedViews, channelTotals, withSnapshot, statsIdOf, problemNote, VIEWS_KEY, Views } from '../src/views.js';
+import { gainedViews, channelTotals, videoTotals, withSnapshot, statsIdOf, publishIdOf, problemNote, askedFor, VIEWS_KEY, Views } from '../src/views.js';
 import { dataBlock, systemPrompt } from '../src/ai/ask.js';
 import { boardRouter, makeShell } from '../src/board/routes.js';
 import { healthKey } from '../src/health.js';
@@ -185,18 +185,32 @@ test('TikTok stats: a draft marked public is looked up once by its publish_id (e
   assert.equal(out.got.p6, undefined, 'not tried this time: asked at a later run');
 });
 
-test('scopes: reading views is asked for only when VIEWS_PERMISSIONS is on (the default); TikTok keeps the granted scopes', async () => {
-  const off = loadConfig({ TIKTOK_CLIENT_KEY: 'tk', TIKTOK_CLIENT_SECRET: 'ts', META_APP_ID: 'fb', META_APP_SECRET: 's', VIEWS_PERMISSIONS: 'off' });
-  assert.equal(cfg.views.askPermissions, true);
-  assert.equal(off.views.askPermissions, false);
-  assert.equal(new URL(makeTiktok({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'user.info.basic,video.upload,video.list');
-  assert.equal(new URL(makeTiktok({ cfg: off }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'user.info.basic,video.upload');
+test('scopes: reading views is asked for only for the platforms in VIEWS_PERMISSIONS (none by default); TikTok keeps the granted scopes', async () => {
+  const keys = { TIKTOK_CLIENT_KEY: 'tk', TIKTOK_CLIENT_SECRET: 'ts', META_APP_ID: 'fb', META_APP_SECRET: 's' };
+  const on = loadConfig({ ...keys, VIEWS_PERMISSIONS: 'on' });
+  const tk = loadConfig({ ...keys, VIEWS_PERMISSIONS: 'tiktok' });
+  // the default asks nothing new: a deploy changes no sign-in screen
+  assert.deepEqual(cfg.views.ask, []);
+  assert.deepEqual(on.views.ask, ['tiktok', 'instagram', 'facebook']);
+  assert.deepEqual(tk.views.ask, ['tiktok']);
+  assert.deepEqual(viewsAsk(' TikTok, facebook '), ['tiktok', 'facebook']);
+  assert.deepEqual(viewsAsk('off'), []);
+  assert.deepEqual(viewsAsk('youtube'), [], 'YouTube needs no extra permission');
+  assert.equal(new URL(makeTiktok({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'user.info.basic,video.upload');
+  assert.equal(new URL(makeTiktok({ cfg: tk }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'user.info.basic,video.upload,video.list');
   assert.equal(tiktokScopes('direct', true), 'user.info.basic,video.publish,video.list');
-  assert.equal(new URL(makeFacebook({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'pages_show_list,pages_manage_posts,pages_read_engagement,read_insights');
-  assert.equal(new URL(makeFacebook({ cfg: off }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), facebookScopes(false));
+  assert.equal(new URL(makeFacebook({ cfg: on }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), 'pages_show_list,pages_manage_posts,pages_read_engagement,read_insights');
+  assert.equal(new URL(makeFacebook({ cfg: tk }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), facebookScopes(false), 'only TikTok was switched on');
+  assert.equal(new URL(makeFacebook({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), facebookScopes(false));
   assert.doesNotMatch(facebookScopes(true), /pages_manage_engagement/);
-  assert.match(new URL(makeInstagram({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), /instagram_manage_insights/);
-  assert.doesNotMatch(new URL(makeInstagram({ cfg: off }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), /insights/);
+  assert.match(new URL(makeInstagram({ cfg: on }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), /instagram_manage_insights/);
+  assert.doesNotMatch(new URL(makeInstagram({ cfg }).authUrl({ redirectUri: 'r', state: 's' })).searchParams.get('scope'), /insights/);
+  // the wording of a missing permission follows the setting: a reconnect helps only when it is asked for
+  assert.equal(askedFor(cfg, 'youtube'), true);
+  assert.equal(askedFor(cfg, 'tiktok'), false);
+  assert.equal(askedFor(tk, 'tiktok'), true);
+  assert.equal(problemNote('permission', 'tiktok', false), 'Views for TikTok are not switched on yet');
+  assert.equal(problemNote('permission', 'tiktok', true), 'Views need a reconnect: TikTok did not allow reading views yet');
   const fetch = fakeFetch([
     [/oauth\/token/, { access_token: 'at', refresh_token: 'rt', open_id: 'o', expires_in: 86400, scope: 'user.info.basic,video.upload' }],
     [/user\/info/, { data: { user: { display_name: 'Tales' } } }],
@@ -318,7 +332,13 @@ test('gainedViews / channelTotals: inside the window all views; else minus the r
   assert.deepEqual(gainedViews(fresh, { today, days: 7 }), { gained: 50, since: null }, 'published inside the window: all of it');
   assert.deepEqual(gainedViews({ views: '', daily }, { today, days: 7 }), { gained: null, since: null }, 'no number: unknown');
   const t = channelTotals([old, fresh, { views: '' }], { today, dayOf: (iso) => iso.slice(0, 10) });
-  assert.deepEqual(t, { d7: 450, d30: 950, since7: null, since30: '2026-11-25' });
+  assert.deepEqual(t, { d7: 450, d30: 950, since7: null, since30: '2026-11-25', known: 2 });
+  // nothing known is "â€“" on the web, never 0
+  assert.deepEqual(channelTotals([{ views: '' }], { today, dayOf: (iso) => iso.slice(0, 10) }), { d7: null, d30: null, since7: null, since30: null, known: 0 });
+  const vt = videoTotals([{ video_id: 'a', platform: 'youtube', views: '' }, { video_id: 'b', platform: 'youtube', views: '0' }], { today });
+  assert.equal(vt.a.total, null);
+  assert.equal(vt.a.d30, null);
+  assert.equal(vt.b.total, 0, 'a real 0 stays 0');
 });
 
 // ---- the hourly run --------------------------------------------------------------------------
@@ -419,7 +439,8 @@ test('only changed cells are written: a run with the same numbers writes only th
   w.setNow(at('14:00')); await w.views.refresh();
   assert.equal(batches.length, 1);
   const col = SCHEMA.Views.indexOf('fetched_at');
-  for (const r of batches[0]) assert.deepEqual(r.runs.map((x) => x.start), [col], 'only fetched_at changed');
+  const tried = SCHEMA.Views.indexOf('tried_at');
+  for (const r of batches[0]) assert.deepEqual(r.runs.map((x) => x.start), [col, tried], 'only fetched_at and tried_at changed');
 });
 
 test('a TikTok inbox draft is never read and never shown; once public with its link, the exact post id is used', async () => {
@@ -453,8 +474,11 @@ test('TikTok without the video.list permission (HTTP 401 scope_not_authorized): 
   const ch = await w.channel('Night Tales');
   const row = (await viewRows(w)).find((x) => x.platform === 'tiktok');
   assert.equal(row.video_id, door.id);
-  assert.equal(row.note, 'Views need a reconnect: TikTok did not allow reading views yet');
+  // VIEWS_PERMISSIONS does not ask TikTok (the default): a reconnect would not help, so the note says so
+  assert.equal(row.note, 'Views for TikTok are not switched on yet');
   assert.equal(row.views, '');
+  assert.equal(row.fetched_at, '', 'no numbers were read');
+  assert.equal(row.tried_at, at('13:00').toISOString(), 'but it was asked: not again every hour');
   assert.equal(await w.db.kvGet(healthKey('tiktok', ch.id)), null, 'the account is not marked broken');
   assert.equal((await w.log()).some((x) => x.action === 'sign_in_problem'), false);
   assert.deepEqual((await w.care.accountsOf(ch)).tiktok.state, 'ok');
@@ -473,6 +497,7 @@ test('Facebook without read_insights (code 200): a "reconnect" note, likes and c
     [/video_insights/, { http: 400, body: { error: { code: 200, message: '(#200) Permissions error', type: 'OAuthException' } } }],
   ]);
   w.platforms.facebook.stats = makeFacebook({ cfg, fetch }).stats;
+  w.cfg.views.ask = ['facebook']; // VIEWS_PERMISSIONS=facebook: connecting asks for read_insights, so a reconnect helps
   w.setNow(at('13:00')); await w.scheduler.tick();
   const row = (await viewRows(w)).find((x) => x.platform === 'facebook');
   assert.deepEqual([row.likes, row.comments, row.views], ['12', '3', '']);
@@ -517,8 +542,7 @@ test('practice mode, dry runs, private posts and removed channels are never read
   await set('facebook', { privacy: 'practice', error: 'practice' });
   assert.equal((await later('14:00').refresh()).checked, 1, 'only the public YouTube post');
   assert.equal(w.platforms.tiktok.statsCalls.length + w.platforms.instagram.statsCalls.length + w.platforms.facebook.statsCalls.length, 0);
-  // a channel someone removed (another branch adds Channels.removed_at): nothing more is read
-  await w.db.addColumns('Channels', ['removed_at']);
+  // a channel someone removed (Channels.removed_at, Settings > Remove this channel): nothing more is read
   await w.db.update('Channels', 'id', ch.id, { removed_at: '2026-12-01T15:00:00Z' });
   assert.equal((await later('16:00').refresh()).checked, 0);
   assert.equal(w.platforms.youtube.statsCalls.length, 1);
@@ -539,8 +563,9 @@ test('daily summary row: views gained this week per channel (no new card, no pus
   w.setNow(at('14:00')); await w.scheduler.tick();
   w.setNow(at('08:00', '2026-12-02')); await w.scheduler.tick();
   const row = (await w.log()).filter((r) => r.action === 'daily_summary').at(-1);
-  // 4 platforms x 200 views (read at 13:00 and 14:00; the 08:00 run reads after the summary)
-  assert.match(row.detail, /Views gained in the last 7 days: Night Tales 800\./);
+  // YouTube, Instagram, Facebook 200 each (read at 13:00 and 14:00; the 08:00 run reads after
+  // the summary); TikTok 100: the fake's id is a publish_id, looked up at most every 6 hours
+  assert.match(row.detail, /Views gained in the last 7 days: Night Tales 700\./);
 });
 
 // ---- the web and the AI -------------------------------------------------------------------
@@ -589,9 +614,12 @@ test('web: a permission problem shows as a note for the channel and on the Help 
   const t = await web(w);
   try {
     const s = await t.get('/api/board/state');
-    assert.deepEqual(s.views.notes, [{ channelId: ch.id, platform: 'instagram', kind: 'permission', text: 'Views need a reconnect: Instagram did not allow reading views yet' }]);
+    assert.deepEqual(s.views.notes, [{ channelId: ch.id, platform: 'instagram', kind: 'permission', text: 'Views for Instagram are not switched on yet' }]);
     const st = await t.get('/api/board/status');
-    assert.deepEqual(st.views.problems.map((p) => [p.channel, p.platform, p.kind]), [['Night Tales', 'Instagram', 'permission']]);
+    assert.deepEqual(st.views.problems.map((p) => [p.channel, p.platform, p.kind, p.text]), [['Night Tales', 'Instagram', 'permission', 'Views for Instagram are not switched on yet']]);
+    // switched on (VIEWS_PERMISSIONS=instagram): now a reconnect is what helps
+    w.cfg.views.ask = ['instagram'];
+    assert.match((await t.get('/api/board/state')).views.notes[0].text, /^Views need a reconnect: Instagram/);
   } finally { t.close(); }
 });
 
@@ -618,4 +646,72 @@ test('AI: views only on a published platform line; drafts have none; the prompt 
   assert.doesNotMatch(line, /777/);
   assert.match(line, /TikTok: Draft delivered[^/]*NOT confirmed public$|TikTok: Draft delivered[^/]*NOT confirmed public \//);
   assert.match(systemPrompt('Helper'), /Views exist only for published posts/);
+});
+
+// ---- review fixes: retries, stale problems, ids ------------------------------------------------
+test('TikTok ids: a pasted public link wins over a stored id; any published publish_id may be looked up', () => {
+  assert.equal(statsIdOf('tiktok', { remote_id: '7350123456789012000', url: `https://www.tiktok.com/@tales/video/${BIG}` }), BIG, 'a person\'s link is the post itself');
+  assert.equal(statsIdOf('tiktok', { remote_id: BIG, url: 'https://www.tiktok.com/embed/v2/1' }), BIG, 'a stored id before an embed link');
+  assert.equal(statsIdOf('tiktok', { remote_id: 'v_inbox_file~1', url: `https://www.tiktok.com/embed/v2/${BIG}` }), BIG);
+  assert.equal(statsIdOf('tiktok', { remote_id: 'v_inbox_file~1', url: '' }, { remote_id: BIG }), BIG, 'one found earlier');
+  assert.equal(statsIdOf('tiktok', { remote_id: 'v_inbox_file~1', url: '' }), '');
+  assert.equal(publishIdOf('tiktok', { remote_id: 'v_inbox_file~2' }), 'v_inbox_file~2', 'no published_at needed');
+  assert.equal(publishIdOf('tiktok', { remote_id: BIG }), '');
+  assert.equal(publishIdOf('youtube', { remote_id: 'abc' }), '');
+});
+
+test('a busy platform keeps the views from before, and is asked again at the next hourly check', async () => {
+  const { w } = await postedWorld();
+  w.setNow(at('13:00')); await w.scheduler.tick();
+  // an older post: read every 6 hours, so due again at 19:00
+  await w.db.updateWhere('Views', (r) => r.platform === 'instagram', { published_at: '2026-11-20T06:00:00.000Z' });
+  await w.db.updateWhere('Uploads', (u) => u.platform === 'instagram', { published_at: '2026-11-20T06:00:00.000Z' });
+  const before = (await viewRows(w)).find((x) => x.platform === 'instagram');
+  assert.equal(before.views, '100');
+  // at 19:00 likes come back, the views part is busy (Meta code 4 / 17 / 613: "later")
+  const real = w.platforms.instagram.stats;
+  w.platforms.instagram.stats = async ({ items }) => ({ got: Object.fromEntries(items.map((it) => [it.key, { id: it.id, views: null, likes: 50, comments: 5, shares: null, note: '' }])), problem: { kind: 'later', text: 'busy' } });
+  w.setNow(at('19:00')); await w.views.refresh();
+  const row = (await viewRows(w)).find((x) => x.platform === 'instagram');
+  assert.deepEqual([row.views, row.likes, row.comments], ['100', '50', '5'], 'the views from before are kept, the new likes written');
+  assert.equal(row.fetched_at, before.fetched_at, 'not counted as read');
+  assert.equal(row.tried_at, before.tried_at, 'not counted as asked');
+  assert.equal(row.note, '');
+  // so it is asked again at 20:00, not 6 hours later
+  w.platforms.instagram.stats = real;
+  const calls = w.platforms.instagram.statsCalls.length;
+  w.setNow(at('20:00')); await w.views.refresh();
+  assert.equal(w.platforms.instagram.statsCalls.length, calls + 1, 'asked again');
+  assert.equal((await viewRows(w)).find((x) => x.platform === 'instagram').fetched_at, at('20:00').toISOString());
+});
+
+test('a permission problem with no numbers moves only tried_at: asked again after the usual wait, never every hour', async () => {
+  const { w } = await postedWorld();
+  w.platforms.instagram.statsProblem = { kind: 'permission', text: '(#10)' };
+  w.setNow(at('13:00')); await w.scheduler.tick();
+  const row = (await viewRows(w)).find((x) => x.platform === 'instagram');
+  assert.equal(row.fetched_at, '');
+  assert.equal(row.tried_at, at('13:00').toISOString());
+  assert.equal(row.note, 'Views for Instagram are not switched on yet');
+});
+
+test('a problem kept for a platform that has nothing to read any more is dropped (no stale line on Help)', async () => {
+  const { w } = await postedWorld();
+  w.platforms.instagram.statsProblem = { kind: 'permission', text: '(#10)' };
+  w.setNow(at('13:00')); await w.scheduler.tick();
+  const ch = await w.channel('Night Tales');
+  assert.equal((await w.db.kvGet(VIEWS_KEY)).problems[`${ch.id}:instagram`], 'permission');
+  // Instagram is switched off for the whole system (no Meta app keys any more): nothing is read there
+  w.platforms.instagram.configured = () => false;
+  w.setNow(at('14:00')); await w.views.refresh();
+  assert.equal((await w.db.kvGet(VIEWS_KEY)).problems[`${ch.id}:instagram`], undefined);
+});
+
+test('daily summary row: a removed channel is left out', async () => {
+  const { w } = await postedWorld();
+  w.setNow(at('13:00')); await w.scheduler.tick();
+  assert.match(await w.views.weekLine(), /^Night Tales \d/);
+  const ch = await w.channel('Night Tales');
+  await w.db.update('Channels', 'id', ch.id, { removed_at: at('13:30').toISOString(), removed_by: 'Jai' });
+  assert.equal(await w.views.weekLine(), '');
 });

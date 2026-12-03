@@ -175,6 +175,18 @@ export class Library {
     return n;
   }
   async channel(id, opts) { return (await this.channels(opts)).find((c) => c.id === id) || null; }
+  /**
+   * Save a token a platform refreshed in the middle of a call (TikTok's refresh token can
+   * change), unless the channel was removed meanwhile: Remove deletes its tokens, and a late
+   * save must not bring one back. When the Sheet cannot be read it is saved (losing a
+   * changed refresh token would break the sign-in).
+   */
+  async keepToken(tokens, channelId, key, next) {
+    const ch = await this.channel(channelId, { fresh: true }).catch(() => null);
+    if (ch?.isRemoved) return false;
+    await tokens.set(key, next);
+    return true;
+  }
   async channelByName(name) {
     const n = String(name || '').trim().toLowerCase();
     return (await this.channels()).find((c) => c.name.toLowerCase() === n) || null;
