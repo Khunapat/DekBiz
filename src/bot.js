@@ -1,16 +1,18 @@
-// Chat handling. DekBiz lives in ONE team group:
+// Chat handling. The bot lives in ONE team group and serves every channel from it:
 //   - normal chat is ignored (no AI, no reply);
-//   - "@DekBiz <command>" runs a command (no AI);
-//   - "@DekBiz <anything else>" gets a short AI answer;
+//   - "@<name> <command>" runs a command (no AI);
+//   - "@<name> <anything else>" gets a short AI answer;
 //   - buttons on cards work for anyone in the team group (no AI, free replies).
 // 1:1 chats and other groups only get a pointer to the team group.
 
 import { AiOff, AiResting } from './ai/index.js';
 import { ask } from './ai/ask.js';
 import * as F from './flex.js';
-import { PLATFORMS, PLATFORM_NAME } from './library.js';
-import { roundUpHour, isDayKey, isTime } from './dates.js';
+import { PLATFORMS } from './library.js';
 import { DAY } from './links.js';
+import { makeBrand } from './brand.js';
+import { Actions } from './actions.js';
+import { quietActivity } from './activity.js';
 
 /** Commands (after the @mention). Returns { cmd, ...args } or null. */
 export function command(text) {
@@ -40,9 +42,12 @@ export class Bot {
    * `runNow(videoId, by)` starts an upload in the background (self-invoked job);
    * `links` signs preview / connect URLs.
    */
-  constructor({ cfg, db, line, ai, members, library, links, runNow = async () => {}, drive = null }) {
-    Object.assign(this, { cfg, db, line, ai, members, library, links, runNow, drive });
-    this.name = cfg.botName;
+  constructor({ cfg, db, line, ai, members, library, links, runNow = async () => {}, drive = null, brand = null, activity = quietActivity, actions = null, tokens = null }) {
+    Object.assign(this, { cfg, db, line, ai, members, library, links, runNow, drive, activity });
+    this.brand = brand || makeBrand(cfg);
+    this.name = this.brand.name;
+    this.actions = actions || new Actions({ cfg, db, library, tokens, activity, runNow, brand: this.brand });
+    F.configure({ brand: this.brand, web: (path) => this.webUrl(path) });
   }
 
   async handle(event) {
@@ -50,7 +55,7 @@ export class Bot {
     const c = { event, uid: src.userId || '', groupId: src.groupId || '', replyToken: event.replyToken, type: src.type };
     if (src.type !== 'group') {
       if (event.type === 'message' || event.type === 'follow' || event.type === 'postback') {
-        return this.reply(c, F.textMsg(`Hi! I only work in the DekBiz team group. Talk to me there with @${this.name}.`));
+        return this.reply(c, F.textMsg(`Hi! I only work in the ${this.name} team group. Talk to me there with @${this.name}.`));
       }
       return;
     }
@@ -59,7 +64,7 @@ export class Bot {
     c.teamSet = !!team;
 
     if (event.type === 'join') {
-      if (c.isTeam) return this.reply(c, F.helpMessage(this.name, { boardUrl: this.boardUrl() }));
+      if (c.isTeam) return this.reply(c, F.helpMessage());
       if (c.teamSet) return; // another group: stay quiet
       return this.reply(c, F.infoMessage({
         title: `Hi, I'm ${this.name} 👋`, sub: 'I post your videos after you approve them',
@@ -113,22 +118,28 @@ export class Bot {
     await this.db.kvSet('team_group', c.groupId);
     c.isTeam = true;
     c.name = await this.members.touch(c.uid, c.groupId);
-    await this.db.log(c.name, c.groupId, 'register_group');
+    await this.activity.info('register_group', `${c.name} made this LINE group the team group. Everyone in it can now approve uploads and use the web app.`, { who: c.name, chat: 'LINE' });
     return this.reply(c, [
       F.infoMessage({
-        title: 'This is now the DekBiz team group ✓', sub: 'Everyone here can approve uploads',
+        title: `This is now the ${this.name} team group ✓`, sub: 'Everyone here can approve uploads',
         lines: [`Every day at ${String(this.cfg.schedule.reviewHour).padStart(2, '0')}:00 I post the videos to review. Nothing is uploaded until someone taps Approve.`],
         buttons: [F.say('Channels', `@${this.name} channels`), F.say('Help', `@${this.name} help`)],
       }),
     ]);
   }
 
-  boardUrl() { return this.cfg.board.liffId ? `https://liff.line.me/${this.cfg.board.liffId}` : ''; }
+  /**
+   * Address of a web app page for links on cards: '' (overview), '/video/<id>',
+   * '/channel/<id>', '/activity', '/help'. Inside LINE the LIFF address signs the
+   * person in by itself; without LIFF there is no sign-in, so there is no link.
+   */
+  webUrl(path = '') { return this.cfg.board.liffId ? `https://liff.line.me/${this.cfg.board.liffId}${path}` : ''; }
+  boardUrl() { return this.webUrl(''); }
 
   // ---- commands ------------------------------------------------------------
   async onCommand(c, cmd) {
     switch (cmd.cmd) {
-      case 'help': return this.reply(c, F.helpMessage(this.name, { boardUrl: this.boardUrl() }));
+      case 'help': return this.reply(c, F.helpMessage());
       case 'today': {
         const msg = await this.todayMessage();
         return this.reply(c, msg || F.textMsg(`Nothing planned for today. Type "@${this.name} queue" to see what's waiting.`));
@@ -138,13 +149,8 @@ export class Bot {
       case 'connect': return this.reply(c, await this.connectMessage(cmd.rest));
       case 'scan': {
         c.slow = true;
-        const r = await this.library.sync().catch((err) => ({ error: String(err?.message || err) }));
-        if (r.error) return this.reply(c, F.textMsg(`I can't read the Drive folder yet: ${r.error.slice(0, 200)}\nShare the folder with the bot's service account (Viewer).`));
-        if (r.skipped) return this.reply(c, F.textMsg('No Drive folder is set (DRIVE_FOLDER_ID). Re-run the setup script.'));
-        const lines = [`Drive checked ✓ ${r.channels} channel${r.channels === 1 ? '' : 's'}, ${r.added} new video${r.added === 1 ? '' : 's'}.`];
-        if (r.newChannels.length) lines.push(`New channel${r.newChannels.length > 1 ? 's' : ''}: ${r.newChannels.join(', ')}. Pick platforms: @${this.name} channels`);
-        if (r.missing) lines.push(`${r.missing} video${r.missing > 1 ? 's are' : ' is'} no longer in Drive.`);
-        return this.reply(c, F.textMsg(lines.join('\n')));
+        const r = await this.actions.scan(c.name || 'someone', 'LINE');
+        return this.reply(c, F.textMsg(r.text));
       }
       case 'status': {
         const [push, ai, members, channels] = await Promise.all([this.line.quota(), this.ai.status().catch(() => ({ label: this.ai.label })), this.members.all(), this.library.channels()]);
@@ -155,23 +161,25 @@ export class Bot {
       }
       case 'board': {
         const url = this.boardUrl();
-        return this.reply(c, url ? F.infoMessage({ title: 'The DekBiz board', buttons: [F.link('Open the board', url)] }) : F.textMsg('The web board is not set up yet (README > Web board).'));
+        return this.reply(c, url
+          ? F.infoMessage({ title: `${this.name} on the web`, sub: 'Every channel, the queue, settings and the activity log', buttons: [F.link('Open the web app', url)], web: null })
+          : F.textMsg('The web app is not set up yet (README > Web app).'));
       }
       default: return undefined;
     }
   }
 
   async onQuestion(c, text) {
-    if (!text) return this.reply(c, F.helpMessage(this.name, { boardUrl: this.boardUrl() }));
+    if (!text) return this.reply(c, F.helpMessage());
     c.slow = true;
     try {
       const [channels, videos, uploads] = await Promise.all([this.library.channels(), this.library.videos(), this.library.uploads()]);
       const answer = await ask(this.ai, { botName: this.name, text, data: { today: this.library.clock().day, channels, videos, uploads } });
-      return this.reply(c, F.textMsg(answer || 'Hmm, not sure. Try "@DekBiz help".'));
+      return this.reply(c, F.textMsg(answer || `Hmm, not sure. Try "${this.brand.cmd('help')}".`));
     } catch (err) {
       if (err instanceof AiResting || err instanceof AiOff) return this.reply(c, F.textMsg(this.ai.restingText(err)));
       console.error('ai failed', err?.message || err);
-      return this.reply(c, F.textMsg('The AI had a problem. Buttons and commands still work (@DekBiz help).'));
+      return this.reply(c, F.textMsg(`The AI had a problem. Buttons and commands still work (${this.brand.cmd('help')}).`));
     }
   }
 
@@ -183,7 +191,7 @@ export class Bot {
     const connected = new Set(PLATFORMS.filter((p) => ch?.[p]));
     const links = this.mediaLinks(v);
     const results = withResults && ['posted', 'partial', 'failed'].includes(v.status) ? await this.library.uploads(v.id) : [];
-    return { today: this.library.clock().day, platforms, connected, links, results };
+    return { today: this.library.clock().day, color: ch?.color || '', platforms, connected, links, results };
   }
 
   mediaLinks(v) {
@@ -242,123 +250,76 @@ export class Bot {
         rows.push({ channel: ch, platform: p, url: this.connectUrl(ch, p), ready: !!this.connectUrl(ch, p), connected: !!ch[p] });
       }
     }
-    if (!channels.length) return F.textMsg(`No channels yet. Put channel folders in the DekBiz Drive folder, then type "@${this.name} scan".`);
+    if (!channels.length) return F.textMsg(`No channels yet. Put channel folders in the Drive folder, then type "@${this.name} scan".`);
     if (!rows.length) return F.textMsg(`Pick platforms first: @${this.name} channels`);
     const open = rows.filter((r) => !r.connected || want);
     return F.connectMessage(open.map((r) => ({ ...r, ready: r.ready })));
   }
 
   // ---- buttons -------------------------------------------------------------
+  // Every button goes through src/actions.js, the same code the web app uses,
+  // so a tap is written to the activity log with the person's name.
   async onPostback(c) {
     const p = new URLSearchParams(c.event.postback?.data || '');
     const params = c.event.postback?.params || {};
     const a = p.get('a');
     const id = p.get('v');
     const by = c.name || 'someone';
+    const A = this.actions;
+    const say = (r) => this.reply(c, F.textMsg(r.text));
     switch (a) {
-      case 'approve': {
-        const r = await this.library.approve(id, by);
-        if (!r.ok) return this.reply(c, F.textMsg(why(r)));
-        if (r.same) return this.videoReply(c, r.video, `Already approved by ${r.video.decided_by} ✓`);
-        await this.db.log(by, c.groupId, 'approve', id);
-        return this.videoReply(c, r.video, `✓ ${by} approved it. Posting ${when(r.video, this.library.clock().day)} to ${await this.platformText(r.video)}.`);
-      }
-      case 'reject': {
-        const r = await this.library.reject(id, by);
-        if (!r.ok) return this.reply(c, F.textMsg(why(r)));
-        await this.db.log(by, c.groupId, 'reject', id);
-        return this.videoReply(c, r.video, `✗ ${by} rejected it. It won't be posted.`);
-      }
-      case 'undo': {
-        const r = await this.library.undo(id, by);
-        if (!r.ok) return this.reply(c, F.textMsg(why(r)));
-        await this.db.log(by, c.groupId, 'undo', id);
-        return this.videoReply(c, r.video, `↩ Back to waiting for an OK (${by}).`);
+      case 'approve': case 'reject': case 'undo': {
+        const r = await A[a](id, by, 'LINE');
+        return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'time': {
         const [date, rawTime] = String(params.datetime || '').split('T');
-        const time = roundUpHour(rawTime);
-        if (!isDayKey(date) || !isTime(time)) return this.reply(c, F.textMsg('Pick a date and time with the button.'));
-        const r = await this.library.setTime(id, date, time);
-        if (!r.ok) return this.reply(c, F.textMsg(r.why === 'past' ? 'That time has passed. Pick a later one.' : why(r)));
-        const note = rawTime !== time ? ` (I post on the hour, so ${time})` : '';
-        return this.videoReply(c, r.video, `🕐 ${by} moved it to ${when(r.video, this.library.clock().day)}${note}.`);
+        const r = await A.setTime(id, date, rawTime, by, 'LINE');
+        return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'swap': {
         const cur = await this.library.video(id);
         if (!cur) return this.reply(c, F.textMsg('That video is gone from the list.'));
         const options = (await this.library.queueOf(cur.channel_id)).filter((v) => v.id !== cur.id);
-        return this.reply(c, F.swapMessage(cur, options));
+        const ch = await this.library.channel(cur.channel_id);
+        return this.reply(c, F.swapMessage(cur, options, { color: ch?.color }));
       }
       case 'pick': {
-        const r = await this.library.swap(id, p.get('o'), by);
-        if (!r.ok) return this.reply(c, F.textMsg(r.why === 'taken' ? 'That one is already planned. Tap Swap again.' : why(r)));
-        await this.db.log(by, c.groupId, 'swap', `${id} -> ${r.video.id}`);
-        return this.videoReply(c, r.video, `⇄ ${by} swapped it. Approve the new one?`);
+        const r = await A.swap(id, p.get('o'), by, 'LINE');
+        return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
-      case 'now': {
-        const v = await this.library.video(id);
-        if (!v || v.status !== 'approved') return this.reply(c, F.textMsg(v ? why({ why: v.status }) : 'That video is gone from the list.'));
-        const { day, time } = this.library.clock();
-        await this.library.setTime(id, day, time);
-        await this.reply(c, F.textMsg(`⚡ Posting "${v.title || v.episode}" now (${by}). I'll report back here when it's done.`));
-        await this.db.log(by, c.groupId, 'post_now', id);
-        return this.runNow(id, by);
+      case 'now': case 'retry': case 'again': {
+        const r = a === 'now' ? await A.postNow(id, by, 'LINE') : await A.retry(id, by, 'LINE', { again: a === 'again', checked: p.has('t') ? p.get('t') : null });
+        if (!r.ok) return say(r);
+        await say(r);
+        return r.start();
       }
-      case 'retry': {
-        const v = await this.library.video(id);
-        if (!v || !['partial', 'failed'].includes(v.status)) return this.reply(c, F.textMsg(v ? why({ why: v.status }) : 'That video is gone.'));
-        await this.reply(c, F.textMsg(`↻ Trying the failed platforms again (${by}). I'll report back here.`));
-        await this.db.log(by, c.groupId, 'retry', id);
-        return this.runNow(id, by);
+      case 'confirm': {
+        const r = await A.confirmPosted(id, by, 'LINE', { checked: p.has('t') ? p.get('t') : null });
+        return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'plat': {
-        const ch = await this.library.togglePlatform(p.get('c'), p.get('p'));
-        if (!ch) return this.reply(c, F.textMsg('That channel is gone.'));
-        await this.db.log(by, c.groupId, 'platforms', `${ch.name}: ${ch.platforms}`);
-        return this.reply(c, await this.channelsMessage(ch.id));
+        const r = await A.togglePlatform(p.get('c'), p.get('p'), by, 'LINE');
+        return r.ok ? this.reply(c, await this.channelsMessage(r.channel.id)) : say(r);
       }
       case 'ctime': {
-        const time = roundUpHour(String(params.time || ''));
-        if (!isTime(time)) return this.reply(c, F.textMsg('Pick a time with the button.'));
-        const ch = await this.library.updateChannel(p.get('c'), { time });
-        if (!ch) return this.reply(c, F.textMsg('That channel is gone.'));
-        return this.reply(c, [F.textMsg(`🕐 ${ch.name} now posts at ${time} (from the next review card).`), await this.channelsMessage(ch.id)]);
+        const r = await A.setChannelTime(p.get('c'), params.time, by, 'LINE');
+        return r.ok ? this.reply(c, [F.textMsg(r.text), await this.channelsMessage(r.channel.id)]) : say(r);
       }
       case 'active': {
-        const cur = await this.library.channel(p.get('c'));
-        if (!cur) return this.reply(c, F.textMsg('That channel is gone.'));
-        const ch = await this.library.updateChannel(cur.id, { active: cur.isActive ? 'no' : 'yes' });
-        return this.reply(c, [F.textMsg(cur.isActive ? `⏸ ${ch.name} is paused: no videos are proposed.` : `▶ ${ch.name} is back on.`), await this.channelsMessage(ch.id)]);
+        const r = await A.toggleActive(p.get('c'), by, 'LINE');
+        return r.ok ? this.reply(c, [F.textMsg(r.text), await this.channelsMessage(r.channel.id)]) : say(r);
       }
       default: return undefined;
     }
   }
 
-  async platformText(v) {
-    const ch = await this.library.channel(v.channel_id);
-    const list = ch?.platformList || [];
-    return list.length ? list.map((p) => PLATFORM_NAME[p]).join(', ') : 'no platforms yet (set them: @DekBiz channels)';
-  }
-
   // ---- small notices that ride on the next free reply ----------------------
   async queueNotice(text) { await this.db.kvUpdate('group_notices', (l) => [...(l || []), text].slice(-10), []); }
   async takeNotices() {
-    const list = await this.db.kvGet('group_notices', []);
-    if (!list?.length) return '';
-    await this.db.kvDel('group_notices');
-    return list.join('\n');
+    // read and cleared in one step, under the same lock as queueNotice: a notice added at that moment is never lost
+    let list = [];
+    await this.db.kvUpdate('group_notices', (l) => { list = l || []; return list.length ? null : undefined; }, []);
+    return list.length ? list.join('\n') : '';
   }
-}
-
-const when = (v, today) => `${v.plan_date === today ? 'today' : v.plan_date} at ${v.plan_time}`;
-function why(r) {
-  const s = r.why;
-  if (s === 'gone') return 'That video is gone from the list.';
-  if (s === 'uploading') return 'It is uploading right now ⏳';
-  if (s === 'posted') return 'It is already posted ✓';
-  if (s === 'rejected') return 'It was rejected. Tap Undo reject first.';
-  if (s === 'missing') return 'The folder is no longer in Drive.';
-  if (s === 'queued') return 'It is back in the queue (not planned).';
-  return `Can't do that now (status: ${s}).`;
 }

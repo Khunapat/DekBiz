@@ -1,6 +1,6 @@
 // Google Drive: where the finished videos wait.
 //
-//   DekBiz/                       DRIVE_FOLDER_ID (shared with the bot as Viewer)
+//   <top folder>/                 DRIVE_FOLDER_ID (shared with the bot as Viewer)
 //     <Channel>/                  one folder per channel
 //       <Series>/                 optional, any depth
 //         <Episode>/              any folder that holds a video = one episode

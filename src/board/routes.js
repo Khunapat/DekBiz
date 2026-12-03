@@ -1,28 +1,69 @@
-// The web board (opened in LINE through a LIFF app): the publishing queue,
-// channel settings and what was posted. Approving stays in LINE (on the cards).
+// The web app (opened in LINE through a LIFF app, or in any browser once signed in).
+// One page (board/index.html) with five views: Overview, Channel, Video, Activity, Help.
+// Everything a LINE command or card button can do can be done here too, through
+// the same code (src/actions.js), and is written to the activity log.
 //
-//   GET  /board                 the page (board/index.html)
-//   POST /api/board/login       LIFF ID token -> session cookie (team group only)
-//   GET  /api/board/state       channels, today's plan, queue, recent uploads
-//   POST /api/board/channel     { id, platforms?, time?, active? }
+//   GET  /board, /board/...            the page
+//   POST /api/board/login              LIFF ID token -> session cookie (team group only)
+//   POST /api/board/logout
+//   GET  /api/board/state              every channel, video and upload, plus what needs attention
+//   GET  /api/board/video/:id          one video: text, per-platform results, signed media links
+//   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm, ... }
+//   POST /api/board/channel            { id, platforms?, time?, active?, color? }
+//   POST /api/board/channel/:id/connect     { platform } -> { url } (a 30-minute sign-in link)
+//   POST /api/board/channel/:id/disconnect  { platform }
+//   POST /api/board/scan               re-read Drive now
+//   GET  /api/board/activity           the log, filtered
+//   GET  /api/board/status             LINE message allowance, AI, team size, Drive
+//   POST /api/board/ask                { text } -> a short AI answer (same as asking in LINE)
+//   GET  /api/board/preview/:id?e=&s=  one video for someone holding a signed link from a LINE card
+//
+// Every route except login, logout and preview needs the session cookie, and the
+// person must still be in the team group. Preview needs the link's signature and
+// shows that one video only.
 
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { PLATFORMS } from '../library.js';
-import { isTime } from '../dates.js';
+import { PLATFORMS, PLATFORM_NAME } from '../library.js';
+import { makeBrand } from '../brand.js';
+import { Actions } from '../actions.js';
+import { quietActivity, KINDS, rowText } from '../activity.js';
+import { explain } from '../health.js';
+import { PALETTE } from '../colors.js';
+import { DAY } from '../links.js';
+import { ask } from '../ai/ask.js';
+import { AiOff, AiResting } from '../ai/index.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'board', 'index.html');
+const json = (s) => JSON.stringify(s).replace(/</g, '\\u003c');
 
-export function boardRouter({ auth, init, library, liffId = '', botName = 'DekBiz', onChange = async () => {}, pageFile = PAGE }) {
+/** The page with the system's name, logo and settings put in. `extra` adds to window.APP. */
+export function makeShell({ brand, liffId = '', pageFile = PAGE }) {
+  let template = null;
+  return (extra = {}) => {
+    template ||= readFileSync(pageFile, 'utf8');
+    const app = { name: brand.name, at: brand.at, liffId, palette: PALETTE, platforms: PLATFORM_NAME, kinds: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.label])), ...extra };
+    return template
+      .replaceAll('%NAME%', brand.name.replace(/[&<>"']/g, ''))
+      .replace('<!--LOGO-->', brand.logoSvg())
+      .replace('</head>', `<script>window.APP=${json(app)};</script>\n`
+        + (liffId ? '<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>\n' : '') + '</head>');
+  };
+}
+
+export function boardRouter({
+  auth, init, library, liffId = '', brand = null, cfg = {}, actions = null, activity = quietActivity, care = null, links = null,
+  line = null, ai = null, members = null, onNotice = async () => {}, onChange = null, pageFile = PAGE, shell = null,
+}) {
   const r = express.Router();
-  let html = null;
-  r.get('/board', (_req, res) => {
-    html ||= readFileSync(pageFile, 'utf8').replace('</head>', `<script>window.DEKBIZ=${JSON.stringify({ liffId, botName })};</script>\n`
-      + (liffId ? '<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>\n' : '') + '</head>');
-    res.set('Cache-Control', 'no-cache').type('html').send(html);
-  });
+  const B = brand || makeBrand(cfg);
+  const A = actions || new Actions({ cfg, db: library.db, library, activity, brand: B });
+  const page = shell || makeShell({ brand: B, liffId, pageFile });
+  const notice = (text) => Promise.resolve(onNotice(text)).catch(() => {});
+
+  r.get(['/board', '/board/*'], (_req, res) => res.set('Cache-Control', 'no-cache').type('html').send(page()));
 
   const api = express.Router();
   api.use(express.json({ limit: '64kb' }));
@@ -42,45 +83,193 @@ export function boardRouter({ auth, init, library, liffId = '', botName = 'DekBi
     req.member = member;
     next();
   };
+  /** Run a handler; an unexpected error becomes a logged row and a plain message. */
+  const safe = (what, fn) => async (req, res) => {
+    try { await fn(req, res); } catch (err) {
+      console.error(`web ${what} failed`, activity.clean(err?.message || err));
+      await activity.error('error', `The web app could not ${what}: ${err?.message || err}`, { who: req.member?.name || 'bot', chat: 'web' });
+      if (!res.headersSent) res.status(500).json({ error: `Could not ${what}. It was written to the activity log.` });
+    }
+  };
 
-  api.get('/state', signedIn, async (req, res) => {
+  // ---- reading ---------------------------------------------------------------
+  const uploadOut = (u) => ({
+    video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: tidy(u.error), started: u.started || '', finished: u.finished || '', by: u.by || '',
+    plain: u.status === 'posted' ? '' : explain(u.error || '', u.platform).plain,
+  });
+  /** Text a platform or an error left on a row: cleaned again on the way out, whatever wrote it. */
+  const tidy = (s, max = 300) => (s ? activity.clean(s, max) : '');
+  const videoOut = (v) => ({
+    id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
+    plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: tidy(v.note, 200), ai: v.ai, updated: v.updated,
+  });
+
+  api.get('/state', signedIn, safe('read the data', async (req, res) => {
+    const [channels, videos, uploads] = await Promise.all([library.channels(), library.videos(), library.uploads()]);
+    const { day, time } = library.clock();
+    const attention = care ? await care.attention() : [];
+    const out = [];
+    for (const c of channels) {
+      const mine = videos.filter((v) => v.channel_id === c.id);
+      const planned = mine.filter((v) => ['proposed', 'approved', 'uploading'].includes(v.status) && v.plan_date >= day)
+        .sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`));
+      const done = mine.filter((v) => ['posted', 'partial', 'failed'].includes(v.status)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+      const accounts = care ? await care.accountsOf(c) : Object.fromEntries(PLATFORMS.map((p) => [p, { state: c[p] ? 'ok' : 'none', text: c[p] ? 'working' : 'not connected', account: c[p] || '', on: c.platformList.includes(p) }]));
+      out.push({
+        id: c.id, name: c.name, color: c.color, platforms: c.platformList, time: c.time, active: c.isActive,
+        connected: Object.fromEntries(PLATFORMS.map((p) => [p, c[p] || ''])),
+        accounts,
+        queued: mine.filter((v) => v.status === 'queued').length,
+        waitingOk: mine.filter((v) => v.status === 'proposed').length,
+        next: planned[0] ? { id: planned[0].id, title: planned[0].title || planned[0].episode, date: planned[0].plan_date, time: planned[0].plan_time, status: planned[0].status } : null,
+        last: done[0] ? { id: done[0].id, title: done[0].title || done[0].episode, status: done[0].status, at: done[0].updated } : null,
+        attention: attention.filter((a) => a.channelId === c.id).length,
+      });
+    }
+    res.set('Cache-Control', 'no-store').json({
+      me: req.member, name: B.name, today: day, time, timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
+      channels: out,
+      videos: videos.map(videoOut),
+      uploads: uploads.slice(-400).map(uploadOut),
+      attention,
+    });
+  }));
+
+  /** One video with everything its page shows. `viewer` null = someone with only a signed link. */
+  const videoDetail = async (id, viewer) => {
+    const v = await library.video(id);
+    if (!v) return null;
+    const ch = await library.channel(v.channel_id);
+    // Someone with only a signed link gets what is needed to watch this one video:
+    // no account names, no error text, no notes, no names of people.
+    const ups = (await library.uploads(v.id)).map(uploadOut).map((u) => (viewer ? u : { video_id: u.video_id, platform: u.platform, status: u.status, url: u.status === 'posted' ? u.url : '' }));
+    const base = viewer ? videoOut(v) : { ...videoOut(v), note: '', decided_by: '' };
+    // previous / next: the channel's videos in the order they are posted
+    const list = (await library.videos()).filter((x) => x.channel_id === v.channel_id);
+    const i = list.findIndex((x) => x.id === v.id);
+    const brief = (x) => (x ? { id: x.id, title: x.title || x.episode } : null);
+    const swap = viewer && ['proposed', 'approved'].includes(v.status)
+      ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
+    return {
+      video: { ...base, caption: v.caption, hashtags: v.hashtags, ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at } : {}) },
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      uploads: ups,
+      media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
+      prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
+      swap, today: library.clock().day, signedIn: !!viewer,
+    };
+  };
+
+  api.get('/video/:id', signedIn, safe('read the video', async (req, res) => {
+    const out = await videoDetail(req.params.id, req.member);
+    if (!out) return res.status(404).json({ error: 'This video is no longer in the list.' });
+    res.set('Cache-Control', 'no-store').json(out);
+  }));
+
+  // Someone opened a signed "watch" link from a LINE card and is not signed in:
+  // they may see that one video (as the old watch page allowed), nothing else.
+  api.get('/preview/:id', safe('read the video', async (req, res) => {
+    if (!links?.check(`/media/watch/${req.params.id}`, req.query)) return res.status(403).json({ error: 'This link has expired.' });
+    const out = await videoDetail(req.params.id, null);
+    if (!out) return res.status(404).json({ error: 'This video is no longer in the list.' });
+    res.set('Cache-Control', 'no-store').json(out);
+  }));
+
+  api.get('/activity', signedIn, safe('read the activity log', async (req, res) => {
+    const q = req.query;
+    const str = (v) => String(v || '').slice(0, 80);
+    const rows = await activity.read({
+      channel: str(q.channel), kind: str(q.kind), level: str(q.level), from: str(q.from), to: str(q.to), q: str(q.q),
+      limit: Math.max(1, Math.min(1000, Number(q.limit) || 300)),
+    }, (iso) => library.dayOf(iso));
+    res.set('Cache-Control', 'no-store').json({ rows, text: rows.map(rowText).join('\n') });
+  }));
+
+  api.get('/status', signedIn, safe('read the status', async (_req, res) => {
+    const [push, people] = await Promise.all([
+      line ? line.quota().catch(() => null) : null,
+      members ? members.all().catch(() => []) : [],
+    ]);
+    res.set('Cache-Control', 'no-store').json({
+      push, ai: ai ? { label: ai.label, resting: await ai.resting().catch(() => false) } : null,
+      members: people.map((m) => m.name), drive: cfg.driveFolderId ? 'folder set' : 'not set',
+      revision: cfg.revision || '', timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
+      dryRun: !!cfg.dryRun, tiktokMode: cfg.platforms?.tiktok?.mode || '',
+    });
+  }));
+
+  // ---- doing -----------------------------------------------------------------
+  api.post('/video/:id/act', signedIn, safe('change the video', async (req, res) => {
+    const id = req.params.id;
+    const by = req.member.name;
+    const b = req.body || {};
+    let r;
+    switch (String(b.action || '')) {
+      case 'approve': r = await A.approve(id, by, 'web'); break;
+      case 'reject': r = await A.reject(id, by, 'web'); break;
+      case 'undo': r = await A.undo(id, by, 'web'); break;
+      case 'time': r = await A.setTime(id, String(b.date || ''), String(b.time || ''), by, 'web'); break;
+      case 'swap': r = await A.swap(id, String(b.other || ''), by, 'web'); break;
+      case 'now': r = await A.postNow(id, by, 'web'); break;
+      case 'retry': r = await A.retry(id, by, 'web'); break;
+      case 'again': r = await A.retry(id, by, 'web', { again: true, checked: b.checked === undefined ? null : String(b.checked) }); break;
+      case 'confirm': r = await A.confirmPosted(id, by, 'web', { checked: b.checked === undefined ? null : String(b.checked) }); break;
+      case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
+      default: return res.status(400).json({ error: 'Unknown action' });
+    }
+    if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text });
+    // the upload runs in the background; the page shows "Posting now" and refreshes
+    if (r.start) Promise.resolve(r.start()).catch((err) => console.error('web start failed', activity.clean(err?.message || err, 200)));
+    if (!r.same) await notice(`${r.text} (on the web)`);
+    res.json({ ok: true, text: r.text, id: r.video?.id || id, started: !!r.start });
+  }));
+
+  api.post('/channel', signedIn, safe('save the channel', async (req, res) => {
+    const { id, platforms, time, active, color } = req.body || {};
+    const r = await A.updateChannel(String(id || ''), { platforms, time, active, color }, req.member.name, 'web');
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
+    if (r.changed.length) {
+      await notice(`🛠 ${req.member.name} changed ${r.text} (on the web)`);
+      if (onChange) await Promise.resolve(onChange({ channel: r.channel, before: r.before, by: req.member.name })).catch(() => {});
+    }
+    res.json({ ok: true, text: r.text });
+  }));
+
+  api.post('/channel/:id/connect', signedIn, safe('make the sign-in link', async (req, res) => {
+    const p = String(req.body?.platform || '');
+    const ch = await library.channel(req.params.id);
+    if (!ch || !PLATFORMS.includes(p)) return res.status(404).json({ error: 'No such channel or platform' });
+    const url = links?.url(`/connect/${p}/${ch.id}`, 30 * 60_000, { by: req.member.name });
+    if (!url) return res.status(503).json({ error: 'The server does not know its public address yet, so it cannot make a sign-in link.' });
+    res.json({ url });
+  }));
+
+  api.post('/channel/:id/disconnect', signedIn, safe('disconnect the account', async (req, res) => {
+    const r = await A.disconnect(req.params.id, String(req.body?.platform || ''), req.member.name, 'web');
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
+    await notice(`${r.text} (${req.member.name}, on the web)`);
+    res.json({ ok: true, text: r.text });
+  }));
+
+  api.post('/scan', signedIn, safe('re-read Drive', async (req, res) => {
+    const r = await A.scan(req.member.name, 'web');
+    await library.ensureColors().catch(() => 0);
+    res.status(r.ok ? 200 : 502).json(r.ok ? { ok: true, text: r.text } : { error: r.text });
+  }));
+
+  api.post('/ask', signedIn, safe('ask the AI', async (req, res) => {
+    const text = String(req.body?.text || '').trim().slice(0, 500);
+    if (!text) return res.status(400).json({ error: 'Type a question first.' });
+    if (!ai) return res.status(503).json({ error: 'The AI is not set up.' });
     try {
       const [channels, videos, uploads] = await Promise.all([library.channels(), library.videos(), library.uploads()]);
-      const { day } = library.clock();
-      res.set('Cache-Control', 'no-store').json({
-        me: req.member, today: day,
-        channels: channels.map((c) => ({
-          id: c.id, name: c.name, platforms: c.platformList, time: c.time, active: c.isActive,
-          connected: Object.fromEntries(PLATFORMS.map((p) => [p, c[p] || ''])),
-          queued: videos.filter((v) => v.channel_id === c.id && v.status === 'queued').length,
-        })),
-        videos: videos.map((v) => ({
-          id: v.id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
-          plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: v.note, ai: v.ai,
-        })),
-        uploads: uploads.slice(-200).map((u) => ({ video_id: u.video_id, platform: u.platform, status: u.status, url: u.url, error: u.error, finished: u.finished })),
-      });
+      const answer = await ask(ai, { botName: B.name, text, data: { today: library.clock().day, channels, videos, uploads } });
+      res.json({ answer: answer || `Hmm, not sure.` });
     } catch (err) {
-      console.error('board state failed', err?.message || err);
-      res.status(500).json({ error: 'Could not read the data' });
+      if (err instanceof AiResting || err instanceof AiOff) return res.json({ answer: ai.restingText(err) });
+      throw err;
     }
-  });
-
-  api.post('/channel', signedIn, async (req, res) => {
-    const { id, platforms, time, active } = req.body || {};
-    const cur = await library.channel(String(id || ''));
-    if (!cur) return res.status(404).json({ error: 'No such channel' });
-    const patch = {};
-    if (Array.isArray(platforms)) patch.platforms = PLATFORMS.filter((p) => platforms.includes(p)).join(', ');
-    if (time !== undefined) {
-      if (!isTime(String(time))) return res.status(400).json({ error: 'Time must be HH:MM' });
-      patch.time = String(time);
-    }
-    if (active !== undefined) patch.active = active ? 'yes' : 'no';
-    const next = await library.updateChannel(cur.id, patch);
-    await onChange({ channel: next, before: cur, by: req.member.name }).catch(() => {});
-    res.json({ ok: true });
-  });
+  }));
 
   r.use('/api/board', api);
   return r;

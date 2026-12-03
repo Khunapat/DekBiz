@@ -5,11 +5,13 @@
 
 import { call, sendStream, poll, captionOf, PlatformError } from './http.js';
 import { grantedPages } from './metaPages.js';
+import { metaAuth } from './instagram.js';
 
 export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream, wait }) {
   const c = cfg.platforms.facebook;
   const V = cfg.platforms.graphVersion;
   const G = `https://graph.facebook.com/${V}`;
+  const app = cfg.botName;
 
   return {
     id: 'facebook',
@@ -30,8 +32,13 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
       const list = pages.filter((p) => p.access_token).map((p) => ({
         token: { page_id: p.id, access_token: p.access_token }, account: p.name,
       }));
-      if (!list.length) throw new PlatformError('No Facebook Page found. You need a Page (not a profile) and must allow DekBiz to use it.');
+      if (!list.length) throw new PlatformError(`No Facebook Page found. You need a Page (not a profile) and must allow ${app} to use it.`);
       return list.length === 1 ? list[0] : { choices: list };
+    },
+
+    /** Does the saved sign-in still work? Reads the Page's id (nothing is posted). */
+    async check({ token }) {
+      await call(fetch, `${G}/${token.page_id}?${new URLSearchParams({ fields: 'id', access_token: token.access_token })}`).catch((err) => { throw metaAuth(err, 'Facebook'); });
     },
 
     async upload({ token, video, file }) {
@@ -39,7 +46,9 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
       const { data: start } = await call(fetch, `${G}/${token.page_id}/video_reels`, { method: 'POST', form: { upload_phase: 'start', access_token: at } });
       if (!start.video_id) throw new PlatformError('Facebook did not start the upload');
       const uploadUrl = start.upload_url || `https://rupload.facebook.com/video-upload/${V}/${start.video_id}`;
-      await send({ url: uploadUrl, method: 'POST', body: await file.open(), size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
+      const body = await file.open();
+      file.mark?.();
+      await send({ url: uploadUrl, method: 'POST', body, size: file.size, headers: { Authorization: `OAuth ${at}`, offset: '0', file_size: String(file.size) } });
       const { data: fin } = await call(fetch, `${G}/${token.page_id}/video_reels`, {
         method: 'POST',
         form: {
@@ -47,12 +56,12 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
           description: captionOf(video, { max: 5000, note: cfg.aiCaptionNote }), title: video.title || '',
         },
       });
-      if (fin.success === false) throw new PlatformError('Facebook refused to publish the Reel');
+      if (fin.success === false) throw new PlatformError('Facebook refused to publish the Reel', { status: 422, definite: true });
       await poll(async () => {
         const { data: s } = await call(fetch, `${G}/${start.video_id}?${new URLSearchParams({ fields: 'status', access_token: at })}`);
         const st = s.status || {};
         if (st.video_status === 'error' || st.processing_phase?.status === 'error') {
-          throw new PlatformError(`Facebook could not process the video: ${st.processing_phase?.error?.message || 'error'}`);
+          throw new PlatformError(`Facebook could not process the video: ${st.processing_phase?.error?.message || 'error'}`, { status: 422, definite: true });
         }
         if (st.video_status === 'ready' || st.publishing_phase?.status === 'complete') return true;
         return undefined;

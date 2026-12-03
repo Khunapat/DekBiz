@@ -1,7 +1,7 @@
 {
   "name": "dekbiz-bot",
   "version": "0.1.0",
-  "description": "DekBiz LINE bot: daily review of AI-made videos from Google Drive, approve in the team group, auto-upload to YouTube, TikTok, Instagram and Facebook",
+  "description": "A LINE bot and web app for a small team: daily review of videos from Google Drive, approve in the team group or on the web, auto-upload to YouTube, TikTok, Instagram and Facebook",
   "main": "src/index.js",
   "type": "module",
   "private": true,
@@ -15,6 +15,7 @@
     "check": "for f in src/*.js src/*/*.js scripts/*.js scripts/*.mjs; do node --check $f || exit 1; done",
     "set-webhook": "node scripts/set-webhook.js",
     "validate-cards": "node scripts/validate-cards.mjs",
+    "preview": "node scripts/dev-preview.mjs",
     "setup": "bash scripts/setup.sh"
   },
   "dependencies": {

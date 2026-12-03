@@ -1,4 +1,4 @@
-// "@DekBiz <question>": a short English answer. Facts about the team's channels
+// "@<name> <question>": a short English answer. Facts about the team's channels
 // and videos come only from the data below; general answers are labelled.
 // Commands and buttons never come here (no AI for those).
 

@@ -10,6 +10,10 @@ import { Library } from '../src/library.js';
 import { MemoryTokens } from '../src/tokens.js';
 import { Publisher } from '../src/publisher.js';
 import { Links } from '../src/links.js';
+import { Activity } from '../src/activity.js';
+import { Care } from '../src/health.js';
+import { Actions } from '../src/actions.js';
+import { makeBrand } from '../src/brand.js';
 
 export class FakeLineClient {
   constructor() {
@@ -120,8 +124,9 @@ export const TREE = {
 /** Team group set up, Drive scanned. Clock: Tue 1 Dec 2026 07:30 Bangkok. */
 export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, register = true, env = {} } = {}) {
   const cfg = loadConfig({
-    BOT_NAME: 'DekBiz', CRON_SECRET: 's', GROUP_CODE: 'abc123', DRIVE_FOLDER_ID: 'root', SESSION_SECRET: 'sess',
-    PUBLIC_URL: 'https://bot.example', ...env,
+    // The system's name is a setting: tests use their own, so a hardcoded name would show up.
+    BOT_NAME: 'Helper', CRON_SECRET: 's', GROUP_CODE: 'abc123', DRIVE_FOLDER_ID: 'root', SESSION_SECRET: 'sess',
+    PUBLIC_URL: 'https://bot.example', CLAIM_PAUSE_MS: '0', UPLOAD_RETRY_WAIT: '0', LIFF_ID: '2000000000-testliff', ...env,
   });
   let clock = new Date(now).getTime();
   const nowFn = () => new Date(clock);
@@ -137,18 +142,28 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
   const platforms = { youtube: fakePlatform('youtube'), tiktok: fakePlatform('tiktok'), instagram: fakePlatform('instagram'), facebook: fakePlatform('facebook') };
   const members = new Members({ db, line, now: nowFn });
   const library = new Library({ db, drive, cfg, now: nowFn });
-  const publisher = new Publisher({ cfg, library, drive, tokens, platforms, now: nowFn });
   const links = new Links({ secret: 'sess', base: () => 'https://bot.example', now: () => clock });
+  const brand = makeBrand(cfg);
+  const printed = [];
+  const activity = new Activity({ db, secrets: [cfg.groupCode, cfg.cronSecret, cfg.board.sessionSecret], now: nowFn, print: (l) => printed.push(l), revision: 'test-00001' });
+  const care = new Care({ cfg, db, library, tokens, platforms, activity, now: nowFn });
+  const waits = [];
+  const publisher = new Publisher({ cfg, library, drive, tokens, platforms, activity, care, now: nowFn, wait: async (ms) => { waits.push(ms); } });
   const ran = [];
   let scheduler;
-  const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow: async (id, by) => { ran.push(id); await scheduler.publishAndReport([id], by); } });
-  scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, now: nowFn });
+  const runNow = async (id, by, opts) => { ran.push(id); await scheduler.publishAndReport([id], by, opts); };
+  const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
+  const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow, brand, activity, actions, tokens });
+  scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, now: nowFn });
   const w = {
     cfg, db, backend, client, line, provider, ai, drive, tokens, platforms, members, library, publisher, links, bot, scheduler, ran,
+    brand, activity, care, actions, printed, waits,
+    /** The activity log rows, oldest first. */
+    async log() { return db.all('Log'); },
     setNow(d) { clock = new Date(d).getTime(); },
     group: 'Cteam',
     async say(who, text, { mention = true, group = w.group } = {}) {
-      const full = mention ? `@DekBiz ${text}` : text;
+      const full = mention ? `@Helper ${text}` : text;
       await bot.handle({
         type: 'message', replyToken: 'r', source: { type: 'group', groupId: group, userId: `U${who.toLowerCase()}` },
         message: { type: 'text', text: full, mention: mention ? { mentionees: [{ index: 0, length: 7, isSelf: true, type: 'user' }] } : undefined },

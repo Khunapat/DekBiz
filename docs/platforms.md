@@ -15,7 +15,7 @@ need a second look in each developer console.
 | AI label | `status.containsSyntheticMedia` (the bot sets it) | `is_aigc` (the bot sets it in direct mode) | `is_ai_generated` reported in 2026 (?) (not sent yet; optional caption line `AI_CAPTION_NOTE`) | Same as Instagram |
 | Tokens | Refresh token (app must be "In production", or it expires after 7 days) | 24 h access, 365-day refresh (bot refreshes and saves) | The linked Page's token, taken from a long-lived user token: does not expire | Page token from a long-lived user token does not expire |
 
-## What DekBiz does about it
+## What the bot does about it
 
 - **YouTube**: posts public by default (`YOUTUBE_PRIVACY`). If YouTube still makes it private, the report says so, and someone flips it public in YouTube Studio.
 - **TikTok**: until the app passes TikTok's audit, `TIKTOK_MODE=inbox` (the default). The video lands in the TikTok app as a draft: open TikTok, tap the notification, post. After the audit, switch to `TIKTOK_MODE=direct` and `TIKTOK_PRIVACY=PUBLIC_TO_EVERYONE`. The audit also checks TikTok's posting UX rules (showing the account, privacy choice and consent before posting), which may need a small extra screen.
@@ -25,7 +25,7 @@ need a second look in each developer console.
 ## Meta app setup for Facebook and Instagram
 
 New Meta apps no longer offer "API setup with Instagram login" (the dashboard only
-offers Unified login, that is Facebook Login for Business). So DekBiz signs in to
+offers Unified login, that is Facebook Login for Business). So the bot signs in to
 Instagram **with Facebook**, on the same Meta app as Facebook Pages. There is no
 separate Instagram app ID or secret. Instagram is set up as soon as `META_APP_ID` and
 `META_APP_SECRET` are set.
@@ -63,7 +63,7 @@ move around between dashboard versions; look for the same words nearby.
    `https://<service>/oauth/facebook` and `https://<service>/oauth/instagram`. Keep
    Client OAuth login, Web OAuth login and Enforce HTTPS on.
 4. **Facebook Login for Business > Configurations > Create configuration** (for Instagram):
-   - Name: `DekBiz Instagram`. Login variation: General.
+   - Name: anything, for example `Instagram posting`. Login variation: General.
    - Access token: **User access token**.
    - Permissions: `instagram_basic`, `instagram_content_publish`, `pages_show_list`,
      `pages_read_engagement`.
@@ -71,9 +71,9 @@ move around between dashboard versions; look for the same words nearby.
    - Create, then copy the **Configuration ID** into `.env` as `INSTAGRAM_LOGIN_CONFIG_ID`.
 5. **Link the Instagram account to the Page.** The Instagram account must be Professional
    (in Instagram: Settings > Account type and tools > Switch to professional account,
-   Business or Creator). Link it to the Facebook Page that DekBiz posts to: on Facebook,
+   Business or Creator). Link it to the Facebook Page that the bot posts to: on Facebook,
    open the Page > Settings > Linked accounts > Instagram > Connect (or Meta Business
-   Suite > Settings > Instagram accounts). If the Page is in the DekBiz business
+   Suite > Settings > Instagram accounts). If the Page is in a business
    portfolio, add the Instagram account to the same portfolio, and give the person who
    signs in full control of the Page.
 6. **App roles > Roles**:
@@ -85,9 +85,9 @@ move around between dashboard versions; look for the same words nearby.
      if the dashboard offers it, so the account is covered in Development mode.
 7. Run `./scripts/setup.sh` again (or `NO_PROMPT=1 ./scripts/setup.sh` once `.env` is
    filled in) so Cloud Run gets the new settings.
-8. In the LINE group: `@DekBiz connect`, pick Instagram, sign in **with Facebook**, and
+8. In the LINE group: `@<bot name> connect` (or the channel's Settings page on the web), pick Instagram, sign in **with Facebook**, and
    tick both the Page **and** its Instagram account. If several Pages have an Instagram
-   account, DekBiz asks which one to use.
+   account, the bot asks which one to use.
 
 If something goes wrong:
 
@@ -99,7 +99,7 @@ If something goes wrong:
   `instagram_content_publish`, or the person has no role on the app (step 6).
 - An Instagram account connected with the old Instagram Login must be connected again.
 - With Login for Business, `me/accounts` can come back empty even when the Page was
-  granted. DekBiz then reads the granted Page IDs from the token (`debug_token`,
+  granted. The bot then reads the granted Page IDs from the token (`debug_token`,
   `granular_scopes`) and loads each Page by ID. If the person chose "Opt in to all
   current and future Pages", Facebook lists no Page IDs at all; then set `META_PAGE_IDS`
   to the Page ID and run the setup script again.

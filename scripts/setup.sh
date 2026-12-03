@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# One-shot setup for the DekBiz bot on YOUR Google Cloud project.
+# One-shot setup for the publishing bot on YOUR Google Cloud project.
+# (The system's name shown to people is BOT_NAME in .env; the Cloud Run service
+# keeps the name it was first deployed with.)
 # Run it in Google Cloud Shell (https://shell.cloud.google.com), from ~/dekbiz:
 #
 #   ./scripts/setup.sh           set up / update (asks only for what is missing in .env)
@@ -29,10 +31,10 @@ note() { printf '   %s\n' "$*"; }
 die()  { printf '\033[31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 case "$SERVICE" in
-  norse-bot|delta-edu-bot) die "SERVICE=$SERVICE is another bot. DekBiz must use its own name (default dekbiz-bot).";;
+  norse-bot|delta-edu-bot) die "SERVICE=$SERVICE is another bot. This bot must use its own name (default dekbiz-bot).";;
 esac
 case "$(pwd)" in
-  */norse-bot|*/norse-bot/*|*/delta-edu-bot|*/delta-edu-bot/*) die "This is another bot's folder. Clone DekBiz into ~/dekbiz and run it there.";;
+  */norse-bot|*/norse-bot/*|*/delta-edu-bot|*/delta-edu-bot/*) die "This is another bot's folder. Clone this repo into ~/dekbiz and run it there.";;
 esac
 command -v gcloud >/dev/null || die "gcloud is not installed. Open https://shell.cloud.google.com and run this there."
 command -v node   >/dev/null || die "node is not installed."
@@ -71,7 +73,7 @@ PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNum
 [ -n "$(getenv PUBLIC_URL)" ] || setenv PUBLIC_URL "https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
 URL="$(getenv PUBLIC_URL)"
 if [ "${1:-}" = "--urls" ]; then
-  bold "DekBiz web address (before or after deploying)"
+  bold "The bot's web address (before or after deploying)"
   note "Bot:              $URL"
   note "Privacy policy:   $URL/privacy"
   note "Terms of service: $URL/terms"
@@ -85,15 +87,15 @@ BILLING="$(gcloud billing projects describe "$PROJECT" --format='value(billingEn
 [ "$BILLING" = "True" ] || note "⚠ Billing looks OFF. Cloud Run needs a billing account even for the free tier: https://console.cloud.google.com/billing/linkedaccount?project=$PROJECT"
 
 bold "2/7  Settings (kept in .env, never committed)"
-ask LINE_CHANNEL_SECRET       "DekBiz LINE channel secret (LINE Developers > channel > Basic settings)" secret
-ask LINE_CHANNEL_ACCESS_TOKEN "DekBiz LINE channel access token (Messaging API tab > Issue)" secret
+ask LINE_CHANNEL_SECRET       "The bot's LINE channel secret (LINE Developers > channel > Basic settings)" secret
+ask LINE_CHANNEL_ACCESS_TOKEN "The bot's LINE channel access token (Messaging API tab > Issue)" secret
 if [ -z "$(getenv SHEET_ID)" ]; then
-  read -r -p "   DekBiz Google Sheet URL or ID (an empty Sheet is fine): " v
+  read -r -p "   The bot's Google Sheet URL or ID (an empty Sheet is fine): " v
   v="$(printf '%s' "$v" | sed -E 's#.*/spreadsheets/d/([^/?]+).*#\1#')"
   [ -n "$v" ] || die "SHEET_ID is required."; setenv SHEET_ID "$v"
 fi
 if [ -z "$(getenv DRIVE_FOLDER_ID)" ]; then
-  read -r -p "   DekBiz Drive folder URL or ID (the folder with one sub-folder per channel): " v
+  read -r -p "   The Drive folder URL or ID (the folder with one sub-folder per channel): " v
   v="$(printf '%s' "$v" | sed -E 's#.*/folders/([^/?]+).*#\1#; s#.*[?&]id=([^&]+).*#\1#')"
   [ -n "$v" ] || die "DRIVE_FOLDER_ID is required."; setenv DRIVE_FOLDER_ID "$v"
 fi
@@ -108,10 +110,10 @@ ask META_APP_SECRET        "Facebook + Instagram: Meta app secret" secret option
 ask META_LOGIN_CONFIG_ID   "Facebook: Login for Business configuration ID for Pages (only if Meta made you create one)" "" optional
 ask INSTAGRAM_LOGIN_CONFIG_ID "Instagram: Login for Business configuration ID for Instagram (see docs/platforms.md)" "" optional
 ask META_PAGE_IDS          "Facebook + Instagram: Page ID(s) to use if Facebook lists no Pages (see docs/platforms.md)" "" optional
-note "Web board (optional, see README > Web board):"
+note "Web app (see README > Web app; without these two the web app cannot sign anyone in):"
 ask LINE_LOGIN_CHANNEL_ID "LINE Login channel ID (numbers), Enter to skip" "" optional
 ask LIFF_ID "LIFF ID (looks like 2001234567-AbCdEfGh), Enter to skip" "" optional
-[ -n "$(getenv BOT_NAME)" ]       || setenv BOT_NAME "DekBiz"
+[ -n "$(getenv BOT_NAME)" ]       || setenv BOT_NAME "Relay"
 [ -n "$(getenv TIMEZONE)" ]       || setenv TIMEZONE "Asia/Bangkok"
 [ -n "$(getenv REVIEW_HOUR)" ]    || setenv REVIEW_HOUR "8"
 [ -n "$(getenv UPLOAD_TIME)" ]    || setenv UPLOAD_TIME "13:00"
@@ -130,7 +132,7 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
   youtube.googleapis.com >/dev/null
 SA="${SERVICE}@${PROJECT}.iam.gserviceaccount.com"
 gcloud iam service-accounts describe "$SA" >/dev/null 2>&1 || \
-  gcloud iam service-accounts create "$SERVICE" --display-name "DekBiz LINE bot" >/dev/null
+  gcloud iam service-accounts create "$SERVICE" --display-name "Publishing LINE bot" >/dev/null
 note "service account: $SA"
 ME="$(gcloud config get-value account 2>/dev/null)"
 for i in 1 2 3 4 5 6 7 8; do
@@ -160,7 +162,8 @@ deploy() {
       "REVIEW_HOUR","UPLOAD_TIME","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
       "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY",
-      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_PAGE_IDS","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN"];
+      "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_PAGE_IDS","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN",
+      "LOW_QUEUE_DAYS","EXPIRY_WARN_DAYS","FAILED_ALERT_DAYS","UPLOAD_RETRIES","UPLOAD_RETRY_WAIT","LOG_KEEP_DAYS","DAILY_SUMMARY","CLAIM_PAUSE_MS"];
     const env = Object.fromEntries(fs.readFileSync(".env","utf8").split("\n").filter(l => l.includes("=") && !l.startsWith("#"))
       .map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     console.log(keep.filter(k => env[k]).map(k => k + ": " + JSON.stringify(env[k])).join("\n"));
@@ -187,7 +190,7 @@ note "$JOB: every hour on the hour (review card at $(getenv REVIEW_HOUR):00 Bang
 
 bold "6/7  LINE webhook and card check"
 LINE_CHANNEL_ACCESS_TOKEN="$(getenv LINE_CHANNEL_ACCESS_TOKEN)" node scripts/set-webhook.js "$URL/webhook" || note "Set it by hand: $URL/webhook"
-PUBLIC_URL="$URL" node scripts/validate-cards.mjs || note "LINE rejected a card (see above); tell your developer"
+PUBLIC_URL="$URL" BOT_NAME="$(getenv BOT_NAME)" LINE_CHANNEL_ACCESS_TOKEN="$(getenv LINE_CHANNEL_ACCESS_TOKEN)" node scripts/validate-cards.mjs || note "LINE rejected a card (see above); tell your developer"
 
 bold "7/7  Checks"
 if curl -fsS "$URL/health" >/dev/null 2>&1; then
@@ -206,5 +209,5 @@ note "3. Share the Sheet with $SA as Editor, and the Drive folder as Viewer."
 note "4. Add the bot to the team LINE group and type:  @$(getenv BOT_NAME) use this group $(getenv GROUP_CODE)"
 note "5. Then:  @$(getenv BOT_NAME) scan   and   @$(getenv BOT_NAME) channels"
 if [ -n "$(getenv LIFF_ID)" ]; then
-  note "6. Web board: https://liff.line.me/$(getenv LIFF_ID)  (LIFF endpoint must be $URL/board)"
+  note "6. Web app: https://liff.line.me/$(getenv LIFF_ID)  (LIFF endpoint must be $URL/board)"
 fi

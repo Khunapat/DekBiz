@@ -5,9 +5,15 @@ import https from 'node:https';
 import http from 'node:http';
 
 export class PlatformError extends Error {
-  constructor(message, { status = 0, body = null, retry = false } = {}) {
+  /**
+   * `definite`: the platform itself reported that THIS video was not posted (a status
+   * of "failed" or "error" in an answer it gave). Only then may a try that had already
+   * sent something be recorded as a plain failure. An HTTP error, a timeout or a
+   * dropped connection is never definite: the video may have arrived all the same.
+   */
+  constructor(message, { status = 0, body = null, retry = false, definite = false } = {}) {
     super(message);
-    this.status = status; this.body = body; this.retry = retry;
+    this.status = status; this.body = body; this.retry = retry; this.definite = definite;
   }
 }
 
