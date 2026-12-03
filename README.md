@@ -97,7 +97,9 @@ light/dark switch.
   level or date, "From/To" dates in Bangkok time, older id-only rows shown by title (the
   ids under **Details**), and **Copy as text** (exactly the rows shown).
 - **Help**: the commands, what each status word means, how a day goes, and the bot's own
-  status with the time of the last Drive check, hourly run and AI answer.
+  status with the time of the last Drive check, hourly run, AI answer and views check.
+- **Views** (published posts only, see [Views](#views)): on each video, the channel page
+  (last 7 / 30 days and a Views tab) and the Overview ("Views this week", Top videos).
 
 Sign-in is LINE's own (a LIFF app); only people in the team group get in, and every
 page and API call checks it. Old links keep working: `/board` opens the Overview, and a
@@ -200,6 +202,29 @@ automatically. Instagram and Facebook keep a Page token, which does not expire.
 **Big files**: video bytes are streamed from Drive straight to each platform, never
 held in memory (TikTok gets 10 MB chunks). Cloud Run has 1 GiB of memory and a 60-minute
 request limit, and uploads run inside an open request so the CPU stays on.
+
+## Views
+
+How many people watched what the bot published, read-only and quiet (`src/views.js`).
+
+- **When**: once an hour, right after the uploads. A post of the last 3 days is read again
+  after an hour, an older one after 6 hours; posts older than `VIEWS_DAYS` (60) are left
+  alone. A run stops after about 90 seconds; what is left waits for the next hour.
+- **What**: views, likes, comments and shares (when the platform gives them) of every
+  **published** post only. A TikTok inbox draft, a private post, practice mode and a dry
+  run have no views and are never read or shown (`states.isPublished`).
+- **Where it shows**: on each video (per platform, with the total), on the channel page
+  (views of the last 7 and 30 days, and a **Views** tab), on the Overview ("Views this
+  week" per channel and **Top videos (30 days)**), on the Help page (last check and any
+  problem), in `@<name>` answers, and one line in the daily summary when there is
+  something ("Views gained in the last 7 days").
+- **Quiet**: no LINE push, no activity-log row, nothing in "needs attention". A missing
+  permission or a broken sign-in only becomes a short note ("Views need a reconnect") on
+  the numbers and on the Help page; it never marks a sign-in broken.
+- **Permissions**: YouTube needs nothing new. TikTok (`video.list`), Instagram
+  (`instagram_manage_insights`) and Facebook (`read_insights`) need one more permission in
+  each platform app and a reconnect; see [docs/platforms.md](docs/platforms.md#views-read-only-numbers).
+  `VIEWS_PERMISSIONS=off` makes connecting ask only for the posting permissions.
 
 ## Running unattended
 
@@ -376,8 +401,13 @@ end**; existing columns and rows are never reordered or cleared.
   `unconfirmed`, `skipped`, `held`), url, remote id, privacy (`draft` / `self_only` = an inbox
   draft, `practice` = practice mode), error, then (round 2) **md5** (the file that was sent),
   **published_at** / **published_by** (who tapped "It's public now", and when)
+- **Views**: one row per published video × platform, updated in place: video_id, platform,
+  channel_id, remote_id, views, likes, comments, shares (empty = not known, never 0),
+  fetched_at, note (e.g. "Views need a reconnect"), daily (views per day, last 35 days, for
+  "gained in the last 7/30 days"), published_at. Read-only numbers; see [Views](#views)
 - **Kv**: team group, push counter, notices, account health, dismissed reminders, the scan and
-  archive locks, and `stats:last` (time of the last Drive check, hourly run and AI answer)
+  archive locks, `stats:last` (time of the last Drive check, hourly run and AI answer) and
+  `views:last` (time of the last views check and its problems per channel and platform)
 - **Log**: time, who, chat, action, detail, **level, channel, video, platform**
 - **LogArchive**: the same columns; rows older than about a year
 
@@ -409,7 +439,8 @@ prints the redirect URLs for each platform app:
 
 Settings added for running unattended (all optional, defaults shown in `.env.example`):
 `BOT_NAME`, `LOW_QUEUE_DAYS`, `EXPIRY_WARN_DAYS`, `FAILED_ALERT_DAYS`, `UPLOAD_RETRIES`,
-`UPLOAD_RETRY_WAIT`, `LOG_KEEP_DAYS`, `DAILY_SUMMARY`.
+`UPLOAD_RETRY_WAIT`, `LOG_KEEP_DAYS`, `DAILY_SUMMARY`. For views: `VIEWS_PERMISSIONS`
+(on), `VIEWS_DAYS` (60).
 
 If the Sheet cannot be fully prepared on start (for example a tab whose grid is too narrow
 and cannot be widened), the bot still starts and posts, writes one `setup_problem` row
@@ -437,6 +468,7 @@ saying which columns are missing, and tries again on every start.
 - `src/library.js`: channels and videos in the Sheet; plan, approve, reject, swap, time
 - `src/drive.js`: Drive scan, `post.txt`, streaming
 - `src/publisher.js`: one video → every platform, never twice, retries, results per platform
+- `src/views.js`: views of published posts: the hourly read-only check, the Views tab, "gained in the last 7/30 days" (each platform's `stats()` reads the numbers)
 - `src/health.js`: failure reasons in plain words, account health, what needs attention, the daily summary
 - `src/activity.js`: the activity log (Sheet rows + Cloud Logging lines, secrets removed, archive)
 - `src/platforms/`: `youtube.js`, `tiktok.js`, `instagram.js`, `facebook.js`, `http.js` (timeouts, streaming upload)

@@ -121,9 +121,10 @@ export class Library {
   }
   /** Everything the AI is told, as it is now (src/ai/ask.js). */
   async aiData() {
-    const [channels, videos, uploads] = await Promise.all([this.channels(), this.videos(), this.uploads()]);
+    // views: the Views tab (src/views.js); the AI shows them only on published platform lines
+    const [channels, videos, uploads, views] = await Promise.all([this.channels(), this.videos(), this.uploads(), this.db.all('Views').catch(() => [])]);
     const { day, time } = this.clock();
-    return { today: day, now: time, timeZone: this.tz, channels, videos, uploads };
+    return { today: day, now: time, timeZone: this.tz, channels, videos, uploads, views };
   }
 
   // ---- reading ---------------------------------------------------------------

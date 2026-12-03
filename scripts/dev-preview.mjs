@@ -71,6 +71,22 @@ w.drive.duration[w.drive.idOf('Night Tales', 'Season 1', 'Episode 4', 'video.mp4
 // a poster for the video player (the fake Drive has no real pictures)
 w.drive.thumbnail = async () => ({ type: 'image/svg+xml', body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 480"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#2b3340"/><stop offset="1" stop-color="#11151b"/></linearGradient></defs><rect width="270" height="480" fill="url(#g)"/><circle cx="135" cy="240" r="34" fill="none" stroke="#fdfcf4" stroke-width="3" opacity=".8"/><path d="M125 222v36l30-18z" fill="#fdfcf4" opacity=".8"/></svg>') });
 
+// views: the fakes' made-up numbers, bigger and different per post (the same on every run).
+// Pocket History's Instagram gives likes but not views: "Views need a reconnect".
+const spread = (key) => [...key].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 997, 7);
+for (const p of Object.values(platforms)) {
+  const fake = p.stats;
+  p.stats = async (a) => {
+    const out = await fake(a);
+    for (const [k, x] of Object.entries(out.got)) for (const f of ['views', 'likes', 'comments', 'shares']) if (x[f] !== null) x[f] = Math.round(x[f] * (1 + spread(k) / 40) * (f === 'views' ? 9 : 1));
+    if (a.token?.access_token === 'x') {
+      for (const x of Object.values(out.got)) x.views = null;
+      out.problem = { kind: 'permission', text: '(#10) Application does not have permission for this action' };
+    }
+    return out;
+  };
+}
+
 await w.connect('Night Tales', ['youtube', 'tiktok', 'instagram', 'facebook']);
 await w.connect('Cat Facts', ['youtube', 'tiktok']);
 await w.connect('Pocket History', ['youtube', 'instagram']);

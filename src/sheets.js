@@ -49,6 +49,12 @@ export const SCHEMA = {
   Log: [...LOG_COLUMNS],
   // Log rows older than about a year are moved here once a day, so Log stays small.
   LogArchive: [...LOG_COLUMNS],
+  // Views of what the bot published (src/views.js): one row per video x platform, updated
+  // in place. Numbers are written as the platform said them; an empty cell = not known
+  // (never 0). remote_id: the id the numbers were read with (for TikTok it can be a post
+  // id found later; Uploads.remote_id is never changed). daily: {"YYYY-MM-DD": views}, the
+  // last number seen on each day (35 days). note: why a number is missing, in plain words.
+  Views: ['video_id', 'platform', 'channel_id', 'remote_id', 'views', 'likes', 'comments', 'shares', 'fetched_at', 'note', 'daily', 'published_at'],
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,6 +113,16 @@ export class GoogleSheetsBackend {
       },
     });
   }
+  /** Pieces of SEVERAL rows in ONE call: list = [{ row, runs: [{ start, values }] }]. */
+  async setRunsMany(tab, list) {
+    await this.api.spreadsheets.values.batchUpdate({
+      spreadsheetId: this.id,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: list.flatMap(({ row, runs }) => runs.map((r) => ({ range: `'${tab}'!${colName(r.start)}${row}:${colName(r.start + r.values.length - 1)}${row}`, values: [r.values] }))),
+      },
+    });
+  }
   /** Make the tab's grid at least `count` columns wide (a write outside the grid fails). */
   async ensureColumns(tab, count) {
     const meta = await this.api.spreadsheets.get({ spreadsheetId: this.id, fields: 'sheets.properties(sheetId,title,gridProperties.columnCount)' });
@@ -162,6 +178,16 @@ export class MemoryBackend {
     const rows = this.tabs[t]; while (rows.length < n) rows.push([]);
     const row = rows[n - 1];
     for (const r of runs) { while (row.length < r.start) row.push(''); r.values.forEach((v, i) => { row[r.start + i] = v; }); }
+  }
+  async setRunsMany(t, list) {
+    for (const { runs } of list) for (const r of runs) this.fits(t, r.start + r.values.length);
+    this.calls++;
+    const rows = this.tabs[t];
+    for (const { row: n, runs } of list) {
+      while (rows.length < n) rows.push([]);
+      const row = rows[n - 1];
+      for (const r of runs) { while (row.length < r.start) row.push(''); r.values.forEach((v, i) => { row[r.start + i] = v; }); }
+    }
   }
   async ensureColumns(t, count) { this.calls++; if (this.grid[t] !== undefined && this.grid[t] < count) this.grid[t] = count; }
   async appendRows(t, rows) { this.calls++; this.tabs[t].push(...rows.map((r) => [...r])); }
@@ -307,6 +333,15 @@ export class Db {
    * row does not undo theirs. Returns how many cells were written.
    */
   async writeChanged(tab, header, hit, next) {
+    const { runs, cells } = this.changedRuns(header, hit, next);
+    if (!cells) return 0;
+    if (this.b.setRuns) await this.b.setRuns(tab, hit.row, runs);
+    else for (const r of runs) await this.b.setCells(tab, hit.row, r.start, r.values);
+    return cells;
+  }
+
+  /** The cells of row `hit` that change to `next`, as runs of adjacent cells: { runs: [{ start, values }], cells }. */
+  changedRuns(header, hit, next) {
     const seen = new Set();
     const cells = [];
     header.forEach((h, j) => {
@@ -316,15 +351,56 @@ export class Db {
       const val = next[h] === undefined || next[h] === null ? '' : String(next[h]);
       if (val !== String(hit.obj[h] ?? '')) cells.push([j, val]);
     });
-    if (!cells.length) return 0;
     const runs = [];
     for (const [j, val] of cells) {
       const last = runs[runs.length - 1];
       if (last && last.start + last.values.length === j) last.values.push(val); else runs.push({ start: j, values: [val] });
     }
-    if (this.b.setRuns) await this.b.setRuns(tab, hit.row, runs);
-    else for (const r of runs) await this.b.setCells(tab, hit.row, r.start, r.values);
-    return cells.length;
+    return { runs, cells: cells.length };
+  }
+
+  /**
+   * Many rows at once, matched by a key (`keyOf(obj)`, e.g. "video:platform"): under the
+   * tab's lock, ONE fresh read; the cells that change in rows that exist are written in ONE
+   * call for all of them, and the new rows are added in ONE call. A row the Sheet has twice
+   * is written in its first copy only. If the tab or one of the objects' columns is missing
+   * (it could not be added yet), nothing is written: { skipped: true }.
+   * Returns { updated, added, cells }.
+   */
+  async upsertMany(tab, keyOf, objs) {
+    const list = (objs || []).filter(Boolean);
+    if (!list.length) return { updated: 0, added: 0, cells: 0 };
+    return withLock(this.locks, tab, async () => {
+      let t;
+      try { t = await this.table(tab, { fresh: true }); } catch { return { updated: 0, added: 0, cells: 0, skipped: true }; }
+      const { header, rows } = t;
+      const names = new Set(list.flatMap((o) => Object.keys(o)));
+      if (!header.length || [...names].some((n) => !header.includes(n))) return { updated: 0, added: 0, cells: 0, skipped: true };
+      const have = new Map();
+      for (const r of rows) { const k = keyOf(r.obj); if (k && !have.has(k)) have.set(k, r); }
+      const fresh = new Map(); // new rows by key (the last object for a key wins)
+      const writes = new Map(); // sheet row -> { hit, next }
+      for (const o of list) {
+        const k = keyOf(o);
+        const hit = have.get(k);
+        if (!hit) { fresh.set(k, { ...(fresh.get(k) || {}), ...o }); continue; }
+        const was = writes.get(hit.row)?.next || hit.obj;
+        writes.set(hit.row, { hit, next: { ...was, ...o } });
+      }
+      const changed = [];
+      let cells = 0;
+      for (const { hit, next } of writes.values()) {
+        const c = this.changedRuns(header, hit, next);
+        if (c.cells) { changed.push({ row: hit.row, runs: c.runs }); cells += c.cells; }
+      }
+      if (changed.length) {
+        if (this.b.setRunsMany) await this.b.setRunsMany(tab, changed);
+        else for (const c of changed) await this.b.setRuns(tab, c.row, c.runs);
+      }
+      if (fresh.size) await this.b.appendRows(tab, [...fresh.values()].map((o) => this.toRow(header, o)));
+      if (changed.length || fresh.size) this.forget(tab);
+      return { updated: changed.length, added: fresh.size, cells };
+    });
   }
 
   /** Add rows at the end. Does not read the tab's rows (only its column names). */

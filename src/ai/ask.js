@@ -6,7 +6,7 @@
 // (src/states.js): a TikTok inbox draft is "Draft delivered", never "posted", and
 // what happened is told with the real times of the tries, not the planned time.
 
-import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot, audienceOf } from '../states.js';
+import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot, audienceOf, isPublished } from '../states.js';
 
 const SCHEMA = {
   type: 'object',
@@ -26,6 +26,7 @@ export function systemPrompt(botName) {
     '- "Posted privately" means only the account can see it: NOT public until a person makes it public in the app.',
     '- When a channel is ALL ON HOLD, nothing of it goes out, approved or not, until the hold is released. Say so; never promise its planned time.',
     '- "Needs checking" means nobody knows yet whether it arrived. Say that; do not guess.',
+    '- Views exist only for published posts ("views" on a platform line, read about once an hour). Drafts, private posts and practice have none: never give views for them, and never guess a number.',
     '- Say WHEN things happened with the real times in DATA ("sent ... at", "published ... at"), never the planned time. The planned time is only a plan.',
     '- You only know what the bot recorded; you cannot look at the platforms. When something is not confirmed, say so plainly, for example: "Sent to the TikTok inbox at 00:16; someone still has to publish it there. I can\'t confirm it is public."',
     '- General questions (ideas, captions, hooks, growth tips, how a platform works): answer briefly and end with "(general advice, not our data)".',
@@ -42,8 +43,16 @@ function at(iso, timeZone) {
   try { return d.toLocaleString('en-GB', { timeZone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return iso; }
 }
 
-/** What happened on one platform, in one line: the state word, then the real times. */
-function platformLine(l, u, timeZone) {
+const num = (s) => { const t = String(s ?? '').trim(); return t === '' || !Number.isFinite(Number(t)) ? null : Number(t); };
+/** "1,234 views, 56 likes" of a published post (from its Views row), or ''. */
+function viewsText(row) {
+  const parts = [['views', 'views'], ['likes', 'likes'], ['comments', 'comments'], ['shares', 'shares']]
+    .map(([k, w]) => (num(row?.[k]) === null ? '' : `${num(row[k]).toLocaleString('en-US')} ${w}`)).filter(Boolean);
+  return parts.join(', ');
+}
+
+/** What happened on one platform, in one line: the state word, then the real times (and views, when published). */
+function platformLine(l, u, timeZone, vrow = null) {
   const name = PLATFORM_NAME[l.platform] || l.platform;
   const when = at(u?.finished || u?.started, timeZone);
   const bits = [`${name}: ${l.label}`];
@@ -54,6 +63,9 @@ function platformLine(l, u, timeZone) {
     if (u?.published_at) bits.push(`published in the app by ${u.published_by || 'a team member'} at ${at(u.published_at, timeZone)}`);
     else if (/^confirmed by /.test(String(u?.error || ''))) bits.push(`${u.error}${when ? ` at ${when}` : ''}`);
     else bits.push(`posted${when ? ` at ${when}` : ''}`);
+    // views only for a post that is published now (never a draft)
+    const vt = isPublished(u) ? viewsText(vrow) : '';
+    if (vt) bits.push(`${vt}${vrow?.fetched_at ? ` (checked ${at(vrow.fetched_at, timeZone)})` : ''}`);
   } else if (l.key === 'checking') bits.push(`try started ${at(u?.started, timeZone) || 'at an unknown time'}; not known whether it arrived${u?.status === 'held' ? ` (held: ${String(u.error || '').slice(0, 160)})` : ''}`);
   else if (l.key === 'failed') bits.push(`failed${when ? ` at ${when}` : ''}${u?.error ? `: ${String(u.error).slice(0, 120)}` : ''}`);
   else if (l.key === 'uploading') bits.push(`being sent now${u?.started ? ` (started ${at(u.started, timeZone)})` : ''}`);
@@ -63,13 +75,14 @@ function platformLine(l, u, timeZone) {
   return bits.join('; ');
 }
 
-export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads }) {
+export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads, views = [] }) {
   const lines = [`TODAY: ${today}${now ? ` (now ${now}, ${timeZone})` : ''}`];
   lines.push('STATE WORDS: ' + Object.entries(WORDS).map(([k, w]) => `"${w.label}" = ${MEANING[k]}`).join(' '));
   lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads):');
   lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'}`).join('\n') || '(none)');
   lines.push('VIDEOS planned or recent (channel | episode | title | STATE | planned | will really go out | per platform, with real times):');
   const chOf = new Map(channels.map((c) => [c.id, c]));
+  const vOf = new Map((views || []).map((r) => [`${r.video_id}:${r.platform}`, r]));
   const recent = videos.filter((v) => v.status !== 'queued').slice(-40);
   const clock = { day: today, time: now || '00:00' };
   lines.push(recent.map((v) => {
@@ -80,7 +93,7 @@ export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels
     const goes = ch?.isHeld && ['proposed', 'approved'].includes(v.status)
       ? `not while ALL uploads are on hold (planned ${slot ? slot.text : `${v.plan_date || '-'} ${v.plan_time || ''}`.trim()})`
       : slot ? slot.text : '-';
-    const per = st.lines.map((l) => platformLine(l, ups.find((u) => u.platform === l.platform), timeZone)).join(' / ');
+    const per = st.lines.map((l) => platformLine(l, ups.find((u) => u.platform === l.platform), timeZone, vOf.get(`${v.id}:${l.platform}`))).join(' / ');
     return `${v.channel} | ${[v.series, v.episode].filter(Boolean).join(' / ')} | ${v.title} | ${st.label} | ${v.plan_date || '-'} ${v.plan_time || ''} | ${goes} | ${per || '-'}`;
   }).join('\n') || '(none)');
   const waiting = {};

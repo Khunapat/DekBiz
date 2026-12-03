@@ -321,7 +321,8 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
   .li .r{grid-column:2;justify-content:flex-start}
   .set{grid-template-columns:minmax(0,1fr)}
   .ch-hero{padding:16px}
-  .ch-stat{min-width:0;flex:1}
+  .ch-stat{min-width:0;flex:1 1 40%}
+  .ch-stat b{font-size:19px}
   .vtitle{font-size:20px}
 }
 @media (hover:none){.chc:hover,a.kpi:hover{transform:none}}
@@ -455,6 +456,23 @@ const vTitle = (v) => v.title || v.episode || 'Untitled';
 /** The newest upload row per platform for one video. */
 function latestUploads(list) { const m = new Map(); for (const u of list) m.set(u.platform, u); return m; }
 const upsOf = (id) => latestUploads(S.uploads.filter((u) => u.video_id === id));
+// ---- views (only of published posts; the server leaves out drafts) ----
+const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+const VW = () => S?.views || { videos: {}, channels: {}, notes: [] };
+const sameDay = (iso) => { try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ }) === TODAY; } catch { return false; } };
+/** "1,234 views · 56 likes · 7 comments" (only the numbers the platform gave). */
+function viewWords(x) {
+  if (!x) return '';
+  return [['views', 'view'], ['likes', 'like'], ['comments', 'comment'], ['shares', 'share']]
+    .filter(([k]) => x[k] !== null && x[k] !== undefined).map(([k, one]) => `${fmtN(x[k])} ${x[k] === 1 ? one : k}`).join(' · ');
+}
+/** The numbers under a published platform row on the video page. */
+function viewsHtml(x) {
+  if (!x) return '<div class="raw">Views show after the next hourly check.</div>';
+  const line = viewWords(x);
+  const when = x.at ? `checked ${fmtTime(x.at, !sameDay(x.at))}` : '';
+  return `${line ? `<div class="d num">${esc(line)}</div>` : ''}${when || x.note ? `<div class="raw">${esc([when, x.note].filter(Boolean).join(' · '))}</div>` : ''}`;
+}
 
 // ---- routing --------------------------------------------------------------------------
 function route() {
@@ -569,10 +587,17 @@ function vOverview() {
           <dt>In Drive</dt><dd>${c.queued ? `${plural(c.queued, 'video')} ` : ''}${leftTag}</dd>
           <dt>Last post</dt><dd>${c.last ? `${esc(c.last.title)}<span class="l2">${esc(fmtTime(c.last.at))} ${vstag(lv || c.last)}</span>` : '<span class="muted">Nothing posted yet</span>'}</dd>
           <dt>So far</dt><dd>${n.published || 0} published${n.drafts ? ` · <b>${n.drafts} draft${n.drafts === 1 ? '' : 's'} to finish</b>` : ''}${n.checking ? ` · <b>${n.checking} to check</b>` : ''}</dd>
+          ${VW().channels[c.id] ? `<dt>Views this week</dt><dd class="num"><b>${esc(fmtN(VW().channels[c.id].d7))}</b>${VW().channels[c.id].since7 ? ` <span class="muted small">since ${esc(fmtDay(VW().channels[c.id].since7))}</span>` : ''}</dd>` : ''}
         </dl>
         ${c.attention ? `<div class="tags"><span class="tag warn">${plural(c.attention, 'thing')} to look at</span></div>` : ''}
       </div></a>`;
   }).join('');
+  // the most watched videos of the last 30 days, all channels
+  const top = Object.entries(VW().videos || {}).filter(([id, x]) => vById(id) && (x.d30 > 0 || x.total > 0))
+    .sort((a, b) => b[1].d30 - a[1].d30 || b[1].total - a[1].total).slice(0, 5);
+  const topCard = top.length ? `<section class="card"><div class="card-head"><h2>Top videos (30 days)</h2><span class="meta">${VW().checkedAt ? `views checked ${esc(fmtTime(VW().checkedAt))}` : 'views of published posts'}</span></div>
+      <ul class="list">${top.map(([id, x]) => { const tv = vById(id); const tc = chById(tv.channel_id); return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(id)}" style="${cv(tc?.color)}"><span class="ico"><i></i></span>
+        <span><span class="t">${esc(vTitle(tv))}</span><br><span class="d">${btag(tv.channel, tc?.color)}${x.d30 < x.total ? ` ${esc(fmtN(x.d30))} in the last 30 days` : ''}</span></span><span class="r"><span class="chip num">${esc(fmtN(x.total))} views</span></span></a></li>`; }).join('')}</ul></section>` : '';
   const pct = push && push.limit ? Math.round((push.used / push.limit) * 100) : 0;
   const forecast = push ? `<section class="card"><div class="card-head"><h2>LINE messages this month</h2><span class="meta">free plan: ${esc(push.limit)} a month</span></div>
       <dl class="facts"><dt>Used</dt><dd class="num"><b>${esc(push.used)}</b> (${pct}%)</dd>
@@ -591,6 +616,7 @@ function vOverview() {
     ${att.length ? `<section class="card"><div class="card-head"><h2>Needs attention</h2><span class="meta">most urgent first</span></div><div class="list">${attentionList(att)}</div></section>` : ''}
     <section class="card" style="background:none;border:0;box-shadow:none;padding:0"><div class="card-head"><h2>Channels</h2><span class="meta">${plural(S.channels.length, 'channel')}</span></div>
       ${cards ? `<div class="ch-grid">${cards}</div>` : `<p class="empty">No channels yet. Add a folder for each channel in the Drive folder, then press "Re-read Drive".</p>`}</section>
+    ${topCard}
     <section class="card"><div class="card-head"><h2>Today and coming up</h2><span class="meta">tap a video to open it</span></div>
       ${soon.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}</ul>` : '<p class="empty">Nothing is planned yet. The next videos are planned each morning.</p>'}</section>
     ${forecast}`;
@@ -605,9 +631,10 @@ function vChannel(r) {
   const planned = mine.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status)).sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`));
   const queue = mine.filter((x) => x.status === 'queued');
   const past = mine.filter((x) => ['posted', 'partial', 'failed', 'rejected', 'missing'].includes(x.status)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
-  const tab = ['queue', 'posted', 'settings'].includes(r.tab) ? r.tab : 'queue';
+  const tab = ['queue', 'posted', 'views', 'settings'].includes(r.tab) ? r.tab : 'queue';
+  const cw = VW().channels[c.id] || null;
   const href = `${BASE}/channel/${encodeURIComponent(c.id)}`;
-  const seg = `<div class="seg" role="tablist">${[['queue', 'Queue'], ['posted', 'Past posts'], ['settings', 'Settings']].map(([k, l]) => `<a role="tab" data-link data-keep href="${href}${k === 'queue' ? '' : `?tab=${k}`}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}</a>`).join('')}</div>`;
+  const seg = `<div class="seg" role="tablist">${[['queue', 'Queue'], ['posted', 'Past posts'], ['views', 'Views'], ['settings', 'Settings']].map(([k, l]) => `<a role="tab" data-link data-keep href="${href}${k === 'queue' ? '' : `?tab=${k}`}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}</a>`).join('')}</div>`;
   const att = S.attention.filter((a) => a.channelId === c.id);
   let body = '';
   if (tab === 'queue') {
@@ -618,6 +645,17 @@ function vChannel(r) {
   } else if (tab === 'posted') {
     body = `<section class="card"><div class="card-head"><h2>Past posts</h2><span class="meta">newest first</span></div>
       ${past.length ? `<ul class="list">${past.slice(0, 80).map((x) => videoRow(x, { showChannel: false, thumb: true })).join('')}</ul>` : '<p class="empty">Nothing has been posted from this channel yet.</p>'}</section>`;
+  } else if (tab === 'views') {
+    // published videos, most watched first; drafts have no views
+    const vv = VW().videos || {};
+    const seen = mine.filter((x) => vv[x.id]).sort((a, b) => vv[b.id].total - vv[a.id].total);
+    const notes = (VW().notes || []).filter((n) => n.channelId === c.id);
+    const per = (x) => Object.entries(vv[x.id].platforms).map(([p, n]) => `${P[p] || p} ${n.views === null ? '–' : fmtN(n.views)}`).join(' · ');
+    body = `${notes.length ? `<div class="note warn">${notes.map((n) => `${esc(n.text)}.`).join(' ')} Connect the account again in <a data-link data-keep href="${href}?tab=settings">Settings</a>.</div>` : ''}
+      <section class="card"><div class="card-head"><h2>Views</h2><span class="meta">${VW().checkedAt ? `most watched first · checked ${esc(fmtTime(VW().checkedAt))}` : 'most watched first'}</span></div>
+      ${seen.length ? `<ul class="list">${seen.map((x) => `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" style="${cv(c.color)}"><span class="ico"><i></i></span>
+        <span><span class="t">${esc(vTitle(x))}</span><br><span class="d">${esc([x.plan_date ? fmtDay(x.plan_date) : '', per(x)].filter(Boolean).join(' · '))}</span></span>
+        <span class="r"><span class="chip num">${esc(fmtN(vv[x.id].total))} views</span></span></a></li>`).join('')}</ul>` : '<p class="empty">No numbers yet. Views of published videos are read once an hour; drafts have none.</p>'}</section>`;
   } else {
     const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
     const plats = Object.keys(P).map((p) => {
@@ -664,7 +702,9 @@ function vChannel(r) {
         <p>${c.hold ? 'All uploads on hold' : c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}` : 'New planning paused: approved videos still go out'}${c.practice ? ' · practice mode' : ''}</p></div></div>
       <div class="ch-stats"><div class="ch-stat"><b class="num">${queue.length}</b><span>waiting in Drive${queue.length ? ` · about ${plural(c.daysLeft ?? queue.length, 'day')}` : ''}</span></div>
         <div class="ch-stat"><b>${c.next ? esc(nv?.slot ? nv.slot.text.replace(/, because.*$/, '') : `${fmtDay(c.next.date)} ${c.next.time}`) : 'Not planned'}</b><span>next post</span></div>
-        <div class="ch-stat"><b>${esc(last)}</b><span>last post</span></div></div></div>
+        <div class="ch-stat"><b>${esc(last)}</b><span>last post</span></div>
+        ${cw ? `<div class="ch-stat"><b class="num">${esc(fmtN(cw.d7))}</b><span>views, last 7 days${cw.since7 ? ` · since ${esc(fmtDay(cw.since7))}` : ''}</span></div>
+        <div class="ch-stat"><b class="num">${esc(fmtN(cw.d30))}</b><span>views, last 30 days${cw.since30 ? ` · since ${esc(fmtDay(cw.since30))}` : ''}</span></div>` : ''}</div></div>
     <div class="page-head" style="align-items:center">${seg}<div class="tags">${accountChips(c)}</div></div>
     ${att.length ? `<div class="list">${attentionList(att)}</div>` : ''}
     ${body}`;
@@ -727,8 +767,11 @@ function videoSide() {
     const link = l.key === 'draft' ? '' : safeUrl(u?.url);
     const pub = can && l.key === 'draft' ? `<button class="btn sm primary" type="button" data-act="pub" data-p="${esc(p)}">${ic('tick', 'sm')}It's public now</button>` : '';
     const dup = can && u?.status === 'held' ? `<button class="btn sm danger" type="button" data-act="dupok" data-p="${esc(p)}">Post anyway</button>` : '';
+    // views only for a published post; a draft never has any
+    const nums = l.key === 'published' ? viewsHtml(D.views?.platforms?.[p]) : l.key === 'draft' ? `<div class="raw">${p === 'tiktok' ? 'Views show once it is public and its link is known.' : 'Views show once it is public.'}</div>` : '';
     return `<div class="plat"><div class="t">${pname(p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
       <div class="tags">${l.key ? `<span class="tag ${TONE[l.tone] || 'todo'}">${esc(l.label)}${l.key === 'published' ? ' ✓' : ''}</span>` : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}${pub}${dup}</div>
+      ${nums}
       ${can && l.todo ? `<div class="d">${esc(l.todo)}</div>` : ''}
       ${u && !['posted', 'held'].includes(u.status) && u.plain && u.plain !== l.todo ? `<div class="d">${esc(u.plain)}</div>` : ''}
       ${u && u.status !== 'posted' && u.status !== 'held' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
@@ -739,7 +782,7 @@ function videoSide() {
   return `<section class="card" style="${cv(c?.color)}">
       <div class="band cband"><span style="display:flex;gap:10px;align-items:center;min-width:0">${clogo(c || { name: v.channel })}<b>${esc(c?.name || v.channel || '')}</b></span><span>${esc([v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '))}</span></div>
       <h1 class="vtitle">${esc(vTitle(v))}${len ? ` <span class="chip num" title="Length">${ic('clock', 'sm')}${esc(len)}</span>` : ''}</h1>
-      <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
+      <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${D.views?.total > 0 ? `<span class="chip num" title="Views on every platform it is published on">${esc(fmtN(D.views.total))} views</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
       ${say ? `<p class="small muted">${esc(say)}</p>` : ''}
       ${can && todo.length ? `<div class="note ${st.tone === 'bad' ? 'bad' : 'warn'}"><b>Still to do:</b> ${todo.map(esc).join(' ')}</div>` : ''}
       ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
@@ -828,6 +871,7 @@ function vHelp() {
       ${fact('Morning card', `every day at ${String(st.reviewHour).padStart(2, '0')}:00 (${esc(st.timeZone)})`)}
       ${fact('Drive', esc(st.drive))}
       ${fact('AI', st.ai ? `${esc(st.ai.label)}${st.ai.resting ? ' (resting)' : ''}` : '<span class="muted">not set up</span>')}
+      ${st.views ? fact('Views', `${st.views.at ? `last checked ${esc(st.views.at)}` : '<span class="muted">not checked yet</span>'}${(st.views.problems || []).map((x) => `<br><span class="small">${esc(x.channel)}: ${esc(x.text)}</span>`).join('')}`) : ''}
       ${st.dryRun ? fact('Dry run', '<span class="tag warn">On: nothing is really posted</span>') : ''}
       ${(st.practice || []).length ? fact('Practice mode', esc(st.practice.map((x) => [x.name, x.on ? 'ON (nothing is sent)' : x.note].join(': ')).join(' · '))) : ''}
       ${st.tiktokMode ? fact('TikTok', esc(st.tiktokMode === 'inbox' ? 'sent as drafts to the TikTok inbox' : st.tiktokMode)) : ''}

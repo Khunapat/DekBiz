@@ -16,6 +16,7 @@ import { Care } from '../src/health.js';
 import { Actions } from '../src/actions.js';
 import { makeBrand } from '../src/brand.js';
 import { viewSig } from '../src/states.js';
+import { Views } from '../src/views.js';
 
 export class FakeLineClient {
   constructor() {
@@ -119,6 +120,20 @@ export function fakePlatform(id, { fail = null, configured = true } = {}) {
       p.uploads.push({ token, video: video.id, bytes });
       return { url: `https://${id}.example/${video.id}`, remoteId: `r-${video.id}`, privacy: 'public', note: '' };
     },
+    /** Made-up numbers that grow by 100 views each time a post is read (deterministic, quiet). */
+    statsCalls: [],
+    async stats({ items }) {
+      p.statsCalls.push(items.map((it) => it.key));
+      if (p.statsProblem) return { got: {}, problem: p.statsProblem };
+      const got = {};
+      for (const it of items) {
+        const n = (p.seen[it.key] = (p.seen[it.key] || 0) + 1);
+        got[it.key] = { id: it.id || '', views: 100 * n, likes: 10 * n, comments: n, shares: id === 'tiktok' ? n : null, note: '' };
+      }
+      return { got, problem: null };
+    },
+    seen: {},
+    statsProblem: null,
   };
   return p;
 }
@@ -168,10 +183,11 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
   const runNow = async (id, by, opts) => { ran.push(id); await scheduler.publishAndReport([id], by, opts); };
   const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
   const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow, brand, activity, actions, tokens, care });
-  scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, now: nowFn });
+  const views = new Views({ db, library, tokens, platforms, cfg, now: nowFn });
+  scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, views, now: nowFn });
   const w = {
     cfg, db, backend, client, line, provider, ai, drive, tokens, platforms, members, library, publisher, links, bot, scheduler, ran,
-    brand, activity, care, actions, printed, waits,
+    brand, activity, care, actions, printed, waits, views,
     /** The activity log rows, oldest first. */
     async log() { return db.all('Log'); },
     setNow(d) { clock = new Date(d).getTime(); },

@@ -167,7 +167,7 @@ test('Instagram: an old Instagram Login token asks to connect again', async () =
   await assert.rejects(ig.upload({ token: { access_token: 'old', user_id: '123', expires_at: Date.now() + 1e9 }, video, file: fileOf(10) }), /connected again/);
 });
 
-test('Instagram: Facebook Login with the Meta app; config ID or the four scopes', () => {
+test('Instagram: Facebook Login with the Meta app; config ID or the scopes (with reading views)', () => {
   assert.equal(makeInstagram({ cfg }).configured(), true);
   assert.equal(makeInstagram({ cfg: loadConfig({ META_APP_ID: 'fb' }) }).configured(), false);
   assert.equal(makeInstagram({ cfg: loadConfig({ INSTAGRAM_APP_ID: 'ig', INSTAGRAM_APP_SECRET: 's' }) }).configured(), false);
@@ -176,7 +176,10 @@ test('Instagram: Facebook Login with the Meta app; config ID or the four scopes'
   assert.equal(u.origin + u.pathname, 'https://www.facebook.com/v24.0/dialog/oauth');
   assert.equal(u.searchParams.get('client_id'), 'fb');
   assert.equal(u.searchParams.get('redirect_uri'), 'https://b/oauth/instagram');
-  assert.equal(u.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement');
+  assert.equal(u.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement');
+  // VIEWS_PERMISSIONS=off: only what posting needs (the four permissions of before)
+  const off = new URL(makeInstagram({ cfg: loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', VIEWS_PERMISSIONS: 'off' }) }).authUrl({ redirectUri: 'r', state: 's' }));
+  assert.equal(off.searchParams.get('scope'), 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement');
   assert.equal(u.searchParams.get('config_id'), null);
 
   const c = loadConfig({ META_APP_ID: 'fb', META_APP_SECRET: 's', META_LOGIN_CONFIG_ID: '987', INSTAGRAM_LOGIN_CONFIG_ID: '654' });

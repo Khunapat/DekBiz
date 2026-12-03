@@ -100,6 +100,17 @@ export function loadConfig(env = process.env) {
     // A line added to captions where the platform has no AI label field (empty = none).
     aiCaptionNote: env.AI_CAPTION_NOTE ?? '',
 
+    // ---- views (read-only numbers of the videos the bot posted; src/views.js) ----
+    views: {
+      // 'on' (default): connecting an account also asks for the permission to read views
+      // (TikTok video.list, Instagram instagram_manage_insights, Facebook read_insights).
+      // 'off': connecting asks only for what posting needs (use it while a platform app
+      // does not have that permission yet, so connecting never breaks).
+      askPermissions: !/^(off|no|false|0)$/i.test(String(env.VIEWS_PERMISSIONS ?? '').trim()),
+      // Numbers are read for videos published in the last this-many days.
+      days: Math.max(1, Math.min(365, num(env.VIEWS_DAYS, 60))),
+    },
+
     // ---- running unattended ----
     // After taking a video for uploading, wait this long and check nobody else took it too.
     claimPauseMs: Math.max(0, num(env.CLAIM_PAUSE_MS, 1200)),

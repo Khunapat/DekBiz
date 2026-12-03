@@ -35,7 +35,19 @@ export async function call(fetchImpl, url, { method = 'GET', headers = {}, json,
   let data = null;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 300) }; }
   if (!r.ok) throw new PlatformError(errorText(data) || `HTTP ${r.status}`, { status: r.status, body: data, retry: r.status >= 500 || r.status === 429 });
-  return { data, headers: r.headers, status: r.status };
+  // `text`: the answer as it came, for ids too long for a JS number (see parseBig)
+  return { data, headers: r.headers, status: r.status, text };
+}
+
+/** A count as a number, or null when the platform did not give one (never 0 for "unknown"). */
+export const count = (v) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/**
+ * JSON.parse, but whole numbers of 16 digits or more stay exact, as strings. TikTok's
+ * post ids are 19-digit numbers: JSON.parse would round them (only 2^53 is exact).
+ */
+export function parseBig(text) {
+  try { return JSON.parse(String(text || '').replace(/([:[,]\s*)(-?\d{16,})(?=\s*[,\]}])/g, '$1"$2"')); } catch { return null; }
 }
 
 /** The most useful message out of Google / TikTok / Meta error bodies. */

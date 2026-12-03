@@ -21,6 +21,7 @@ import { Activity } from './activity.js';
 import { Actions } from './actions.js';
 import { Care } from './health.js';
 import { greet, keepReady } from './startup.js';
+import { Views } from './views.js';
 
 const cfg = loadConfig();
 const brand = makeBrand(cfg);
@@ -50,7 +51,9 @@ let scheduler = null;
 const runNow = selfRunner({ cfg, base, runLocal: (ids, by, opts) => scheduler.publishAndReport(ids, by, opts) });
 const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
 const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive, brand, activity, actions, tokens, care });
-scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care });
+// views of what was published: read once an hour, quietly (never marks a sign-in broken)
+const views = new Views({ db, library, tokens, platforms, cfg });
+scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, views });
 
 // Part of the Sheet could not be prepared: tried again every 10 minutes in the background.
 const init = keepReady(async ({ again }) => {

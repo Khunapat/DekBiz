@@ -6,8 +6,9 @@
 //   GET  /board, /board/...            the page
 //   POST /api/board/login              LIFF ID token -> session cookie (team group only)
 //   POST /api/board/logout
-//   GET  /api/board/state              every channel, video and upload, plus what needs attention
-//   GET  /api/board/video/:id          one video: text, per-platform results, signed media links
+//   GET  /api/board/state              every channel, video and upload, plus what needs attention,
+//                                      and the views of published posts (`views`, src/views.js)
+//   GET  /api/board/video/:id          one video: text, per-platform results (and views), signed media links
 //   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm|public|dupok, ... }
 //                                      "again" without confirmed:true answers 409 { confirm: text, checked }
 //   POST /api/board/channel            { id, platforms?, time?, active?, color?, hold?, practice? }
@@ -37,6 +38,7 @@ import { logoPath } from '../logos.js';
 import { PALETTE } from '../colors.js';
 import { DAY } from '../links.js';
 import { ask } from '../ai/ask.js';
+import { boardViews, VIEWS_TAB, VIEWS_KEY, problemNote } from '../views.js';
 import { AiOff, AiResting } from '../ai/index.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'board', 'index.html');
@@ -118,6 +120,17 @@ export function boardRouter({
   };
   /** Text a platform or an error left on a row: cleaned again on the way out, whatever wrote it. */
   const tidy = (s, max = 300) => (s ? activity.clean(s, max) : '');
+  /**
+   * Views of published posts, read from the Views tab (src/views.js). Only where the
+   * upload row is published now: a draft, practice or a removed channel shows none.
+   * Empty when the tab cannot be read (an older Sheet, or a library without a db).
+   */
+  const viewsData = async ({ uploads, videos, channels }) => {
+    const db = library.db;
+    if (!db?.all) return { videos: {}, channels: {}, checkedAt: '', notes: [] };
+    const [rows, last] = await Promise.all([db.all(VIEWS_TAB).catch(() => []), db.kvGet ? db.kvGet(VIEWS_KEY, null).catch(() => null) : null]);
+    return boardViews({ rows, uploads, videos, channels, today: library.clock().day, dayOf: (iso) => library.dayOf(iso), last });
+  };
   const videoOut = (v) => ({
     id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
     plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: tidy(v.note, 200), ai: v.ai, updated: v.updated,
@@ -128,6 +141,7 @@ export function boardRouter({
     const [channels, videos, uploads, quota] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null]);
     const { day, time } = library.clock();
     const attention = care ? await care.attention() : [];
+    const views = await viewsData({ uploads, videos, channels });
     const upsOf = new Map();
     for (const u of uploads) upsOf.set(u.video_id, [...(upsOf.get(u.video_id) || []), u]);
     const chOf = new Map(channels.map((c) => [c.id, c]));
@@ -169,6 +183,7 @@ export function boardRouter({
       attention,
       words: Object.fromEntries(Object.entries(WORDS).map(([k, w]) => [k, { label: w.label, tone: w.tone, meaning: MEANING[k] || '' }])),
       push: pushForecast(quota, day),
+      views,
     });
   }));
 
@@ -189,6 +204,9 @@ export function boardRouter({
     const st = stateOut(v, raw, ch);
     if (!viewer) st.lines = st.lines.map((l) => ({ ...l, todo: '' }));
     const brief = (x) => (x ? { id: x.id, title: x.title || x.episode } : null);
+    // views of this video, per platform (published posts only); someone with only a signed link gets the numbers, no notes
+    const vw = (await viewsData({ uploads: raw, videos: [v], channels: ch ? [ch] : [] })).videos[v.id] || null;
+    if (vw && !viewer) for (const x of Object.values(vw.platforms)) x.note = '';
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
@@ -200,6 +218,7 @@ export function boardRouter({
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
       swap, today: library.clock().day, signedIn: !!viewer,
+      views: vw ? { total: vw.total, platforms: vw.platforms } : null,
     };
   };
 
@@ -229,11 +248,12 @@ export function boardRouter({
   }));
 
   api.get('/status', signedIn, safe('read the status', async (_req, res) => {
-    const [push, people, last, chans] = await Promise.all([
+    const [push, people, last, chans, vlast] = await Promise.all([
       line ? line.quota().catch(() => null) : null,
       members ? members.all().catch(() => []) : [],
       library.db?.kvGet ? library.db.kvGet(LAST_KEY, {}).catch(() => ({})) : {},
       library.channels().catch(() => []),
+      library.db?.kvGet ? library.db.kvGet(VIEWS_KEY, null).catch(() => null) : null,
     ]);
     const when = (iso) => library.when?.(iso) || '';
     res.set('Cache-Control', 'no-store').json({
@@ -244,6 +264,15 @@ export function boardRouter({
       dryRun: !!cfg.dryRun, tiktokMode: cfg.platforms?.tiktok?.mode || '',
       // practice mode per channel, as the Sheet says it: on, and any cell that is not clearly on or off
       practice: chans.filter((c) => c.isPractice || c.practiceNote).map((c) => ({ name: c.name, on: !!c.isPractice, note: c.practiceNote || '' })),
+      // views: when the numbers were last read, and what keeps some from being read
+      views: {
+        at: when(vlast?.at),
+        problems: Object.entries(vlast?.problems || {}).map(([k, kind]) => {
+          const [id, p] = k.split(':');
+          const c = chans.find((x) => x.id === id);
+          return c ? { channel: c.name, platform: PLATFORM_NAME[p] || p, kind, text: problemNote(kind, p) } : null;
+        }).filter(Boolean),
+      },
     });
   }));
 

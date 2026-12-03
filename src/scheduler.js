@@ -40,8 +40,8 @@ export function isFailure(r) {
 }
 
 export class Scheduler {
-  constructor({ cfg, db, line, bot, library, publisher, members, activity = quietActivity, care = null, now = () => new Date() }) {
-    Object.assign(this, { cfg, db, line, bot, library, publisher, members, activity, care, now });
+  constructor({ cfg, db, line, bot, library, publisher, members, activity = quietActivity, care = null, views = null, now = () => new Date() }) {
+    Object.assign(this, { cfg, db, line, bot, library, publisher, members, activity, care, views, now });
   }
 
   async tick({ force = null } = {}) {
@@ -92,6 +92,9 @@ export class Scheduler {
     }
     const due = await this.library.due();
     if (due.length) out.uploads = await this.publishAndReport(due.map((v) => v.id), 'schedule');
+    // views of what was published (src/views.js): after the uploads, read-only and quiet (no
+    // log row, no push, never a sign-in problem); a failure here changes nothing else
+    if (this.views) out.views = await this.views.refresh().catch(() => null);
     return out;
   }
 
@@ -123,6 +126,8 @@ export class Scheduler {
     const drafts = s.channels.reduce((n, c) => n + (c.drafts || 0), 0);
     const failed = s.channels.reduce((n, c) => n + c.failed, 0);
     const needs = s.attention.filter((a) => a.level !== 'info');
+    // views gained in the last 7 days, per channel (only in this row: the card is not changed)
+    const views = this.views ? await this.views.weekLine().catch(() => '') : '';
     const perChannel = s.channels.map((c) => `${c.name}: ${c.posted} published, ${c.drafts || 0} draft${c.drafts === 1 ? '' : 's'} to finish, ${c.failed} failed or to check, ${c.waiting} waiting${c.hold ? ' (ALL UPLOADS ON HOLD)' : c.active ? '' : ' (new planning paused)'}${c.practice ? ' (practice mode)' : ''}`).join('; ');
     await this.activity.log({
       // a summary is never an error row itself: the things it lists have their own rows
@@ -131,7 +136,8 @@ export class Scheduler {
       detail: `Daily summary for ${s.yesterday}: ${ticks?.n ?? 0} hourly checks ran since the last summary. `
         + `${posted} upload${posted === 1 ? '' : 's'} published, ${failed} failed or to check; ${drafts} draft${drafts === 1 ? '' : 's'} still to finish in the app (all days). ${perChannel || 'No channels yet'}. `
         + `${checks.checked} account sign-in${checks.checked === 1 ? '' : 's'} checked, ${checks.broken} not working. `
-        + (needs.length ? `Needs attention: ${needs.map((a) => a.text).join(' ')}` : 'Nothing needs attention.'),
+        + (needs.length ? `Needs attention: ${needs.map((a) => a.text).join(' ')}` : 'Nothing needs attention.')
+        + (views ? ` Views gained in the last 7 days: ${views}.` : ''),
     });
     await this.activity.archive(this.cfg.care.logKeepDays, { pauseMs: this.cfg.claimPauseMs ?? 0 });
     return { summary: s, checks: ticks?.n ?? null, needs };

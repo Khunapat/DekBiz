@@ -85,6 +85,7 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   is now: decide there (e.g. "only if still queued"), never on an older copy.
 - **Every meaningful event gets one plain-sentence row** in the activity log
   (`src/activity.js`): never tokens, signed links or `GROUP_CODE`; no row per quiet hourly check.
+- Views are read-only and quiet: stats errors never mark a sign-in broken; views only for isPublished rows.
 - Everything a LINE command or button does goes through `src/actions.js`, so the web app
   can do it too. Add new actions there, not in `bot.js` or the web routes.
 - Colour belongs to channels (`color` column, `src/colors.js`); the app's own frame stays
@@ -100,7 +101,7 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 ## How it runs
 - Node 22 on Cloud Run (`dekbiz-bot`, asia-southeast1, max 1 instance, 1 GiB, 60-min
   timeout), one hourly Cloud Scheduler job (`0 * * * *` Bangkok). Data in one Google
-  Sheet (tabs Members, Channels, Videos, Uploads, Kv, Log, LogArchive); Drive read-only.
+  Sheet (tabs Members, Channels, Videos, Uploads, Kv, Log, LogArchive, Views); Drive read-only.
 - The web app is `board/index.html` (one file, no build step) served at `/board` behind
   LINE sign-in (LIFF); its API is `src/board/routes.js`. `npm run preview` shows it with
   made-up data on `http://localhost:8099/board` (no secrets, nothing live is called).
@@ -130,6 +131,13 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   and scales the visible part to reach `REACH` (0.46) of the side, never cut by the circle;
   the web's `.clogo` has no inner padding. Change `LOGO_FIT` whenever the fitting changes
   (it is in the address, so cached copies are replaced). Tests: `test/logos.test.js`.
+- Branch `claude/wip-views` (off `claude/dekbiz-publishing` at 5b71f40) adds views of published
+  posts (`src/views.js`, each platform's `stats()`): an hourly read-only check after the
+  uploads, the new **Views** tab (one row per video × platform, `Db.upsertMany`: one Sheet write
+  a run), Kv `views:last`, views on video/channel/overview/Help pages, in AI answers and one
+  line in the daily summary. New settings `VIEWS_PERMISSIONS`, `VIEWS_DAYS`; connecting now
+  also asks TikTok `video.list`, Instagram `instagram_manage_insights`, Facebook `read_insights`
+  (platform dashboards must allow them, then reconnect). Not checked live. Tests: `test/views.test.js`.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

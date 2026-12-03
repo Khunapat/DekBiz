@@ -56,7 +56,8 @@ move around between dashboard versions; look for the same words nearby.
    prints these.
 2. **Permissions**: in the Instagram use case (Use cases > "Manage messaging & content on
    Instagram" > Customize, the **API setup with Facebook login** part), add
-   `instagram_basic` and `instagram_content_publish`. Make sure `pages_show_list` and
+   `instagram_basic` and `instagram_content_publish` (and `instagram_manage_insights` for views).
+   Make sure `pages_show_list` and
    `pages_read_engagement` are added too (the Facebook Page use case usually has them).
    In Development mode "Standard access" is enough.
 3. **Facebook Login for Business > Settings**: under Valid OAuth Redirect URIs add both
@@ -66,7 +67,7 @@ move around between dashboard versions; look for the same words nearby.
    - Name: anything, for example `Instagram posting`. Login variation: General.
    - Access token: **User access token**.
    - Permissions: `instagram_basic`, `instagram_content_publish`, `pages_show_list`,
-     `pages_read_engagement`.
+     `pages_read_engagement`, and `instagram_manage_insights` for views.
    - Assets, if it asks: Pages and Instagram accounts.
    - Create, then copy the **Configuration ID** into `.env` as `INSTAGRAM_LOGIN_CONFIG_ID`.
 5. **Link the Instagram account to the Page.** The Instagram account must be Professional
@@ -103,6 +104,41 @@ If something goes wrong:
   `granular_scopes`) and loads each Page by ID. If the person chose "Opt in to all
   current and future Pages", Facebook lists no Page IDs at all; then set `META_PAGE_IDS`
   to the Page ID and run the setup script again.
+
+## Views (read-only numbers)
+
+Once an hour, after the uploads, the bot reads the views (and likes, comments, shares when
+the platform gives them) of every **published** post of the last `VIEWS_DAYS` days (60).
+It only reads: nothing is posted, changed or deleted. A TikTok inbox draft, a private
+post, practice mode and a dry run have no views and are never read.
+
+| | YouTube | TikTok | Instagram | Facebook Page |
+| --- | --- | --- | --- | --- |
+| Call | `videos.list?part=statistics` (up to 50 ids per call, 1 quota unit) | Display API `POST /v2/video/query/` (up to 20 ids; fields `view_count`, `like_count`, `comment_count`, `share_count`) | `GET /{media-id}?fields=like_count,comments_count,total_views_count`, else `/{media-id}/insights?metric=views` | `GET /{video-id}?fields=likes.summary(true),comments.summary(true)` and `/{video-id}/video_insights?metric=blue_reels_play_count` |
+| Permission | `youtube.readonly` (the bot already asks for it) | `video.list` scope (?) | `instagram_manage_insights` (?) | `read_insights` (?) |
+| Without it | - | "Views need a reconnect" | Likes and comments still show; views say "Views need a reconnect" | Likes and comments still show; views say "Views need a reconnect" |
+| Notes | Likes can be hidden by the channel | Only a post that is public and whose TikTok post id is known; for a post sent in direct mode the bot asks `status/fetch` for the id first (?) | `total_views_count` may need the Page token (the bot uses it) (?) | Reels plays; `pages_manage_engagement` may also be needed for comment counts (?) |
+
+Problems (a missing permission, a broken sign-in, a slow or busy platform) become a short
+note on the video's numbers and on the Help page ("Views" line). They **never** mark a
+sign-in broken, never add a "needs attention" item, never write an activity-log row and
+never send a LINE message. The daily sign-in check stays the only thing that decides an
+account is broken.
+
+What Jai must do once, in each platform's dashboard, then **reconnect** each account
+(the old sign-in does not have the new permission):
+
+- **YouTube**: nothing.
+- **TikTok** (developers.tiktok.com > your app): add the **Display API** product and the
+  `video.list` scope, and submit it with the next app review if it asks (?). Then reconnect
+  TikTok. Until then TikTok rows say "Views need a reconnect".
+- **Meta** (Facebook and Instagram): in the use cases add `instagram_manage_insights`
+  (Instagram use case) and `read_insights` (Facebook Page use case). If
+  `INSTAGRAM_LOGIN_CONFIG_ID` / `META_LOGIN_CONFIG_ID` are set, edit those configurations
+  and tick the same permissions (a configuration is a fixed list: the bot cannot add them).
+  Then reconnect Instagram and Facebook.
+- If a platform app cannot get the permission yet, set `VIEWS_PERMISSIONS=off` in `.env`
+  and run `setup.sh` again: connecting then asks only for the posting permissions.
 
 ## Other platforms (later)
 
