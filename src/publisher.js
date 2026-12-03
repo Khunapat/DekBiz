@@ -37,8 +37,10 @@
 //      the video goes back to waiting for approval and nothing is sent.
 //  11. A channel on hold sends nothing (checked before every platform); a channel in
 //      practice mode sends nothing either and its results say "practice".
+//  12. A removed channel (Channels.removed_at) sends nothing: the claim refuses it, and a run
+//      that claimed just before the removal skips every platform and gives the video back.
 
-import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote, REMOVED_NOTE } from './library.js';
 import { sayChanges, isDraft, isPractice, audienceOf } from './states.js';
 import { tokenKey } from './tokens.js';
 import { explain } from './health.js';
@@ -49,6 +51,10 @@ import { withLock } from './lock.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const UNCONFIRMED = 'The last try was cut off before the platform answered, so the video may already be there. Check the account first.';
 const title = (v) => v.title || v.episode || v.id;
+/** The error a platform's row gets when its channel was removed during a run (scheduler.isFailure: calm). */
+export const REMOVED_SKIP = 'this channel was removed';
+/** An approved video of a channel removed during a run goes back to the queue, unplanned. */
+const REMOVED_BACK = { status: 'queued', plan_date: '', plan_time: '', approved_sig: '', decided_by: '', decided_at: '', note: REMOVED_NOTE };
 
 export class Publisher {
   constructor({ cfg, library, drive, tokens, platforms, links = null, activity = quietActivity, care = null, wait = sleep, now = () => new Date() }) {
@@ -161,6 +167,12 @@ export class Publisher {
     const giveBack = (patch = {}) => this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: was, updated: this.now().toISOString(), ...patch } : null)).catch(() => null);
     try {
       ch = await this.keep(() => this.library.channel(v.channel_id));
+      if (ch?.isRemoved) {
+        // removed after the claim: nothing was sent; an approved video goes back to the queue
+        await giveBack(was === 'approved' ? REMOVED_BACK : {});
+        await this.say('warn', 'upload', `Did not post "${title(v)}": the channel ${ch.name} was removed. Nothing was sent.`, this.about(v, ch, '', by));
+        return { busy: 'removed', video: v };
+      }
       if (ch?.isHeld) {
         await giveBack();
         await this.say('warn', 'upload', `Did not post "${title(v)}": all uploads for ${ch.name} are on hold${ch.hold_by ? ` (${ch.hold_by})` : ''}. Nothing was sent; it goes out once the hold is released.`, this.about(v, ch, '', by));
@@ -195,6 +207,12 @@ export class Publisher {
         const r = await this.one(p, v, ch, by, asked ? (asked.includes('@') ? asked.slice(p.length + 1) : true) : false);
         if (r.lost) { lost = true; break; }
         results.push(r);
+      }
+      // The channel was removed while this run held the video and nothing at all was sent:
+      // the video is given back (an approved one to the queue), with no report and no push.
+      if (results.length && results.every((r) => r.status === 'skipped' && r.error === REMOVED_SKIP)) {
+        await giveBack(was === 'approved' ? REMOVED_BACK : {});
+        return { busy: 'removed', video: v, results };
       }
     } catch (err) {
       broke = this.activity.clean(err?.message || err, 200);
@@ -345,6 +363,10 @@ export class Publisher {
       // to platform.upload(), so Post now, Retry, Post again and Post anyway all stop here.
       // (no row found: fall back to the run's own copy, never to "not on hold, not practice")
       const chNow = (await this.keep(() => this.library.channel(ch.id, { fresh: true }))) || ch;
+      if (chNow?.isRemoved) {
+        await this.say('warn', 'upload', `Skipped ${name} for "${title(v)}": the channel ${ch.name} was removed. Nothing was sent.`, about);
+        return { result: await save({ status: 'skipped', error: REMOVED_SKIP, plain: `The channel ${ch.name} was removed, so nothing is posted for it.` }) };
+      }
       if (chNow?.isHeld) {
         await this.say('warn', 'upload', `Skipped ${name} for "${title(v)}": all uploads for ${ch.name} are on hold. Nothing was sent.`, about);
         return { result: await save({ status: 'skipped', error: 'uploads are on hold for this channel', plain: `All uploads for ${ch.name} are on hold. Release the hold, then Retry.` }) };

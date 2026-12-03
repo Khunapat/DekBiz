@@ -87,7 +87,8 @@ light/dark switch.
   real accounts: posts are public" notice, platforms (folded on phones), post time,
   colour, **Pause new planning**, **Hold all uploads** (nothing at all is sent for the
   channel until released, shown loudly everywhere), **Practice mode** (built, off by
-  default: runs everything but sends nothing), connect / reconnect / disconnect accounts.
+  default: runs everything but sends nothing), connect / reconnect / disconnect accounts,
+  and at the end a red **Remove this channel** card (see "Removing a channel" below).
 - **Video**: the player, "Video N of M", its length, the real post time, the post text
   (a **Post text ↓** jump on phones), each platform's status in the shared words, what is
   exactly left to do, and the actions (approve, reject, undo, change time, swap, post now,
@@ -97,7 +98,8 @@ light/dark switch.
   level or date, "From/To" dates in Bangkok time, older id-only rows shown by title (the
   ids under **Details**), and **Copy as text** (exactly the rows shown).
 - **Help**: the commands, what each status word means, how a day goes, and the bot's own
-  status with the time of the last Drive check, hourly run and AI answer.
+  status with the time of the last Drive check, hourly run and AI answer. When a channel was
+  removed, a **Removed channels** card lists it (who removed it and when) with **Restore**.
 
 Sign-in is LINE's own (a LIFF app); only people in the team group get in, and every
 page and API call checks it. Old links keep working: `/board` opens the Overview, and a
@@ -110,6 +112,30 @@ endpoint is `https://<service>/board`; put `LINE_LOGIN_CHANNEL_ID` and `LIFF_ID`
 
 To look at the web app on your own computer with made-up data (no secrets, nothing
 live is called): `npm run preview`, then open `http://localhost:8099/board`.
+
+## Removing a channel (and bringing it back)
+
+On the web, open the channel, **Settings**, and at the end **Remove this channel** >
+**Remove channel…**. Type the channel's name exactly (the button stays off until it
+matches). It is refused while one of its videos is uploading.
+
+What happens: nothing more is planned or posted for the channel (also not Post now, Retry
+or a run that had already started: it skips every platform and sends nothing), its saved
+sign-ins are deleted (one write to the token secret), its account names and sign-in health
+are cleared, its planned videos go back to the queue (note "Channel removed"), and it is
+hidden from the Overview, the LINE cards and commands, the daily summary, the problems list
+and the AI. Its Drive folder is ignored by the hourly scan (no new videos, nothing marked
+missing) and is never added again as a new channel. One `channel_removed` row in the log.
+
+What does NOT happen: nothing is deleted on YouTube, TikTok, Instagram, Facebook or in
+Drive; its videos, upload rows and log rows stay. Its old video pages still open (marked
+"This channel was removed: nothing is posted"), and "It is there" / "It's public now" still
+work on them, so the record stays right. The Activity filter still lists its name.
+
+To restore: **Help** > **Removed channels** > **Restore** (tap twice). It comes back
+**paused and with no accounts connected**: connect its accounts and press **Start planning
+again** in its Settings. One `channel_restored` row in the log. (In the Sheet, emptying its
+`removed_at` cell does the same, without the log row and without clearing old sign-ins.)
 
 ## Drive layout
 
@@ -365,7 +391,9 @@ end**; existing columns and rows are never reordered or cleared.
 - **Channels**: id (Drive folder id), name, platforms, time, active, youtube / tiktok / instagram /
   facebook (the connected account's *name*, never a token), updated, **color**, then (round 2)
   **logo** (Drive file id of logo.png/jpg), **logo_v** (its version), **hold_at** / **hold_by**
-  ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode)
+  ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode),
+  then **removed_at** / **removed_by** (the channel was removed from the system: when and who;
+  empty = in use. The row stays as history; see "Removing a channel")
 - **Videos**: one row per episode folder: Drive ids, channel, series, episode, title, caption,
   hashtags, ai, status, plan_date, plan_time, decided_by..., then (round 2) **md5**, **modified**,
   **duration** (the video file as Drive sees it), **approved_sig** (what was approved),
@@ -434,13 +462,14 @@ saying which columns are missing, and tries again on every start.
 - `src/bot.js`: group handling, commands, buttons
 - `src/actions.js`: every action a person can take (approve, retry, settings...); LINE buttons and the web both call it
 - `src/scheduler.js`: hourly tick: Drive sync, 08:00 review + daily summary, uploads and reports, daily account check and log tidy
-- `src/library.js`: channels and videos in the Sheet; plan, approve, reject, swap, time
+- `src/library.js`: channels and videos in the Sheet; plan, approve, reject, swap, time;
+  `liveChannels()` (every channel not removed: use it for lists) and `channel(id)` (also a removed one)
 - `src/drive.js`: Drive scan, `post.txt`, streaming
 - `src/publisher.js`: one video → every platform, never twice, retries, results per platform
 - `src/health.js`: failure reasons in plain words, account health, what needs attention, the daily summary
 - `src/activity.js`: the activity log (Sheet rows + Cloud Logging lines, secrets removed, archive)
 - `src/platforms/`: `youtube.js`, `tiktok.js`, `instagram.js`, `facebook.js`, `http.js` (timeouts, streaming upload)
-- `src/tokens.js`: Secret Manager token store
+- `src/tokens.js`: Secret Manager token store (`delMany`: several sign-ins deleted in one write)
 - `src/routes.js`: previews (`/media/*`), connecting accounts (`/connect`, `/oauth`), `/privacy`, `/terms`
 - `src/links.js`: signed expiring links and OAuth state
 - `src/members.js`: team group and people

@@ -38,6 +38,7 @@ export function whyNot(r) {
   if (s === 'taken') return 'That one is already planned. Tap Swap again.';
   if (s === 'bad time') return 'Pick a date and time.';
   if (s === 'on hold') return 'All uploads for this channel are on hold. Release the hold on the channel\'s Settings first.';
+  if (s === 'removed') return 'This channel was removed: nothing is planned or posted for it. It can be restored on the web (Help).';
   return `Can't do that now (status: ${s}).`;
 }
 
@@ -69,6 +70,16 @@ export class Actions {
     return { ok: false, why: r.why, text, video: r.video || null };
   }
 
+  /** The refusal for a video of a removed channel, or null. */
+  async removedNo(v) {
+    const ch = v?.channel_id ? await this.library.channel(v.channel_id) : null;
+    return ch?.isRemoved ? this.no({ why: 'removed', video: v }) : null;
+  }
+  /** The refusal for a removed channel's settings or accounts, or null. */
+  chRemovedNo(ch) {
+    return ch?.isRemoved ? { ok: false, status: 409, why: 'removed', channel: ch, text: whyNot({ why: 'removed' }) } : null;
+  }
+
   async platformText(v) {
     const ch = await this.library.channel(v.channel_id);
     const list = ch?.platformList || [];
@@ -78,6 +89,8 @@ export class Actions {
   // ---- videos ----------------------------------------------------------------
   /** `seen`: the version the person was shown (states.viewSig), from the card or the web page. */
   async approve(id, by, via = 'LINE', { seen } = {}) {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     const r = await this.library.approve(id, by, { seen });
     if (!r.ok && r.why === 'old card') {
       return { ok: false, why: 'changed', video: r.video, changes: [], text: via === 'LINE' ? 'Not approved: this button is from a card made before an update, so it cannot show which version you saw. Here is the video as it is now: approve it from this card if it looks right.' : 'Not approved: reload the page and look at the video again, then approve.' };
@@ -104,6 +117,8 @@ export class Actions {
   }
 
   async reject(id, by, via = 'LINE') {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     const r = await this.library.reject(id, by);
     if (!r.ok) return this.no(r);
     if (!r.same) await this.activity.info('reject', `${by} rejected "${title(r.video)}". It will not be posted unless someone undoes this.`, this.about(r.video, by, via));
@@ -111,6 +126,8 @@ export class Actions {
   }
 
   async undo(id, by, via = 'LINE') {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     const r = await this.library.undo(id, by);
     if (!r.ok) return this.no(r);
     await this.activity.info('undo', `${by} undid the decision on "${title(r.video)}" (it was ${r.before?.status}). It is now ${r.video.status === 'proposed' ? 'waiting for an OK again' : 'back in the queue'}.`, this.about(r.video, by, via));
@@ -121,6 +138,8 @@ export class Actions {
   async setTime(id, date, rawTime, by, via = 'LINE') {
     const time = roundUpHour(rawTime);
     if (!isDayKey(date) || !isTime(time)) return { ok: false, why: 'bad time', text: via === 'LINE' ? 'Pick a date and time with the button.' : 'Pick a date and time.' };
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     const r = await this.library.setTime(id, date, time);
     if (!r.ok) return this.no(r);
     const at = when(r.video, this.library.clock().day);
@@ -130,6 +149,8 @@ export class Actions {
   }
 
   async swap(id, otherId, by, via = 'LINE') {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     const r = await this.library.swap(id, otherId, by);
     if (!r.ok) return this.no(r);
     await this.activity.info('swap', `${by} swapped "${title(r.before)}" for "${title(r.video)}" on ${r.video.plan_date} at ${r.video.plan_time}. "${title(r.before)}" went back to the queue.`, this.about(r.video, by, via));
@@ -169,8 +190,9 @@ export class Actions {
   async postNow(id, by, via = 'LINE') {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
-    if (v.status !== 'approved') return this.no({ why: v.status, video: v });
     const chNow = await this.library.channel(v.channel_id);
+    if (chNow?.isRemoved) return this.no({ why: 'removed', video: v });
+    if (v.status !== 'approved') return this.no({ why: v.status, video: v });
     if (chNow?.isHeld) return this.no({ why: 'on hold', video: v });
     const stop = await this.lastLook(v, chNow, by, via);
     if (stop) return stop;
@@ -190,6 +212,7 @@ export class Actions {
     let v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
     const chNow = await this.library.channel(v.channel_id);
+    if (chNow?.isRemoved) return this.no({ why: 'removed', video: v });
     let ups = await this.library.uploads(id, { fresh: true });
     // A video that only went out in practice mode (nothing really sent there) can be sent
     // for real once practice mode is off: it becomes "posted on some platforms only" again.
@@ -350,6 +373,8 @@ export class Actions {
    */
   /** "Approve the new file": a (partly) sent video whose file in Drive was replaced after the OK. */
   async approveFile(id, by, via = 'web') {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
     let r;
     try { r = await this.library.approveFile(id, by); } catch {
       return { ok: false, why: 'drive', text: 'Could not read the video file in Drive just now. Try again in a minute.' };
@@ -365,6 +390,8 @@ export class Actions {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
     if (!PLATFORMS.includes(platform)) return { ok: false, why: 'bad', video: v, text: 'Which platform?' };
+    const gone = await this.removedNo(v);
+    if (gone) return gone;
     const u = (await this.library.uploads(id, { fresh: true })).find((x) => x.platform === platform);
     if (u?.status !== 'held') return { ok: false, why: 'not held', video: v, text: `${PLATFORM_NAME[platform]} is not held for this video.` };
     if (!(await this.db.headerOf('Videos')).includes('dup_ok')) return { ok: false, why: 'no column', video: v, text: 'This cannot be saved yet: the Videos tab of the Sheet has no "dup_ok" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
@@ -403,6 +430,8 @@ export class Actions {
   aboutCh(ch, by, via, p = '') { return { who: by, chat: via, channel: ch?.name || '', platform: p ? PLATFORM_NAME[p] : '' }; }
 
   async togglePlatform(channelId, platform, by, via = 'LINE') {
+    const gone = this.chRemovedNo(await this.library.channel(channelId));
+    if (gone) return gone;
     const ch = await this.library.togglePlatform(channelId, platform);
     if (!ch) return { ok: false, text: 'That channel is gone.' };
     const on = String(ch.platforms).includes(platform);
@@ -428,6 +457,8 @@ export class Actions {
   async updateChannel(channelId, patch, by, via = 'web') {
     const cur = await this.library.channel(channelId);
     if (!cur) return { ok: false, status: 404, text: 'No such channel' };
+    const gone = this.chRemovedNo(cur);
+    if (gone) return gone;
     const next = {};
     const said = [];
     if (Array.isArray(patch.platforms)) {
@@ -474,26 +505,40 @@ export class Actions {
     const time = roundUpHour(String(rawTime || ''));
     if (!isTime(time)) return { ok: false, text: 'Pick a time with the button.' };
     const r = await this.updateChannel(channelId, { time }, by, via);
-    if (!r.ok) return { ok: false, text: 'That channel is gone.' };
+    if (!r.ok) return { ok: false, why: r.why, text: r.why === 'removed' ? r.text : 'That channel is gone.' };
     return { ok: true, channel: r.channel, text: `🕐 ${r.channel.name} now posts at ${time} (from the next review card).` };
   }
 
   async toggleActive(channelId, by, via = 'LINE') {
     const cur = await this.library.channel(channelId);
     if (!cur) return { ok: false, text: 'That channel is gone.' };
+    const gone = this.chRemovedNo(cur);
+    if (gone) return gone;
     const r = await this.updateChannel(cur.id, { active: !cur.isActive }, by, via);
     return { ok: true, channel: r.channel, text: cur.isActive ? `⏸ New planning paused for ${cur.name}: no new videos are proposed. Approved ones still go out.` : `▶ New planning is back on for ${cur.name}.` };
   }
 
   /** An account was connected (called after the platform's sign-in came back). */
   async connected(channelId, platform, { token, account }, by = 'someone', via = 'web') {
-    const ch = await this.library.channel(channelId);
+    const ch = await this.library.channel(channelId, { fresh: true });
+    // a sign-in that started before the channel was removed saves nothing for it
+    if (ch?.isRemoved) return this.refuseConnect(ch, platform, by, via);
     await this.tokens.set(tokenKey(platform, channelId), token);
+    // removed while the token was being saved: it is deleted again at once
+    if ((await this.library.channel(channelId, { fresh: true }).catch(() => null))?.isRemoved) {
+      await this.tokens.del(tokenKey(platform, channelId)).catch(() => {});
+      return this.refuseConnect(ch, platform, by, via);
+    }
     await this.library.updateChannel(channelId, { [platform]: account });
     await this.db.kvDel(healthKey(platform, channelId)).catch(() => {});
     await this.activity.info('connect', `${PLATFORM_NAME[platform]} account "${account}" was connected to ${ch?.name || 'a channel'}${ch?.[platform] && ch[platform] !== account ? ` (it replaced "${ch[platform]}")` : ''}.`, this.aboutCh(ch, by, via, platform));
     if (ch?.[platform] !== account) await this.recheck(channelId, by, via, `the ${PLATFORM_NAME[platform]} account changed`);
     return { ok: true, channel: ch, text: `✓ ${PLATFORM_NAME[platform]} connected for ${ch?.name || 'a channel'}: ${account}` };
+  }
+
+  async refuseConnect(ch, platform, by, via) {
+    await this.activity.warn('connect_failed', `A ${PLATFORM_NAME[platform]} sign-in for ${ch.name} finished after the channel was removed, so nothing was saved and no account was connected.`, this.aboutCh(ch, by, via, platform));
+    return { ok: false, why: 'removed', channel: ch, text: `Not connected: ${ch.name} was removed. Nothing was saved.` };
   }
 
   /** Forget an account: the saved sign-in is deleted and the channel stops posting there until someone connects again. */
@@ -507,6 +552,75 @@ export class Actions {
     await this.activity.warn('disconnect', `${by} disconnected the ${PLATFORM_NAME[platform]} account${had ? ` "${had}"` : ''} from ${ch.name}. The saved sign-in was deleted; nothing is posted to ${PLATFORM_NAME[platform]} for this channel until an account is connected again.`, this.aboutCh(ch, by, via, platform));
     if (had) await this.recheck(channelId, by, via, `the ${PLATFORM_NAME[platform]} account was disconnected`);
     return { ok: true, channel: ch, text: `${PLATFORM_NAME[platform]} disconnected from ${ch.name}.` };
+  }
+
+  /** Delete the channel's saved sign-ins for every platform in one write. Returns false when the token store said no. */
+  async dropTokens(channelId) {
+    if (!this.tokens) return true;
+    const keys = PLATFORMS.map((p) => tokenKey(p, channelId));
+    try {
+      if (this.tokens.delMany) await this.tokens.delMany(keys);
+      else for (const k of keys) if (await this.tokens.get(k)) await this.tokens.del(k);
+      return true;
+    } catch (err) {
+      console.warn('could not delete the sign-ins', this.activity.clean?.(err?.message || err, 200) ?? '');
+      return false;
+    }
+  }
+
+  /**
+   * Remove a channel from the system (web only). Safe and reversible:
+   * - refused unless `confirm` is the channel's name exactly, while one of its videos is
+   *   uploading, or when the Sheet has no "removed_at" column yet;
+   * - writes removed_at / removed_by first (and pauses planning), so nothing new starts;
+   * - its planned videos go back to the queue (quietly, note "Channel removed");
+   * - its saved sign-ins are deleted (one write), its account names and sign-in health cleared;
+   * - one log row. Nothing is deleted on any platform or in Drive; its videos and history stay.
+   */
+  async removeChannel(channelId, { confirm } = {}, by = 'someone', via = 'web') {
+    const ch = await this.library.channel(channelId, { fresh: true });
+    if (!ch) return { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
+    if (ch.isRemoved) return { ok: false, status: 409, why: 'removed', text: `${ch.name} was already removed.` };
+    const typed = String(confirm ?? '').trim().normalize('NFC');
+    if (!typed || typed !== String(ch.name).trim().normalize('NFC')) {
+      return { ok: false, status: 400, why: 'confirm', text: `Not removed: type the channel name exactly as it is shown ("${ch.name}") to confirm.` };
+    }
+    if (!(await this.db.headerOf('Channels')).includes('removed_at')) {
+      return { ok: false, status: 409, why: 'no column', text: 'The channel cannot be removed yet: the Channels tab of the Sheet has no "removed_at" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
+    }
+    if ((await this.db.all('Videos', { fresh: true })).some((v) => v.channel_id === ch.id && v.status === 'uploading')) {
+      return { ok: false, status: 409, why: 'uploading', text: 'A video of this channel is uploading right now. Try again when it is done.' };
+    }
+    // the mark first: from here on nothing is planned, claimed or sent for this channel
+    const m = await this.library.markRemoved(ch.id, by);
+    if (!m.ok) return m.why === 'removed' ? { ok: false, status: 409, why: 'removed', text: `${ch.name} was already removed.` } : { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
+    const moved = await this.library.requeueChannel(ch.id).catch(() => 0);
+    const dropped = await this.dropTokens(ch.id);
+    const had = PLATFORMS.filter((p) => ch[p]);
+    await this.library.updateChannel(ch.id, Object.fromEntries(PLATFORMS.map((p) => [p, '']))).catch(() => null);
+    for (const p of PLATFORMS) await this.db.kvDel(healthKey(p, ch.id)).catch(() => {});
+    const system = this.brand?.name || 'the system';
+    const where = via === 'web' ? 'on the web' : via === 'LINE' ? 'in LINE' : via;
+    const signIns = dropped
+      ? `Its sign-ins were deleted${had.length ? ` (${had.map((p) => PLATFORM_NAME[p]).join(', ')})` : ''} and nothing more is planned or posted.`
+      : 'Nothing more is planned or posted, but its saved sign-ins could not be deleted just now (they are never used for a removed channel; restoring it tries again).';
+    await this.activity.warn('channel_removed', `${by} removed the channel ${ch.name} from ${system} (${where}). ${signIns}${moved ? ` ${moved} planned video${moved === 1 ? '' : 's'} went back to the queue.` : ''} Its videos and history stay; nothing was deleted on YouTube, TikTok, Instagram, Facebook or in Drive. It can be restored from Help.`, this.aboutCh(ch, by, via));
+    return { ok: true, channel: m.channel, text: `${ch.name} was removed. Nothing more is planned or posted for it${dropped ? ', and its sign-ins were deleted' : ''}. Its videos and history stay. It can be restored from Help.` };
+  }
+
+  /** Bring a removed channel back: listed again, but paused and with no accounts connected. One log row. */
+  async restoreChannel(channelId, by = 'someone', via = 'web') {
+    const ch = await this.library.channel(channelId, { fresh: true });
+    if (!ch) return { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
+    if (!ch.isRemoved) return { ok: false, status: 409, why: 'not removed', text: `${ch.name} is not removed.` };
+    const r = await this.library.unmarkRemoved(ch.id);
+    if (!r.ok) return r.why === 'not removed' ? { ok: false, status: 409, why: r.why, text: `${ch.name} is not removed.` } : { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
+    // nothing of it may be left planned or signed in from before (no write when there is nothing)
+    await this.library.requeueChannel(ch.id).catch(() => 0);
+    await this.dropTokens(ch.id);
+    const where = via === 'web' ? 'on the web' : via === 'LINE' ? 'in LINE' : via;
+    await this.activity.info('channel_restored', `${by} restored the channel ${ch.name} (${where}). It is back in the lists, but paused: nothing is planned until someone starts planning again, and its accounts must be connected again before anything is posted.`, this.aboutCh(ch, by, via));
+    return { ok: true, channel: r.channel, text: `${ch.name} is back. It is paused and has no accounts connected: connect its accounts and start planning again in its Settings.` };
   }
 
   // ---- Drive -----------------------------------------------------------------

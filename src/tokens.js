@@ -54,6 +54,18 @@ export class SecretManagerTokens {
     });
   }
   del(key) { return this.set(key, null); }
+  /** Delete several sign-ins in ONE new version of the secret (nothing is written when none of them is there). */
+  delMany(keys) {
+    return withLock(this.locks, 'all', async () => {
+      this.cache = null; // re-read: never overwrite a newer version
+      const all = { ...(await this.load()) };
+      const had = keys.filter((k) => Object.hasOwn(all, k));
+      if (!had.length) return 0;
+      for (const k of had) delete all[k];
+      await this.save(all);
+      return had.length;
+    });
+  }
 }
 
 /** Same shape, in memory (tests, local runs). */
@@ -62,6 +74,8 @@ export class MemoryTokens {
   async get(key) { return this.all[key] ? structuredClone(this.all[key]) : null; }
   async set(key, value) { this.writes++; if (value === null) delete this.all[key]; else this.all[key] = structuredClone(value); }
   async del(key) { return this.set(key, null); }
+  /** One write for all of them (counted once), none when nothing is there. */
+  async delMany(keys) { const had = keys.filter((k) => Object.hasOwn(this.all, k)); if (!had.length) return 0; this.writes++; for (const k of had) delete this.all[k]; return had.length; }
 }
 
 export const tokenKey = (platform, channelId) => `${platform}:${channelId}`;

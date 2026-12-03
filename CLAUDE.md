@@ -77,6 +77,11 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
   `scheduler.isFailure` decides the failure report exactly as before (a platform with no
   result of the run is a failure).
+- **A removed channel** (`Channels.removed_at`) is never planned, posted or connected; its rows
+  stay as history. List channels via `library.liveChannels()`, look one up via `channel()`
+  (it still finds a removed one, so reconcile/settle/unstick/video pages keep working).
+  Send gates: `due()`, `claim()`, the Actions, and the publisher (after the claim and fresh
+  before every platform). Tests: `test/remove.test.js`.
 - **One set of status words** (`src/states.js`: WORDS, videoState, platformState) for
   cards, web, summary and AI. Never call a draft "posted"/"live" or give it a ✓.
 - **The Sheet is the database**: add columns only at the END of a tab; never reorder,
@@ -130,6 +135,12 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   and scales the visible part to reach `REACH` (0.46) of the side, never cut by the circle;
   the web's `.clogo` has no inner padding. Change `LOGO_FIT` whenever the fitting changes
   (it is in the address, so cached copies are replaced). Tests: `test/logos.test.js`.
+- Branch `claude/wip-remove` (off `claude/dekbiz-publishing`) adds **Remove / Restore a channel**
+  (web only): channel Settings > "Remove this channel" (type the name), Help > "Removed channels"
+  > Restore. `Actions.removeChannel` / `restoreChannel`, routes `POST /api/board/channel/:id/remove`
+  and `/restore`; new Channels columns `removed_at`, `removed_by`; `tokens.delMany`; log actions
+  `channel_removed` / `channel_restored` (kind Settings). Restore leaves it paused and not
+  connected. No new pushes. Nothing is deleted on any platform or in Drive.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

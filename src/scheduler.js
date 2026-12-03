@@ -27,13 +27,14 @@ const ALERT_AGAIN_DAYS = 3;
 /**
  * Did this run end in a failure a person must hear about? As before Round 2: whenever the
  * video is not posted, except when EVERY platform of the channel has a result of this run
- * that is posted, held (the same file was posted there before) or skipped because of a hold.
+ * that is posted, held (the same file was posted there before) or skipped because of a hold
+ * (or because the channel was removed during the run).
  * A platform with no result (a run stopped part-way by an error) is a failure, as before.
  */
 export function isFailure(r) {
   if (r?.video?.status === 'posted') return false;
   const results = r?.results || [];
-  const calm = (x) => x?.status === 'posted' || x?.status === 'held' || (x?.status === 'skipped' && /on hold/i.test(String(x.error || '')));
+  const calm = (x) => x?.status === 'posted' || x?.status === 'held' || (x?.status === 'skipped' && /on hold|channel was removed/i.test(String(x.error || '')));
   const wanted = r?.channel?.platformList?.length ? r.channel.platformList : results.map((x) => x.platform);
   if (!wanted.length || !results.length) return true;
   return !wanted.every((p) => calm(results.find((x) => x.platform === p)));

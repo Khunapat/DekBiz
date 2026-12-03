@@ -82,7 +82,7 @@ test('each channel gets a colour in order, written to the Sheet once; a chosen c
   await w.library.ensureColors();
   assert.equal(await w.library.ensureColors(), 0, 'nothing left to fill in');
   const header = w.backend.tabs.Channels[0];
-  assert.deepEqual(header.slice(header.indexOf('updated')), ['updated', 'color', 'logo', 'logo_v', 'hold_at', 'hold_by', 'practice'], 'new columns only ever come after the old ones');
+  assert.deepEqual(header.slice(header.indexOf('updated')), ['updated', 'color', 'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'removed_at', 'removed_by'], 'new columns only ever come after the old ones');
   const cat = await w.channel('Cat Facts');
   const r = await w.actions.updateChannel(cat.id, { color: '#3f7a22' }, 'Jai', 'web');
   assert.equal(r.ok, true);
@@ -462,7 +462,7 @@ test('web: no data without signing in, on any route', async () => {
     const v = await t.w.video('The door');
     const ch = await t.w.channel('Night Tales');
     for (const path of ['/api/board/state', `/api/board/video/${v.id}`, '/api/board/activity', '/api/board/status']) assert.equal((await t.get(path)).status, 401, path);
-    for (const [path, body] of [[`/api/board/video/${v.id}/act`, { action: 'approve' }], ['/api/board/channel', { id: ch.id, color: '#000000' }], [`/api/board/channel/${ch.id}/connect`, { platform: 'youtube' }], [`/api/board/channel/${ch.id}/disconnect`, { platform: 'youtube' }], ['/api/board/scan', {}], ['/api/board/ask', { text: 'hi' }]]) {
+    for (const [path, body] of [[`/api/board/video/${v.id}/act`, { action: 'approve' }], ['/api/board/channel', { id: ch.id, color: '#000000' }], [`/api/board/channel/${ch.id}/connect`, { platform: 'youtube' }], [`/api/board/channel/${ch.id}/disconnect`, { platform: 'youtube' }], [`/api/board/channel/${ch.id}/remove`, { confirm: 'Night Tales' }], [`/api/board/channel/${ch.id}/restore`, {}], ['/api/board/scan', {}], ['/api/board/ask', { text: 'hi' }]]) {
       assert.equal((await t.post(path, body)).status, 401, path);
     }
     assert.equal((await t.get(`/api/board/preview/${v.id}`)).status, 403, 'a preview needs the signature');
@@ -471,6 +471,7 @@ test('web: no data without signing in, on any route', async () => {
     const html = await (await t.get('/board/video/' + v.id)).text();
     assert.doesNotMatch(html, /The door|Night Tales|Ujai/);
     assert.equal((await t.w.video('The door')).status, 'queued', 'nothing changed');
+    assert.equal((await t.w.channel('Night Tales')).isRemoved, false, 'not removed without signing in');
   } finally { t.close(); }
 });
 

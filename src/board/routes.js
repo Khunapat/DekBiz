@@ -7,12 +7,15 @@
 //   POST /api/board/login              LIFF ID token -> session cookie (team group only)
 //   POST /api/board/logout
 //   GET  /api/board/state              every channel, video and upload, plus what needs attention
+//                                      (a removed channel and its videos are left out; `removed` lists them)
 //   GET  /api/board/video/:id          one video: text, per-platform results, signed media links
 //   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm|public|dupok, ... }
 //                                      "again" without confirmed:true answers 409 { confirm: text, checked }
 //   POST /api/board/channel            { id, platforms?, time?, active?, color?, hold?, practice? }
 //   POST /api/board/channel/:id/connect     { platform } -> { url } (a 30-minute sign-in link)
 //   POST /api/board/channel/:id/disconnect  { platform }
+//   POST /api/board/channel/:id/remove      { confirm: the channel's name } remove it from the system (reversible)
+//   POST /api/board/channel/:id/restore     bring a removed channel back (paused, not connected)
 //   POST /api/board/scan               re-read Drive now
 //   GET  /api/board/activity           the log, filtered
 //   GET  /api/board/status             LINE message allowance, AI, team size, Drive
@@ -125,7 +128,15 @@ export function boardRouter({
   });
 
   api.get('/state', signedIn, safe('read the data', async (req, res) => {
-    const [channels, videos, uploads, quota] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null]);
+    const [all, everyVideo, everyUpload, quota] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null]);
+    // A removed channel is not shown anywhere but in `removed` (Help: who, when, Restore);
+    // its videos stay reachable one by one (the video page, as history).
+    const channels = all.filter((c) => !c.isRemoved);
+    const live = new Set(channels.map((c) => c.id));
+    const videos = everyVideo.filter((v) => live.has(v.channel_id));
+    const shown = new Set(videos.map((v) => v.id));
+    const uploads = everyUpload.filter((u) => shown.has(u.video_id));
+    const removed = all.filter((c) => c.isRemoved).map((c) => ({ id: c.id, name: c.name, color: c.color, logo: logoPath(c), removed_at: c.removed_at || '', removed_by: c.removed_by || '' }));
     const { day, time } = library.clock();
     const attention = care ? await care.attention() : [];
     const upsOf = new Map();
@@ -167,6 +178,7 @@ export function boardRouter({
       }),
       uploads: uploads.slice(-400).map(uploadOut),
       attention,
+      removed,
       words: Object.fromEntries(Object.entries(WORDS).map(([k, w]) => [k, { label: w.label, tone: w.tone, meaning: MEANING[k] || '' }])),
       push: pushForecast(quota, day),
     });
@@ -195,7 +207,7 @@ export function boardRouter({
       video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at, seen: ch ? viewSig(v, ch) : '' } : {}) },
       // "Video 3 of 12": where it sits in the channel's list
       position: { n: i + 1, of: list.length },
-      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, practice: !!ch.isPractice, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -233,7 +245,7 @@ export function boardRouter({
       line ? line.quota().catch(() => null) : null,
       members ? members.all().catch(() => []) : [],
       library.db?.kvGet ? library.db.kvGet(LAST_KEY, {}).catch(() => ({})) : {},
-      library.channels().catch(() => []),
+      library.liveChannels().catch(() => []),
     ]);
     const when = (iso) => library.when?.(iso) || '';
     res.set('Cache-Control', 'no-store').json({
@@ -297,6 +309,7 @@ export function boardRouter({
     const p = String(req.body?.platform || '');
     const ch = await library.channel(req.params.id);
     if (!ch || !PLATFORMS.includes(p)) return res.status(404).json({ error: 'No such channel or platform' });
+    if (ch.isRemoved) return res.status(409).json({ error: 'This channel was removed. Restore it first (Help), then connect its accounts.' });
     const url = links?.url(`/connect/${p}/${ch.id}`, 30 * 60_000, { by: req.member.name });
     if (!url) return res.status(503).json({ error: 'The server does not know its public address yet, so it cannot make a sign-in link.' });
     res.json({ url });
@@ -306,6 +319,22 @@ export function boardRouter({
     const r = await A.disconnect(req.params.id, String(req.body?.platform || ''), req.member.name, 'web');
     if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
     await notice(`${r.text} (${req.member.name}, on the web)`);
+    res.json({ ok: true, text: r.text });
+  }));
+
+  // Remove a channel (the person typed its name to confirm) and bring one back. Both go
+  // through src/actions.js and write one log row; the group hears about it with the next reply.
+  api.post('/channel/:id/remove', signedIn, safe('remove the channel', async (req, res) => {
+    const r = await A.removeChannel(req.params.id, { confirm: String(req.body?.confirm ?? '').slice(0, 200) }, req.member.name, 'web');
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
+    await notice(`🗑 ${r.text} (${req.member.name}, on the web)`);
+    res.json({ ok: true, text: r.text });
+  }));
+
+  api.post('/channel/:id/restore', signedIn, safe('restore the channel', async (req, res) => {
+    const r = await A.restoreChannel(req.params.id, req.member.name, 'web');
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
+    await notice(`↩ ${r.text} (${req.member.name}, on the web)`);
     res.json({ ok: true, text: r.text });
   }));
 

@@ -21,6 +21,11 @@ need a second look in each developer console.
 - **TikTok**: until the app passes TikTok's audit, `TIKTOK_MODE=inbox` (the default). The video lands in the TikTok app as a draft: open TikTok, tap the notification, post. After the audit, switch to `TIKTOK_MODE=direct` and `TIKTOK_PRIVACY=PUBLIC_TO_EVERYONE`. The audit also checks TikTok's posting UX rules (showing the account, privacy choice and consent before posting), which may need a small extra screen.
 - **Instagram / Facebook**: automatic for your own accounts while the Meta app is in Development mode and the team members have roles on it. Both use the same Meta app and Facebook Login; see the steps below.
 - **Never** scraping or browser automation of logins. Every upload needs an Approve tap in the team group.
+- **Removing a channel** (web: channel Settings > "Remove this channel") deletes only the bot's own saved
+  sign-ins for it. Nothing is deleted on any platform, and the platforms' own grants stay: to cut the bot
+  off completely, also remove the app's access in each account (Google account > Third-party access;
+  TikTok > Settings > Security > Manage app permissions; Facebook > Settings > Business integrations,
+  which also covers Instagram; menu names not checked (?)). Restoring the channel later needs a new sign-in for every account.
 
 ## Meta app setup for Facebook and Instagram
 

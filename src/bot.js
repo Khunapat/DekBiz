@@ -14,7 +14,7 @@ import { logoPath } from './logos.js';
 import { noteLast, LAST_KEY } from './health.js';
 import { DAY } from './links.js';
 import { makeBrand } from './brand.js';
-import { Actions } from './actions.js';
+import { Actions, whyNot } from './actions.js';
 import { quietActivity } from './activity.js';
 
 /** Commands (after the @mention). Returns { cmd, ...args } or null. */
@@ -163,7 +163,7 @@ export class Bot {
         return this.reply(c, F.textMsg(r.text));
       }
       case 'status': {
-        const [push, members, channels, last] = await Promise.all([this.line.quota(), this.members.all(), this.library.channels(), this.db.kvGet(LAST_KEY, {}).catch(() => ({}))]);
+        const [push, members, channels, last] = await Promise.all([this.line.quota(), this.members.all(), this.library.liveChannels(), this.db.kvGet(LAST_KEY, {}).catch(() => ({}))]);
         const off = /^off|none$/i.test(String(this.ai.label || ''));
         return this.reply(c, F.statusMessage({
           push, ai: { off, resting: off ? false : await this.ai.resting().catch(() => false) }, members: members.length,
@@ -233,7 +233,7 @@ export class Bot {
       const video = await this.library.video(id);
       if (video) needs.push({ video, ...(await this.viewOf(video)) });
     }
-    const channels = await this.library.channels();
+    const channels = await this.library.liveChannels();
     const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
     const low = attention.filter((a) => /^(low|empty):/.test(a.key)).map((a) => {
       const ch = channels.find((x) => x.id === a.channelId);
@@ -246,8 +246,10 @@ export class Bot {
 
   /** "@<name> drafts": every inbox draft or private post still to be made public by hand. */
   async draftsMessage() {
-    const [videos, uploads, channels] = await Promise.all([this.library.videos(), this.library.uploads(), this.library.channels()]);
-    const byId = new Map(videos.map((v) => [v.id, v]));
+    const [all, uploads, channels] = await Promise.all([this.library.videos(), this.library.uploads(), this.library.liveChannels()]);
+    // only videos of channels still in use (a removed channel's drafts are history)
+    const live = new Set(channels.map((c) => c.id));
+    const byId = new Map(all.filter((v) => live.has(v.channel_id)).map((v) => [v.id, v]));
     const drafts = uploads.filter(isDraft).map((u) => ({ video: byId.get(u.video_id), platform: u.platform, at: u.finished || u.started, privacy: u.privacy }))
       .filter((d) => d.video).map((d) => ({ ...d, color: channels.find((c) => c.id === d.video.channel_id)?.color || '' }))
       .sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -260,7 +262,7 @@ export class Bot {
   }
 
   async queueMessage() {
-    const [channels, videos] = await Promise.all([this.library.channels(), this.library.videos()]);
+    const [channels, videos] = await Promise.all([this.library.liveChannels(), this.library.videos()]);
     const { day } = this.library.clock();
     return F.queueMessage(channels.map((channel) => ({
       channel,
@@ -270,7 +272,7 @@ export class Bot {
   }
 
   async channelsMessage(only = null) {
-    const [channels, videos] = await Promise.all([this.library.channels(), this.library.videos()]);
+    const [channels, videos] = await Promise.all([this.library.liveChannels(), this.library.videos()]);
     const list = channels.filter((ch) => !only || ch.id === only).map((channel) => ({
       channel,
       connected: Object.fromEntries(PLATFORMS.map((p) => [p, channel[p] || ''])),
@@ -287,7 +289,8 @@ export class Bot {
   async connectMessage(rest = '') {
     const words = String(rest).toLowerCase().split(/\s+/).filter(Boolean);
     const want = PLATFORMS.find((p) => words.includes(p));
-    const channels = await this.library.channels();
+    // never a sign-in link for a removed channel
+    const channels = await this.library.liveChannels();
     const rows = [];
     for (const ch of channels) {
       const named = !words.filter((w) => !PLATFORMS.includes(w)).length || ch.name.toLowerCase().includes(words.filter((w) => !PLATFORMS.includes(w)).join(' '));
@@ -328,8 +331,9 @@ export class Bot {
       case 'swap': {
         const cur = await this.library.video(id);
         if (!cur) return this.reply(c, F.textMsg('That video is gone from the list.'));
-        const options = (await this.library.queueOf(cur.channel_id)).filter((v) => v.id !== cur.id);
         const ch = await this.library.channel(cur.channel_id);
+        if (ch?.isRemoved) return this.reply(c, F.textMsg(whyNot({ why: 'removed' })));
+        const options = (await this.library.queueOf(cur.channel_id)).filter((v) => v.id !== cur.id);
         return this.reply(c, F.swapMessage(cur, options, { color: ch?.color, logo: logoPath(ch) }));
       }
       case 'pick': {
@@ -357,6 +361,7 @@ export class Bot {
           const u = v ? (await this.library.uploads(id)).find((x) => x.platform === p.get('p')) : null;
           if (!v || u?.status !== 'held') return this.reply(c, F.textMsg(`${PLATFORM_NAME[p.get('p')] || 'That platform'} is not held for this video.`));
           const ch = await this.library.channel(v.channel_id);
+          if (ch?.isRemoved) return this.reply(c, F.textMsg(whyNot({ why: 'removed' })));
           return this.reply(c, F.dupConfirmMessage(v, { platform: p.get('p'), said: this.activity.clean(u.error || '', 300), color: ch?.color, logo: logoPath(ch) }));
         }
         const r = await A.allowDuplicate(id, p.get('p'), by, 'LINE');

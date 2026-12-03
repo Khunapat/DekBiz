@@ -449,7 +449,9 @@ const vtag = (s) => tag(VSTATUS[s], s);
 /** The state tag of a video from the state list (falls back to its stored word). */
 const vstag = (v) => (v?.state ? stag(v.state) : vtag(v?.status));
 const chById = (id) => S?.channels.find((c) => c.id === id);
-const chByName = (n) => S?.channels.find((c) => c.name === n);
+/** A channel removed from the system (Help lists them, with Restore). */
+const removedById = (id) => (S?.removed || []).find((c) => c.id === id);
+const chByName = (n) => S?.channels.find((c) => c.name === n) || (S?.removed || []).find((c) => c.name === n);
 const btag = (name, color, href) => (href ? `<a class="btag" data-link href="${esc(href)}" style="${cv(color)}">${esc(name)}</a>` : `<span class="btag" style="${cv(color)}">${esc(name)}</span>`);
 const vTitle = (v) => v.title || v.episode || 'Untitled';
 /** The newest upload row per platform for one video. */
@@ -509,7 +511,7 @@ function show({ enter = false, top = false } = {}) {
   if (top) window.scrollTo(0, 0);
 }
 function titleOf(r) {
-  if (r.view === 'channel') return chById(r.id)?.name || 'Channel';
+  if (r.view === 'channel') return chById(r.id)?.name || removedById(r.id)?.name || 'Channel';
   if (r.view === 'video') return D ? vTitle(D.video) : 'Video';
   return { overview: 'Overview', activity: 'Activity', help: 'Help' }[r.view];
 }
@@ -600,6 +602,12 @@ function vOverview() {
 function vChannel(r) {
   if (!S) return '<p class="empty">Loading…</p>';
   const c = chById(r.id);
+  const gone = c ? null : removedById(r.id);
+  if (gone) {
+    return `<div class="page-head"><div><h1>This channel was removed</h1><p>${esc(gone.name)}: nothing is planned or posted for it${gone.removed_by ? `. Removed by ${esc(gone.removed_by)}` : ''}${gone.removed_at ? `, ${esc(fmtTime(gone.removed_at))}` : ''}.</p></div>
+      <div class="btns"><a class="btn" data-link href="${BASE}">${ic('back')}Overview</a><a class="btn primary" data-link href="${BASE}/help">Restore it on Help</a></div></div>
+    <div class="note">Its videos and history stay, and nothing was deleted on the platforms or in Drive. To bring it back, open Help and tap Restore next to it.</div>`;
+  }
   if (!c) return `<div class="page-head"><div><h1>Channel not found</h1><p>It may have been removed from Drive.</p></div><a class="btn" data-link href="${BASE}">${ic('back')}Overview</a></div>`;
   const mine = S.videos.filter((x) => x.channel_id === c.id);
   const planned = mine.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status)).sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`));
@@ -654,6 +662,10 @@ function vChannel(r) {
         <section class="card span4"><div class="card-head"><h2>Practice mode</h2><span class="tag ${c.practice ? 'warn' : 'todo'}">${c.practice ? 'On' : 'Off'}</span></div>
           <p class="small muted">${c.practice ? 'Uploads are only pretended: results say "Practice · nothing sent". Switch it off to post for real.' : 'Off: posts are real. Switch it on to try the whole flow without sending anything to the platforms.'}</p>${c.practiceNote ? `<div class="note warn">${esc(c.practiceNote)}</div>` : ''}
           <div class="btns"><label class="switch"><input type="checkbox" data-act="practice" ${c.practice ? 'checked' : ''}><i></i><span class="small">${c.practice ? 'Practice (nothing sent)' : 'Real posting'}</span></label></div></section>
+        <section class="card span4 danger-zone" style="border-color:var(--blocked)"><div class="card-head"><h2>Remove this channel</h2><span class="tag blocked">Danger zone</span></div>
+          <p class="small"><b>What happens:</b> ${esc(APP.name || 'the app')} stops planning and posting for this channel, deletes its saved sign-ins, and hides it from the Overview, the LINE cards and the lists. Its Drive folder is ignored.</p>
+          <p class="small muted"><b>What does NOT happen:</b> nothing is deleted on YouTube, TikTok, Instagram, Facebook or in Drive. Its videos and history stay. It can be restored from Help.</p>
+          <div class="btns"><button class="btn danger" type="button" data-act="remove">Remove channel…</button></div></section>
       </div>`;
   }
   const lv = c.last ? vById(c.last.id) : null;
@@ -688,6 +700,9 @@ function videoSide() {
   const ups = latestUploads(D.uploads);
   const unsure = [...ups.values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status));
   const failed = [...ups.values()].filter((u) => u.status === 'failed');
+  // a removed channel's video is history: nothing is sent from here, only what keeps the
+  // record right ("It is there", "It's public now") stays
+  const gone = !!c?.removed;
   const can = D.signedIn;
   // the real time it goes out ("Today 09:00, because 01:00 had passed")
   const when = v.slot ? v.slot.text : v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
@@ -710,6 +725,10 @@ function videoSide() {
   }
   else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
   else if (v.status === 'missing') { say = 'Its folder is no longer in Drive.'; }
+  if (gone) {
+    actions = ['posted', 'partial', 'failed'].includes(v.status) && unsure.length ? b('confirm', 'It is there', 'tick') : '';
+    say = '';
+  }
   // what is left to do, one short line per kind; each platform's row below says it in full
   const by = (k, f = () => true) => st.lines.filter((l) => l.key === k && f(ups.get(l.platform))).map((l) => P[l.platform] || l.platform);
   const names = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0] || '');
@@ -726,10 +745,10 @@ function videoSide() {
     const acct = c?.connected?.[p];
     const link = l.key === 'draft' ? '' : safeUrl(u?.url);
     const pub = can && l.key === 'draft' ? `<button class="btn sm primary" type="button" data-act="pub" data-p="${esc(p)}">${ic('tick', 'sm')}It's public now</button>` : '';
-    const dup = can && u?.status === 'held' ? `<button class="btn sm danger" type="button" data-act="dupok" data-p="${esc(p)}">Post anyway</button>` : '';
+    const dup = can && !gone && u?.status === 'held' ? `<button class="btn sm danger" type="button" data-act="dupok" data-p="${esc(p)}">Post anyway</button>` : '';
     return `<div class="plat"><div class="t">${pname(p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
       <div class="tags">${l.key ? `<span class="tag ${TONE[l.tone] || 'todo'}">${esc(l.label)}${l.key === 'published' ? ' ✓' : ''}</span>` : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}${pub}${dup}</div>
-      ${can && l.todo ? `<div class="d">${esc(l.todo)}</div>` : ''}
+      ${can && !gone && l.todo ? `<div class="d">${esc(l.todo)}</div>` : ''}
       ${u && !['posted', 'held'].includes(u.status) && u.plain && u.plain !== l.todo ? `<div class="d">${esc(u.plain)}</div>` : ''}
       ${u && u.status !== 'posted' && u.status !== 'held' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
       ${u?.finished || u?.started ? `<div class="raw">${l.key === 'draft' ? (audience(u) === 'private' ? 'Sent (only the account can see it)' : audience(u) === 'limited' ? 'Sent (only friends or followers can see it)' : 'Sent to the inbox') : 'Sent'} ${esc(fmtTime(u.finished || u.started))}${u.by ? ` · started by ${esc(u.by)}` : ''}${u.published_at ? ` · made public by ${esc(u.published_by || 'someone')} ${esc(fmtTime(u.published_at))}` : ''}</div>` : ''}</div>`;
@@ -741,8 +760,9 @@ function videoSide() {
       <h1 class="vtitle">${esc(vTitle(v))}${len ? ` <span class="chip num" title="Length">${ic('clock', 'sm')}${esc(len)}</span>` : ''}</h1>
       <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
       ${say ? `<p class="small muted">${esc(say)}</p>` : ''}
-      ${can && todo.length ? `<div class="note ${st.tone === 'bad' ? 'bad' : 'warn'}"><b>Still to do:</b> ${todo.map(esc).join(' ')}</div>` : ''}
+      ${can && !gone && todo.length ? `<div class="note ${st.tone === 'bad' ? 'bad' : 'warn'}"><b>Still to do:</b> ${todo.map(esc).join(' ')}</div>` : ''}
       ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
+      ${gone ? '<div class="note bad"><b>This channel was removed: nothing is posted.</b> Its videos and history stay. It can be restored from Help.</div>' : ''}
       ${can ? (actions ? `<div class="btns">${actions}</div>` : '') : `<div class="note">You are looking at this through a link from LINE. Sign in to approve, change or retry it.<div class="btns" style="margin-top:8px"><a class="btn primary sm" href="${esc(liffLink)}">Sign in with LINE</a></div></div>`}
     </section>
     <section class="card"><div class="card-head"><h2>Where it goes</h2><span class="meta">one row per platform</span></div>${rowHtml || '<p class="empty">No platforms are chosen for this channel yet.</p>'}</section>
@@ -801,7 +821,7 @@ function vActivity() {
       <div class="btns"><button class="btn" type="button" data-act="copy">${ic('copy')}Copy as text</button></div></div>
     <p class="small muted">Dates and times are ${esc(TZ || 'Asia/Bangkok')} time.</p>
     <section class="card"><div class="filters" id="afilters">
-        <select data-f="channel" aria-label="Channel">${opt('', 'All channels', AF.channel)}${(S?.channels || []).map((c) => opt(c.name, c.name, AF.channel)).join('')}</select>
+        <select data-f="channel" aria-label="Channel">${opt('', 'All channels', AF.channel)}${(S?.channels || []).concat(S?.removed || []).map((c) => opt(c.name, c.name, AF.channel)).join('')}</select>
         <select data-f="kind" aria-label="Kind">${opt('', 'All kinds', AF.kind)}${Object.entries(kinds).map(([k, l]) => opt(k, l, AF.kind)).join('')}</select>
         <select data-f="level" aria-label="Level">${opt('', 'All levels', AF.level)}${opt('error', 'Errors', AF.level)}${opt('warning', 'Warnings', AF.level)}${opt('info', 'Info', AF.level)}</select>
         <label class="flab">From <input type="date" data-f="from" value="${esc(AF.from)}"></label>
@@ -849,9 +869,20 @@ function vHelp() {
           <div class="btns"><button class="btn primary" type="submit">Ask</button></div></form>
         <div id="answer"></div></section>
       <section class="card span2"><div class="card-head"><h2>System status</h2></div>${status}</section>
+      ${removedCard()}
       <section class="card span4"><div class="card-head"><h2>What the words mean</h2></div>
         <dl class="facts">${Object.entries(S?.words || {}).map(([, w]) => `<dt>${stag(w)}</dt><dd>${esc(w.meaning || '')}</dd>`).join('')}</dl></section>
     </div>`;
+}
+
+/** Help: the channels removed from the system, who removed them and when, with Restore (only when there are any). */
+function removedCard() {
+  const list = S?.removed || [];
+  if (!list.length) return '';
+  return `<section class="card span4"><div class="card-head"><h2>Removed channels</h2><span class="meta">nothing is planned or posted for these</span></div>
+      <p class="small muted">Restore brings a channel back to the lists, paused and with no accounts connected: then connect its accounts and start planning again in its Settings.</p>
+      <ul class="list">${list.map((x) => `<li class="li" style="${cv(x.color)}"><span class="ico">${clogo(x, 'sm')}</span><span><span class="t">${esc(x.name)}</span><br><span class="d">Removed${x.removed_by ? ` by ${esc(x.removed_by)}` : ''}${x.removed_at ? `, ${esc(fmtTime(x.removed_at))}` : ''}</span></span>
+        <span class="r"><button class="btn sm" type="button" data-act="restore" data-id="${esc(x.id)}">Restore</button></span></li>`).join('')}</ul></section>`;
 }
 
 // ---- dialogs ----------------------------------------------------------------------------
@@ -874,6 +905,20 @@ function timeDialog() {
   modal('Change the time', `<div class="fields"><div class="field"><label for="tdate">Day</label><input id="tdate" name="date" type="date" required min="${esc(D.today)}" value="${esc(v.plan_date || D.today)}"></div>
       <div class="field"><label for="ttime">Time</label><select id="ttime" name="time">${hours.map((h) => `<option ${h === v.plan_time ? 'selected' : ''}>${h}</option>`).join('')}</select></div></div>
     <p class="small muted">Videos go out on the hour.</p>`, 'Save', (f) => act('time', { date: f.get('date'), time: f.get('time') }));
+}
+/** "Remove channel…": the person types the channel's name; OK stays off until it matches exactly. */
+function removeDialog(c) {
+  const want = String(c.name || '').trim().normalize('NFC');
+  modal('Remove this channel?', `<div class="note warn">Nothing more is planned or posted for <b>${esc(c.name)}</b>, and its saved sign-ins are deleted. Nothing is deleted on the platforms or in Drive; its videos and history stay. It can be restored from Help.</div>
+    <div class="field"><label for="rname">Type the channel name to confirm</label><input id="rname" name="confirm" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(c.name)}"></div>`,
+  'Remove channel', async (f) => {
+    const out = await api(`channel/${encodeURIComponent(c.id)}/remove`, { confirm: String(f.get('confirm') || '') });
+    toast(out.text); S = await api('state'); go(BASE);
+  });
+  const ok = $('#layer [type=submit]'); const box = $('#rname');
+  ok.classList.remove('primary'); ok.classList.add('danger'); ok.disabled = true;
+  box.addEventListener('input', () => { ok.disabled = box.value.trim().normalize('NFC') !== want; });
+  box.focus();
 }
 function swapDialog() {
   modal('Swap for another video', `<p class="small muted">The one you pick takes this day and time. This one goes back to the queue.</p>
@@ -997,6 +1042,12 @@ document.addEventListener('click', async (e) => {
     // a loud switch: one more tap to be sure
     if (el.dataset.sure !== '1') { el.dataset.sure = '1'; const was = el.textContent; el.textContent = el.dataset.on === '1' ? 'Tap again: hold ALL uploads' : 'Tap again: release the hold'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = was; } }, 4000); return; }
     return saveChannel({ hold: el.dataset.on === '1' }, el);
+  }
+  if (a === 'remove') { const c = chById(route().id); if (c) removeDialog(c); return; }
+  if (a === 'restore') {
+    // one more tap to be sure, like the hold
+    if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Tap again: restore'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = 'Restore'; } }, 4000); return; }
+    return busy(el, async () => { const out = await api(`channel/${encodeURIComponent(el.dataset.id)}/restore`, {}); toast(out.text); S = await api('state'); show(); });
   }
   if (a === 'color') return saveChannel({ color: el.dataset.color }, el);
   if (a === 'active') return saveChannel({ active: el.dataset.on === '1' }, el);
