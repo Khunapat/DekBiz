@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import { Db, MemoryBackend, SCHEMA } from '../src/sheets.js';
 import { Line } from '../src/line.js';
 import { Ai } from '../src/ai/index.js';
@@ -14,6 +15,7 @@ import { Activity } from '../src/activity.js';
 import { Care } from '../src/health.js';
 import { Actions } from '../src/actions.js';
 import { makeBrand } from '../src/brand.js';
+import { viewSig } from '../src/states.js';
 
 export class FakeLineClient {
   constructor() {
@@ -51,9 +53,21 @@ const FOLDER = 'application/vnd.google-apps.folder';
 /**
  * Drive tree as nested objects: { 'Night Tales': { 'Season 1': { 'Ep 1': { 'video.mp4': 1000, 'post.txt': 'Title: x' } } } }
  * Numbers are video sizes, strings are text file contents.
+ * Every file's md5 is made from its id (so no two files match), unless `md5[id]` says
+ * otherwise (the same file copied into two folders); `modified[id]` likewise.
  */
 export class FakeDrive {
-  constructor(tree = {}) { this.set(tree); this.reads = 0; }
+  constructor(tree = {}) { this.md5 = {}; this.modified = {}; this.duration = {}; this.set(tree); this.reads = 0; }
+  /** The id the fake gives a file at this path: idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4'). */
+  idOf(...path) { return 'id_' + path.join('/').replace(/[^a-z0-9]+/gi, '_'); }
+  facts(f) {
+    if (f.mimeType === FOLDER) return {};
+    return {
+      md5Checksum: this.md5[f.id] || createHash('md5').update(f.id + ':' + String(typeof f.content === 'number' ? f.content : f.content?.length)).digest('hex'), modifiedTime: this.modified[f.id] || '2026-11-01T00:00:00.000Z',
+      ...(f.mimeType === 'video/mp4' ? { videoMediaMetadata: { durationMillis: String((this.duration[f.id] ?? 45) * 1000) } } : {}),
+    };
+  }
+  async meta(id) { const f = this.files.get(id); if (!f) throw Object.assign(new Error('File not found'), { status: 404 }); const { content, ...rest } = f; return { ...rest, ...this.facts(f), trashed: false }; }
   set(tree) {
     this.files = new Map(); this.kids = new Map();
     const walk = (node, parent, path) => {
@@ -62,7 +76,7 @@ export class FakeDrive {
         const isFolder = typeof val === 'object' && !Buffer.isBuffer(val);
         const f = {
           id, name,
-          mimeType: isFolder ? FOLDER : /\.mp4$/.test(name) ? 'video/mp4' : /\.txt$/.test(name) ? 'text/plain' : /\.jpe?g$/.test(name) ? 'image/jpeg' : 'application/octet-stream',
+          mimeType: isFolder ? FOLDER : /\.mp4$/.test(name) ? 'video/mp4' : /\.txt$/.test(name) ? 'text/plain' : /\.jpe?g$/.test(name) ? 'image/jpeg' : /\.png$/.test(name) ? 'image/png' : 'application/octet-stream',
           size: typeof val === 'number' ? String(val) : undefined, content: val,
         };
         this.files.set(id, f);
@@ -72,12 +86,12 @@ export class FakeDrive {
     };
     walk(tree, 'root', []);
   }
-  async children(id) { return (this.kids.get(id) || []).map(({ content, ...f }) => f); }
+  async children(id) { return (this.kids.get(id) || []).map((f) => { const { content, ...rest } = f; return { ...rest, ...this.facts(f) }; }); }
   async readText(file) { this.reads++; return String(this.files.get(file.id)?.content || ''); }
   async stream(id, { range } = {}) {
     const f = this.files.get(id);
-    const size = typeof f?.content === 'number' ? f.content : Buffer.byteLength(String(f?.content || ''));
-    let buf = Buffer.alloc(size, 7);
+    const size = typeof f?.content === 'number' ? f.content : Buffer.isBuffer(f?.content) ? f.content.length : Buffer.byteLength(String(f?.content || ''));
+    let buf = Buffer.isBuffer(f?.content) ? f.content : Buffer.alloc(size, 7);
     let status = 200;
     const headers = { 'content-type': f?.mimeType || 'application/octet-stream', 'content-length': String(size) };
     const m = /bytes=(\d+)-(\d*)/.exec(range || '');
@@ -153,7 +167,7 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
   let scheduler;
   const runNow = async (id, by, opts) => { ran.push(id); await scheduler.publishAndReport([id], by, opts); };
   const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
-  const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow, brand, activity, actions, tokens });
+  const bot = new Bot({ cfg, db, line, ai, members, library, links, drive, runNow, brand, activity, actions, tokens, care });
   scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, now: nowFn });
   const w = {
     cfg, db, backend, client, line, provider, ai, drive, tokens, platforms, members, library, publisher, links, bot, scheduler, ran,
@@ -173,6 +187,12 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
     async tap(who, d, params, { group = w.group } = {}) {
       await bot.handle({ type: 'postback', replyToken: 'r', source: { type: 'group', groupId: group, userId: `U${who.toLowerCase()}` }, postback: { data: d, params } });
       return client.lastReply();
+    },
+    /** The Approve button's data as a card drawn now would carry it (the version shown, Round 2). */
+    async approveTap(id) {
+      const v = await library.video(id);
+      const ch = v ? await library.channel(v.channel_id) : null;
+      return new URLSearchParams({ a: 'approve', v: id, ...(v && ch ? { s: viewSig(v, ch) } : {}) }).toString();
     },
     async channel(name) { return library.channelByName(name); },
     async video(title) { return (await library.videos()).find((v) => v.title === title || v.episode === title); },

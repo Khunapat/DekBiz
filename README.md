@@ -23,7 +23,12 @@ it never uploads anything without an Approve.
    default 1). One card per video goes to the group, with the channel's colour band, a
    preview image, title, caption, hashtags, platforms and time (if the Sheet could not be
    reached at 08:00, the 09:00 or 10:00 check makes it instead; never twice a day). Buttons:
-   - **Approve**: anyone in the group can approve; one tap is enough.
+   - **Approve**: anyone in the group can approve; one tap is enough. If the planned
+     time has already passed, the reply says when it really goes out ("Today 09:00,
+     because 01:00 had passed"). An approval is for *this version*: if the video file,
+     title, caption, hashtags, AI label or the channel's platforms/accounts change before
+     the upload starts, the video goes back to **Waiting for approval** (one log row says
+     what changed). Nothing is posted on an old approval.
    - **Reject**: it won't be posted (Undo is possible).
    - **Change time**: date and time picker. Times are rounded up to the hour,
      because Relay posts on the hour.
@@ -32,7 +37,11 @@ it never uploads anything without an Approve.
    A short **daily summary** card rides along in the same push (see "Running unattended").
 3. **13:00** (`UPLOAD_TIME`, or the channel's own time): approved videos are uploaded.
    Each platform is tried on its own. One card reports each platform in plain words,
-   with **Open** links and **Retry** (it re-sends only the failed platforms).
+   with **Open** links and **Retry** (it re-sends only the failed platforms). A TikTok
+   upload that lands in the TikTok inbox is **Draft delivered · finish in TikTok**: never
+   green, never counted as published, and it stays under "needs attention" until someone
+   publishes it in TikTok and taps **It's public now** (in LINE or on the web, optionally
+   with the public link; who and when are written down).
 4. **Not approved by the next morning**: the video goes back to the queue and is
    proposed again. Nothing posts without approval.
 5. **Post now** on an approved video uploads it right away.
@@ -42,15 +51,17 @@ it never uploads anything without an Approve.
 | Type | What happens (no AI) |
 | --- | --- |
 | `@Relay use this group <code>` | Once: makes this the team group. The code is `GROUP_CODE`, shown at the end of `setup.sh`. Other groups are ignored. |
-| `@Relay today` | Today's card again (free reply). |
-| `@Relay queue` | What's waiting in Drive per channel, and what's planned. |
-| `@Relay channels` | One card per channel: tap a platform to switch it on/off, set the post time, pause or resume. |
+| `@Relay today` | Today's card again (free reply): what needs the team first, then today's videos with one line per platform, then channels running low. |
+| `@Relay problems` | Everything that needs a person: drafts to finish, tries to check, failures, holds, sign-ins, low queues. |
+| `@Relay drafts` | Every draft still to be published by hand, with an "It's public now" button each. |
+| `@Relay queue` | What's waiting in Drive per channel, and what's planned. An empty channel gets an **Open in Drive** button and the folder layout. |
+| `@Relay channels` | One summary card per channel (platforms, accounts, post time, hold/paused) with **Manage on the web**. Settings are changed on the web. |
 | `@Relay connect` | Signed links (30 min) to connect each channel's accounts. They open in the phone's browser. |
 | `@Relay scan` | Re-read Drive now. |
-| `@Relay status` | LINE pushes used this month, AI, Drive, channels. |
+| `@Relay status` | LINE pushes used this month (and what stops at 90%), AI, the last Drive check, hourly run and AI answer. |
 | `@Relay board` | Link to the web app. |
-| `@Relay help` | The list above. |
-| `@Relay <question>` | Short AI answer (Gemini). Team facts come only from the Sheet; general advice is labelled. |
+| `@Relay help` | The list above ("Tap a command below"). |
+| `@Relay <question>` | Short AI answer (Gemini). Team facts come only from the Sheet, in the same status words as the cards, with the real start and finish times; a draft is never called live, and the AI says when something is not confirmed. General advice is labelled. |
 
 1:1 chats and other groups only get "I work in the team group". Everyone in the
 team group is on the team (all admins). Relay remembers people by LINE user id and
@@ -66,17 +77,27 @@ Everything a LINE command or button can do can also be done here (except the one
 sidebar (a strip on top on phones) with the channels in their colours, search, and a
 light/dark switch.
 
-- **Overview**: every channel as a card in its colour: connected accounts and their
-  health, next post time, videos waiting, the last post's result, and anything that
-  needs attention.
-- **Channel**: the queue, past posts, and settings (platforms, post time, colour,
-  on/off, connect / reconnect / disconnect accounts).
-- **Video**: the player, the post text, each platform's status and link, and the
-  actions (approve, reject, undo, change time, swap, post now, retry, "it is there",
-  "post again"), with back / previous / next.
-- **Activity**: the log, filtered by channel, kind, level, date or text, with a
-  **Copy as text** button for pasting into a chat when something needs explaining.
-- **Help**: the commands, how a day goes, and the bot's own status.
+- **Overview**: every channel as a card in its colour (with its logo): connected
+  accounts and their health, next post time, videos waiting, **days of content left**
+  (warning at 3, stronger at 1), what was published / delivered as a draft / needs
+  checking, and anything that needs attention. A channel on hold is shown in a loud
+  banner. A **LINE messages** card shows this month's pushes: used, expected by month end,
+  and left.
+- **Channel**: the queue, past posts (with thumbnails), and settings: a "Connected to
+  real accounts: posts are public" notice, platforms (folded on phones), post time,
+  colour, **Pause new planning**, **Hold all uploads** (nothing at all is sent for the
+  channel until released, shown loudly everywhere), **Practice mode** (built, off by
+  default: runs everything but sends nothing), connect / reconnect / disconnect accounts.
+- **Video**: the player, "Video N of M", its length, the real post time, the post text
+  (a **Post text ↓** jump on phones), each platform's status in the shared words, what is
+  exactly left to do, and the actions (approve, reject, undo, change time, swap, post now,
+  retry, "it is there", "post again" (asks first, naming the account and the episode),
+  "It's public now", "Post anyway" for a held duplicate), with back / previous / next.
+- **Activity**: the log with live search and a match count, filtered by channel, kind,
+  level or date, "From/To" dates in Bangkok time, older id-only rows shown by title (the
+  ids under **Details**), and **Copy as text** (exactly the rows shown).
+- **Help**: the commands, what each status word means, how a day goes, and the bot's own
+  status with the time of the last Drive check, hourly run and AI answer.
 
 Sign-in is LINE's own (a LIFF app); only people in the team group get in, and every
 page and API call checks it. Old links keep working: `/board` opens the Overview, and a
@@ -95,6 +116,7 @@ live is called): `npm run preview`, then open `http://localhost:8099/board`.
 ```
 Videos/                      ← DRIVE_FOLDER_ID (share as Viewer with the bot's service account)
   Night Tales/               ← a channel (folder name = channel name)
+    logo.png                 ← optional channel logo (or logo.jpg), right at the top
     Season 1/                ← series (optional, any depth)
       Episode 1/             ← any folder with a video in it = one episode
         video.mp4
@@ -122,6 +144,24 @@ the video is posted.
 A new top-level folder becomes a new channel, with no platforms yet and the next free
 colour. Pick the platforms with `@Relay channels` or on the channel's page on the web,
 then connect the accounts (`@Relay connect`, or the channel's Settings on the web).
+
+## Channel logos and platform marks
+
+A `logo.png` or `logo.jpg` at the top of a channel's Drive folder becomes the channel's
+logo on cards and on the web. The bot serves it as a 256×256 padded PNG at a stable
+address (`/assets/logos/<key>.png?v=<version>`, the key is a hash: the Drive folder id is
+not shown), cached, and shown on a white circle so it reads in dark mode. No logo, or a picture that
+cannot be read, shows the channel's first letter instead; a broken logo never stops a scan
+or an upload. Platform marks (YouTube, TikTok, Instagram, Facebook) sit next to the
+platform's name; they come from Simple Icons (CC0), see `public/platforms/SOURCE.md`.
+
+## Status words
+
+One set of words everywhere (cards, web, daily summary, AI answers; `src/states.js`):
+**Waiting for approval**, **Scheduled**, **Uploading**, **Draft delivered · finish in
+<app>** (sent to the app's inbox, not public yet), **Published**, **Needs checking** (not
+known whether it arrived, or held because the same file was posted before), **Failed**,
+**Skipped**. A draft counts as *sent* (it is never sent twice) but not as *published*.
 
 ## Channel colours
 
@@ -184,6 +224,57 @@ request limit, and uploads run inside an open request so the CPU stays on.
   say (never down), with one log row saying why, so a late result or a tap at the same
   moment as a run is not lost. If a person said **It is there** before the run's own
   answer came back, their answer stays and the platform's link is still added to the row.
+  **Post again** on a try that is not confirmed first asks "post ... again to the
+  <platform> account "<name>"?" and writes down who confirmed.
+- **Approval belongs to a version.** At approval the bot stores a fingerprint of the file,
+  title, caption, hashtags, AI label and where it goes (`approved_sig`). It is checked at
+  every scan, every hourly check, when a run claims the video, and right before the first
+  byte leaves (a fresh look at Drive). Any change sends the video back to Waiting for
+  approval. A video already uploading is left alone. Approvals from before this existed
+  get their fingerprint at the next scan, without a reset.
+  **Approve is for the version the person saw.** The Approve button on a card and on the
+  web carries a short token of what it showed (`states.viewSig`, about 31 characters).
+  If the video changed since (for example the 09:00 scan read a new caption after the
+  08:00 card), nothing is approved: the reply shows the new version to approve (a reply,
+  not a push). A button from a card made before this update has no token: it approves
+  nothing and the reply is the video as it is now, with a new Approve button. On the web,
+  the token is the one of the version the page drew (a background refresh does not change
+  it; if the video changed while the page was open, the page redraws and says so).
+  When the row does not know the file's md5 yet, the bot asks Drive at approval, so a file
+  replaced in Drive under the same id ("Manage versions") still counts as a change.
+  **Every way of sending looks at Drive first:** Post now, Retry, Post again, Post anyway
+  and Send for real. A file that is gone from Drive sends nothing and says so. For a video
+  not sent anywhere yet (Post now), any change sends it back to waiting for an OK. For a
+  video already sent somewhere (Retry, Post again, Post anyway, Send for real), only a
+  replaced **file** counts (a Retry follows the channel's platforms as they are now): then
+  nothing is sent, the video keeps its status, its earlier posts and the tries to check stay
+  listed, and its page shows **Approve the new file**. After someone taps it, Retry sends
+  the new file to the platforms that do not have the video yet; putting the approved file
+  back works too. The hourly run follows the same rule.
+- **The same file is not posted twice from two folders.** Before a platform, the bot
+  compares the file's Drive md5 with every earlier upload to that platform, in any
+  channel. A match is held as **Needs checking** naming the earlier post; **Post anyway**
+  (with a confirm) lets a person send it. "Post anyway" is kept for that file only (the start
+  of its md5): a file replaced later is checked again. Older rows with no md5 written down yet (from
+  before this was added) are looked up in Drive right then (8 at a time, answers kept for
+  10 minutes, up to 10 found md5s written back to the Videos tab per check), so they are
+  compared too.
+- **Hold all uploads** (per channel) stops every upload, also Post now; the hold, who set
+  it and when are shown on the Overview, in "needs attention" and in the daily summary.
+- **Practice mode** (per channel, off everywhere unless turned on) runs the whole flow and
+  sends nothing; results say "Practice · nothing sent". It is checked, read fresh from the
+  Sheet, right before the one place that uploads, so Post now, Retry, Post again and Post
+  anyway send nothing either. Turn it on in the channel's Settings on the web, or type
+  `yes` in the channel's `practice` cell in the Channels tab (empty = off). Practice
+  results never count as posted elsewhere (no duplicate hold). Only "yes", "true", "on" or
+  "1" turn it on; anything else that is not clearly off (for example "y") counts as OFF,
+  and the channel's Settings, the web Help page and `@<name> status` say so. Old
+  `DRY_RUN` rows also say "Practice · nothing sent" but are never sent again by a Retry
+  (only rows written by practice mode get **Send for real**). The daily sign-in check
+  still asks each platform whether the connection works (read-only; nothing is posted).
+  After practice mode is turned off, a video that only went out in practice shows **Send
+  for real** on its page; it takes the same last look at Drive first (a replaced file sends
+  nothing and asks for **Approve the new file**).
 - **The Sheet is written cell by cell.** A change writes only the cells it changes, so
   formulas, numbers, dates and columns people added are never rewritten, and two writes
   to the same row at the same moment do not undo each other. Every change to a video is
@@ -202,15 +293,29 @@ request limit, and uploads run inside an open request so the CPU stays on.
   none) is flagged the same way.
 - **Failed videos** are listed under "needs attention" for `FAILED_ALERT_DAYS` days
   (default 14), not for ever; **Stop reminding** on the video's page removes one sooner
-  (it comes back if the video fails again).
+  (it comes back if the video fails again). Drafts and private posts still to make public
+  are listed the same way and can be stopped the same way (the video stays a draft; it is
+  never marked public). The two reminders are kept apart: stopping one never hides the
+  other. A draft reminder never causes a LINE push by itself.
+- **No new LINE pushes in Round 2.** What Round 2 added to "needs attention" (drafts, a
+  hold, tries to check on a posted video, a paused channel's failed videos, a copy held
+  for checking, a platform skipped because of a hold) is marked quiet: it rides along with
+  the morning card and shows on the web and in replies, but never sends the daily summary
+  card on its own. A run whose only gaps are a held copy or a hold is not a "failure"
+  report (`scheduler.isFailure`). Real failures push exactly as before.
+- **Private posts.** A YouTube upload set to private (`YOUTUBE_PRIVACY`) or a TikTok direct
+  post before the audit is "Posted privately · make it public in ...", never Published ✓,
+  until someone taps **It's public now**. A TikTok post for friends or followers only
+  (`MUTUAL_FOLLOW_FRIENDS`, `FOLLOWER_OF_CREATOR`) is "Friends/followers only · make it
+  public in TikTok" in the same way. A YouTube **unlisted** video counts as published.
 - **One Drive scan at a time**, also across two running copies of the bot (a lock row in
   the Kv tab), and a Drive folder that already has a row is never added again. Should a
   folder ever have two rows, the one furthest along (posted beats queued) is the only one
   used. The Sheet cannot promise a perfect lock between two copies; this guard is strong,
   not perfect (a write slower than `CLAIM_PAUSE_MS` twice over can let both copies in;
   the Drive-ID check and the rule above are the back-ups).
-- **One short daily summary** card: what was posted yesterday, what is planned today,
-  and what needs attention. It costs no extra push on days with a review card. On a
+- **One short daily summary** card: what was published yesterday, drafts still to finish,
+  what failed or needs checking, holds, what is planned today, and what needs attention. It costs no extra push on days with a review card. On a
   day without one it is pushed alone only when something *new* needs attention, or the
   same thing has been waiting for 3 days (`DAILY_SUMMARY=auto`; `always` and `off` exist).
 
@@ -237,7 +342,7 @@ Read it on the web's Activity page, or in the Sheet.
 | 08:00 review card + daily summary (only when there's something to review) | 1 a day | 3 a day ≈ **90 / month** |
 | Upload report (one card per upload hour) | 1 per upload hour | 3 a day ≈ **90 / month** |
 | Daily summary on its own (only on a day with no review card, and only when something new needs attention or it has waited 3 days) | 0–1 a day | usually a few a month, at most 3 each |
-| Taps, commands, questions, everything on the web | replies / none: free | 0 |
+| Taps, commands (also `problems` and `drafts`), questions, everything on the web | replies / none: free | 0 |
 
 About **180 a month** when all channels post at the same hour. Each extra upload hour
 in a day adds about 90 a month. `REPORT_MODE=failures` only pushes the report when
@@ -253,14 +358,21 @@ end**; existing columns and rows are never reordered or cleared.
 
 - **Members**: line_user_id, name, role, first_seen, last_seen
 - **Channels**: id (Drive folder id), name, platforms, time, active, youtube / tiktok / instagram /
-  facebook (the connected account's *name*, never a token), updated, **color**
+  facebook (the connected account's *name*, never a token), updated, **color**, then (round 2)
+  **logo** (Drive file id of logo.png/jpg), **logo_v** (its version), **hold_at** / **hold_by**
+  ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode)
 - **Videos**: one row per episode folder: Drive ids, channel, series, episode, title, caption,
-  hashtags, ai, status, plan_date, plan_time, decided_by...
+  hashtags, ai, status, plan_date, plan_time, decided_by..., then (round 2) **md5**, **modified**,
+  **duration** (the video file as Drive sees it), **approved_sig** (what was approved),
+  **dup_ok** (a person allowed a duplicate file, per platform)
   Status is one of: `queued` → `proposed` → `approved` → `uploading` → `posted` / `partial` / `failed`;
   also `rejected` and `missing`.
 - **Uploads**: one row per video × platform: status (`sending`, `posted`, `failed`,
-  `unconfirmed`, `skipped`), url, remote id, privacy, error
-- **Kv**: team group, push counter, notices, account health, dismissed reminders, the scan and archive locks
+  `unconfirmed`, `skipped`, `held`), url, remote id, privacy (`draft` / `self_only` = an inbox
+  draft, `practice` = practice mode), error, then (round 2) **md5** (the file that was sent),
+  **published_at** / **published_by** (who tapped "It's public now", and when)
+- **Kv**: team group, push counter, notices, account health, dismissed reminders, the scan and
+  archive locks, and `stats:last` (time of the last Drive check, hourly run and AI answer)
 - **Log**: time, who, chat, action, detail, **level, channel, video, platform**
 - **LogArchive**: the same columns; rows older than about a year
 
@@ -304,12 +416,16 @@ saying which columns are missing, and tries again on every start.
 - `npm run validate-cards` checks every card against LINE's Flex rules offline, and asks
   LINE itself when `LINE_CHANNEL_ACCESS_TOKEN` is set (as it is in Cloud Shell).
 - `npm run preview` serves the web app with made-up channels on `http://localhost:8099/board`.
+- `npm run cards > cards.html` draws every sample card as a web page (close to LINE, not
+  exact); add `-- --assets http://localhost:8099` while the preview runs to see the marks.
 - `DRY_RUN=1` makes uploads pretend.
 
 ## Code map
 
 - `src/brand.js`: the system's name and logo, from `BOT_NAME` and `public/logo.svg`
 - `src/colors.js`: the channel palette and colour maths for cards
+- `src/states.js`: the status words, what each video/platform state is, the real post time, the approval fingerprint
+- `src/logos.js`: channel logos (square, padded PNG; served at `/assets/logos/`); `public/platforms/`: platform marks
 - `src/bot.js`: group handling, commands, buttons
 - `src/actions.js`: every action a person can take (approve, retry, settings...); LINE buttons and the web both call it
 - `src/scheduler.js`: hourly tick: Drive sync, 08:00 review + daily summary, uploads and reports, daily account check and log tidy
@@ -333,5 +449,7 @@ saying which columns are missing, and tries again on every start.
 ## Next ideas
 
 - TikTok audit, then direct posting; Instagram/Facebook AI-label field once confirmed
+- Not in round 2: a calendar with approve-ahead, analytics, assigning a reviewer, "request
+  changes", a Thai interface, Sheet backups, a downtime monitor
 - More platforms: Threads, Pinterest (see docs/platforms.md)
 - Per-platform captions in `post.txt` (e.g. `YouTube title:`), several episodes a day per channel by time slots

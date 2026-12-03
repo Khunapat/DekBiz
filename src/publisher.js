@@ -27,8 +27,19 @@
 //      carries the time of the try they checked ("instagram@<started>"). If another
 //      try happened since, nothing is forced. A platform this copy of the bot is still
 //      sending right now is never sent again, forced or not.
+//   8. A TikTok inbox draft counts as sent ("posted" with privacy "draft"): it is never
+//      sent again by Retry or "Post again". People see it as "Draft delivered".
+//   9. The same file (Drive md5) already sent to a platform for ANOTHER video is not
+//      sent there again: the platform is "held" (Needs checking) until a person says
+//      "Post anyway" (Videos.dup_ok).
+//  10. Nothing goes out on an old approval: right before the first platform the file
+//      and its post text are looked at in Drive once more; if they changed since the OK
+//      the video goes back to waiting for approval and nothing is sent.
+//  11. A channel on hold sends nothing (checked before every platform); a channel in
+//      practice mode sends nothing either and its results say "practice".
 
-import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote } from './library.js';
+import { sayChanges, isDraft, isPractice, audienceOf } from './states.js';
 import { tokenKey } from './tokens.js';
 import { explain } from './health.js';
 import { quietActivity } from './activity.js';
@@ -134,16 +145,50 @@ export class Publisher {
       this.library.claimedFrom?.delete(stamp);
       throw err;
     }
+    const was = this.library.claimedFrom?.get(stamp) || before?.status || 'approved';
     this.library.claimedFrom?.delete(stamp);
-    if (!claim.ok) return { busy: claim.why || 'not approved', video: claim.video };
+    if (!claim.ok) {
+      if (claim.why === 'changed') await this.say('warn', 'approval_reset', `"${title(claim.video || before || { id })}" was not posted: ${sayChanges(claim.changes || [])} changed after it was approved, so it went back to waiting for approval. Nothing was sent.`, this.about(claim.video || before || { id }, null, '', by));
+      return { busy: claim.why || 'not approved', video: claim.video };
+    }
     const v = claim.video;
     let ch = null;
     let wanted = [];
     const results = [];
     let lost = false;
     let broke = '';
+    /** Nothing was sent: the video goes back to what it was (only if this run still holds it). */
+    const giveBack = (patch = {}) => this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: was, updated: this.now().toISOString(), ...patch } : null)).catch(() => null);
     try {
       ch = await this.keep(() => this.library.channel(v.channel_id));
+      if (ch?.isHeld) {
+        await giveBack();
+        await this.say('warn', 'upload', `Did not post "${title(v)}": all uploads for ${ch.name} are on hold${ch.hold_by ? ` (${ch.hold_by})` : ''}. Nothing was sent; it goes out once the hold is released.`, this.about(v, ch, '', by));
+        return { busy: 'on hold', video: v };
+      }
+      // one last look at the file and its text in Drive before anything is sent: the first
+      // upload of an approval, and also Retry, Post again, Post anyway and Send for real (a
+      // file replaced in Drive under the same id must never go out unapproved)
+      if (v.approved_sig) {
+        const changes = await this.library.freshLook(v, ch, { content: was !== 'approved' }).catch(() => []);
+        if (changes.length && was !== 'approved') {
+          // already (partly) sent: it keeps its status and rows; the new file waits for "Approve the new file"
+          const back = await giveBack({ note: fileChangedNote() });
+          await this.say('warn', 'approval_reset', `"${title(v)}" was not sent again: its video file in Drive was replaced after ${v.decided_by || 'someone'} approved it. Nothing was sent; it stays as it was until someone approves the new file (or the approved file is put back).`, this.about(v, ch, '', by));
+          return { busy: 'changed', video: back?.video || v };
+        }
+        if (changes.length) {
+          const back = await this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.`, updated: this.now().toISOString() } : null)).catch(() => null);
+          await this.say('warn', 'approval_reset', `"${title(v)}" was not posted: ${sayChanges(changes)} changed in Drive after ${v.decided_by || 'someone'} approved it, so it went back to waiting for approval. Nothing was sent.`, this.about(v, ch, '', by));
+          return { busy: 'changed', video: back?.video || v };
+        }
+      }
+      // a row from before md5 was written down: take it from Drive now, so the duplicate
+      // check and its per-file lock below work on this very file
+      if (!v.md5 && v.video_file_id && this.library.md5OfFile) {
+        const m = await this.library.md5OfFile(v.video_file_id).catch(() => '');
+        if (m) v.md5 = m;
+      }
       wanted = (ch?.platformList || []).filter((p) => PLATFORMS.includes(p));
       for (const p of wanted) {
         const asked = force.map(String).find((f) => f === p || f.startsWith(`${p}@`));
@@ -213,7 +258,7 @@ export class Publisher {
     const platform = this.platforms[p];
     const name = PLATFORM_NAME[p];
     const started = this.now().toISOString();
-    const row = { video_id: v.id, platform: p, started, by };
+    const row = { video_id: v.id, platform: p, started, by, md5: v.md5 || '' };
     const about = this.about(v, ch, p, by);
     const k = `${v.id}:${p}`;
     /** The platform's row as it is in the Sheet now (null when it cannot be read). */
@@ -238,7 +283,7 @@ export class Publisher {
         if (!written) {
           const now = await rowNow();
           await Promise.resolve(this.activity.warn('upload', `The result of this try on ${name} for "${title(v)}" (${r.status}${r.url ? `: ${r.url}` : ''}) was not written over its row, because the row had already been answered meanwhile (it now says "${now?.status || 'unknown'}"${now?.error ? `, ${this.activity.clean(now.error, 80)}` : ''}). That answer is kept.`, about)).catch(() => {});
-          if (now?.status === 'posted') return { platform: p, started, ...r, status: 'posted', url: r.url || now.url || '', earlier: r.status !== 'posted' };
+          if (now?.status === 'posted') return { platform: p, started, ...r, status: 'posted', url: r.url || now.url || '', privacy: now.privacy || r.privacy || '', published_at: now.published_at || '', earlier: r.status !== 'posted' };
         }
       } catch (err) {
         this.unsaved.set(k, full);
@@ -253,10 +298,17 @@ export class Publisher {
     let wroteSending = false;
     let seen = null; // this platform's row as begin() last read it
     let changed = 0;
-    const begin = () => withLock(this.locks, `send:${v.id}`, async () => {
+    // The duplicate check below and the "sending" write are one step per FILE too (lock on
+    // its md5 and platform): two videos with the same file, started at the same moment,
+    // cannot both find "not sent yet". Always taken inside the video's own lock, so the two
+    // locks are always taken in the same order.
+    const begin = () => withLock(this.locks, `send:${v.id}`, () => (v.md5 ? withLock(this.locks, `md5:${p}:${v.md5}`, beginNow) : beginNow()));
+    const beginNow = async () => {
       if (!(await this.keep(() => this.library.holds(v)))) return { lost: true };
       let prev = (await this.keep(() => this.library.uploads(v.id, { fresh: true }))).find((u) => u.platform === p);
-      if (prev?.status === 'posted') return { result: { platform: p, status: 'posted', url: prev.url, note: prev.error || '', started: prev.started || '', earlier: true } };
+      // posted = done, never sent again. Except a practice result: nothing really left the
+      // bot then, so once practice mode is off a Retry may send it for real.
+      if (prev?.status === 'posted' && !isPractice(prev)) return { result: { platform: p, status: 'posted', url: prev.url, note: prev.error || '', started: prev.started || '', privacy: prev.privacy || '', published_at: prev.published_at || '', error: prev.error || '', earlier: true } };
       // A result this copy got but could not write down yet. It is the real answer for
       // its try, but only while the Sheet's row is still that try's and still waiting;
       // otherwise the row has moved on (a newer try, a person's answer) and it is dropped.
@@ -266,7 +318,7 @@ export class Publisher {
         if (ours && ['sending', 'unconfirmed'].includes(prev.status)) {
           await this.keep(() => this.library.recordKept(kept)).then(() => { if (this.unsaved.get(k) === kept) this.unsaved.delete(k); }, () => {});
           prev = { ...prev, ...kept };
-          if (kept.status === 'posted') return { result: { platform: p, status: 'posted', url: kept.url || '', note: kept.note || '', started: kept.started, earlier: true } };
+          if (kept.status === 'posted') return { result: { platform: p, status: 'posted', url: kept.url || '', note: kept.note || '', started: kept.started, privacy: kept.privacy || '', earlier: true } };
           // unconfirmed: a person's "Post again" for this very try still sends it (checked below);
           // failed or skipped: nothing left the bot then, so this try may go ahead
         } else {
@@ -288,6 +340,31 @@ export class Publisher {
           : `Did not send "${title(v)}" to ${name} again: an earlier try was cut off before ${name} answered, so it may already be posted there. Someone should look at the ${name} account, then choose "It is there" or "Post again".`, about);
         return { result: { platform: p, status: 'unconfirmed', url: '', started: prev.started || '', error: UNCONFIRMED, plain: UNCONFIRMED } };
       }
+      // the channel as it is now (read fresh from the Sheet, also after a hand edit there):
+      // a hold or practice mode switched on during the run counts. This is the only way
+      // to platform.upload(), so Post now, Retry, Post again and Post anyway all stop here.
+      // (no row found: fall back to the run's own copy, never to "not on hold, not practice")
+      const chNow = (await this.keep(() => this.library.channel(ch.id, { fresh: true }))) || ch;
+      if (chNow?.isHeld) {
+        await this.say('warn', 'upload', `Skipped ${name} for "${title(v)}": all uploads for ${ch.name} are on hold. Nothing was sent.`, about);
+        return { result: await save({ status: 'skipped', error: 'uploads are on hold for this channel', plain: `All uploads for ${ch.name} are on hold. Release the hold, then Retry.` }) };
+      }
+      if (chNow?.isPractice) {
+        await this.say('info', 'upload', `Practice: "${title(v)}" was NOT sent to ${name} (${ch.name} is in practice mode).`, about);
+        return { result: await save({ status: 'posted', url: '', privacy: 'practice', note: 'practice: nothing was sent', error: 'practice' }) };
+      }
+      if (!dupOk(v, p)) {
+        const dup = await this.keep(() => this.library.duplicateOf(v, p));
+        if (dup) {
+          const d = dup.video;
+          const at = new Date(dup.upload.finished || dup.upload.started || '');
+          let when = '';
+          try { when = Number.isNaN(at.getTime()) ? '' : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: this.cfg.timeZone || 'Asia/Bangkok' }); } catch { when = ''; }
+          const said = `The same video file was already sent to ${name} as "${d ? d.title || d.episode : dup.upload.video_id}"${d?.channel ? ` (${d.channel})` : ''}${when ? ` on ${when}` : ''}`;
+          await this.say('warn', 'duplicate_held', `Did not send "${title(v)}" to ${name}: ${said}. Someone should check, then tap "Post anyway" if it really should go out again.`, about);
+          return { result: await save({ status: 'held', error: `${said}.${dup.upload.url ? ` Earlier post: ${dup.upload.url}` : ''}`, plain: `${said}. Check it, then tap "Post anyway" if it should go out again.` }) };
+        }
+      }
       if (!platform?.configured()) {
         await this.say('warn', 'upload', `Skipped ${name} for "${title(v)}": the ${name} app keys are not set up on the server.`, about);
         return { result: await save({ status: 'skipped', error: `${name} app is not set up yet`, plain: `The ${name} app keys are not set up on the server yet.` }) };
@@ -305,11 +382,12 @@ export class Publisher {
       // Only over the row as it was just read: if a person's answer or another try
       // landed in between, nothing is sent and the row is read again.
       wroteSending = true;
-      const mine = await this.keep(() => this.library.startTry({ ...row, status: 'sending', url: '', remote_id: '', error: '', finished: '' }, prev));
+      // a new try starts clean: nothing of an earlier practice or draft result is carried over
+      const mine = await this.keep(() => this.library.startTry({ ...row, status: 'sending', url: '', remote_id: '', error: '', finished: '', privacy: '', published_at: '', published_by: '' }, prev));
       if (!mine) { wroteSending = false; return { again: true }; }
       this.sending.add(k);
       return { token };
-    });
+    };
 
     const tries = 1 + (this.cfg.care?.uploadRetries ?? 0);
     for (let n = 1; ; n++) {
@@ -366,7 +444,15 @@ export class Publisher {
         // The platform took the video. From here on nothing may turn this into a failure.
         // still "being sent" until the result is written (or kept): a "Post again" in between must not send again
         const done = await save({ status: 'posted', url: out?.url || '', remote_id: out?.remoteId || '', privacy: out?.privacy || '', error: out?.note || '', note: out?.note || '' });
-        await Promise.resolve(this.activity.info('upload', `Posted "${title(v)}" to ${name}${ch[p] ? ` (account ${ch[p]})` : ''}${n > 1 ? ` on try ${n}` : ''}.${out?.url ? ` Link: ${out.url}` : ''}${out?.note ? ` Note: ${out.note}.` : ''}`, about)).catch(() => {});
+        // said in the shared words: an inbox draft or a private post is not "posted" for the team
+        const acct = ch[p] ? ` (account ${ch[p]})` : '';
+        const tryN = n > 1 ? ` on try ${n}` : '';
+        const said = isDraft({ status: 'posted', privacy: out?.privacy || '' })
+          ? (['private', 'limited'].includes(audienceOf(out))
+            ? `Sent "${title(v)}" to ${name}${acct}${tryN}, but only ${audienceOf(out) === 'limited' ? 'friends or followers' : 'the account'} can see it: it is NOT public yet. Make it public in ${name}, then tap "It's public now".`
+            : `Delivered "${title(v)}" to the ${name} inbox as a draft${acct}${tryN}. It is NOT public yet: publish it in the ${name} app, then tap "It's public now".`)
+          : `Posted "${title(v)}" to ${name}${acct}${tryN}.`;
+        await Promise.resolve(this.activity.info('upload', `${said}${out?.url ? ` Link: ${out.url}` : ''}${out?.note ? ` Note: ${out.note}.` : ''}`, about)).catch(() => {});
         await Promise.resolve(this.care?.markFine(p, ch)).catch((err) => console.warn('account note not updated:', this.activity.clean(err?.message || err, 200)));
         return done;
       } finally {

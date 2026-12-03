@@ -25,13 +25,24 @@ export const SCHEMA = {
   // The <platform> columns show which account is connected (a name, never a token).
   // color: the channel's own colour on LINE cards and the web ("#2F6A9E").
   // New columns are always added at the END of a live Sheet's header (see Db.init).
-  Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated', 'color'],
+  // Added in round 2: logo / logo_v (the channel's logo file in Drive and a short
+  // fingerprint of it), hold_at / hold_by (all uploads on hold since, by whom),
+  // practice ("yes": nothing is really sent).
+  Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated', 'color',
+    'logo', 'logo_v', 'hold_at', 'hold_by', 'practice'],
   // One row per episode folder found in Drive.
+  // Added in round 2: md5 / modified / duration (the video file as Drive sees it),
+  // approved_sig (what an approval was for: a fingerprint, see src/states.js), dup_ok
+  // (platforms a person said may get the same file again).
   Videos: ['id', 'folder_id', 'video_file_id', 'thumb_file_id', 'text_file_id', 'channel_id', 'channel', 'series',
     'episode', 'sort', 'file_name', 'size', 'title', 'caption', 'hashtags', 'ai', 'status', 'plan_date', 'plan_time',
-    'proposed_at', 'decided_by', 'decided_at', 'note', 'found_at', 'updated'],
+    'proposed_at', 'decided_by', 'decided_at', 'note', 'found_at', 'updated',
+    'md5', 'modified', 'duration', 'approved_sig', 'dup_ok'],
   // One row per video x platform attempt result.
-  Uploads: ['video_id', 'platform', 'status', 'url', 'remote_id', 'privacy', 'error', 'started', 'finished', 'by'],
+  // Added in round 2: md5 (the file that was sent), published_at / published_by (a
+  // person said a draft is public now).
+  Uploads: ['video_id', 'platform', 'status', 'url', 'remote_id', 'privacy', 'error', 'started', 'finished', 'by',
+    'md5', 'published_at', 'published_by'],
   Kv: ['key', 'value', 'updated'],
   // The activity log: one readable row per event (src/activity.js writes it).
   // The first five columns are the original ones; the rest were appended later.

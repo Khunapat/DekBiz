@@ -24,7 +24,8 @@ const walk = (dir) => readdirSync(dir).flatMap((f) => { const p = join(dir, f); 
 
 // ---- name and logo -------------------------------------------------------------------
 test('the system name is a setting: no hardcoded name, and nothing of the design kit\'s brand', () => {
-  const files = ['src', 'board', 'public', 'scripts'].flatMap((d) => walk(join(ROOT, d)));
+  // text files only (the platform marks' PNGs are pictures)
+  const files = ['src', 'board', 'public', 'scripts'].flatMap((d) => walk(join(ROOT, d))).filter((f) => !/\.(png|jpe?g)$/i.test(f));
   for (const f of files) {
     const rel = relative(ROOT, f).replace(/\\/g, '/');
     const text = readFileSync(f, 'utf8');
@@ -81,7 +82,7 @@ test('each channel gets a colour in order, written to the Sheet once; a chosen c
   await w.library.ensureColors();
   assert.equal(await w.library.ensureColors(), 0, 'nothing left to fill in');
   const header = w.backend.tabs.Channels[0];
-  assert.equal(header.at(-1), 'color', 'the new column is the last one');
+  assert.deepEqual(header.slice(header.indexOf('updated')), ['updated', 'color', 'logo', 'logo_v', 'hold_at', 'hold_by', 'practice'], 'new columns only ever come after the old ones');
   const cat = await w.channel('Cat Facts');
   const r = await w.actions.updateChannel(cat.id, { color: '#3f7a22' }, 'Jai', 'web');
   assert.equal(r.ok, true);
@@ -175,7 +176,7 @@ test('activity: approvals, time changes, settings and connects are logged with w
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Kiak', tapData('approve', { v: door.id }));
+  await w.tap('Kiak', await w.approveTap(door.id));
   await w.actions.setTime(door.id, '2026-12-01', '15:00', 'Best', 'web');
   const ch = await w.channel('Night Tales');
   await w.actions.connected(ch.id, 'tiktok', { token: { refresh_token: 'never-in-the-log-000000' }, account: 'night.tales' }, 'Jai', 'web');
@@ -221,7 +222,7 @@ async function approvedAt13(w, title = 'The door') {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const v = await w.video(title);
-  await w.tap('Jai', tapData('approve', { v: v.id }));
+  await w.tap('Jai', await w.approveTap(v.id));
   w.setNow(at('13:00'));
   return v;
 }
@@ -307,13 +308,18 @@ test('never twice: "Post again" is the only way to re-send, and a crash in the m
   // a button from a card made before "Post again" carried the checked try: refused
   await w.tap('Jai', tapData('again', { v: door.id }));
   assert.equal(w.platforms.youtube.uploads.length, 0);
-  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}` }));
+  // the first tap only asks, naming the episode and the exact account
+  const ask = await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}` }));
+  assert.equal(w.platforms.youtube.uploads.length, 0, 'nothing is sent before the person confirms');
+  assert.match(flat(ask), /Post \\"The door\\" \(.*Night Tales\) again to the YouTube account/);
+  assert.ok(postbacks(ask).some((d) => d.startsWith('a=again') && d.includes('ok=1')), 'a "Yes, post again" button');
+  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}`, ok: '1' }));
   assert.equal(w.platforms.youtube.uploads.length, 1);
   assert.equal((await w.video('The door')).status, 'posted');
-  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}` }));
+  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}`, ok: '1' }));
   await w.tap('Jai', tapData('retry', { v: door.id }));
   assert.equal(w.platforms.youtube.uploads.length, 1, 'a posted video cannot be sent again');
-  assert.ok((await w.log()).some((r) => r.action === 'post_again' && r.who === 'Jai'));
+  assert.ok((await w.log()).some((r) => r.action === 'post_again' && r.who === 'Jai' && /Jai confirmed that the YouTube account/.test(r.detail)), 'who confirmed is recorded');
 });
 
 test('two workers at the same moment: only one uploads', async () => {
@@ -410,7 +416,7 @@ test('every card passes the offline Flex check, carries its channel colour and a
     assert.deepEqual(checkMessage(message), [], title);
     if (message.type === 'flex' && !/web app link/.test(title)) assert.match(JSON.stringify(message), /Open on the web/, `${title}: no web link`);
   }
-  const review = JSON.stringify(all.find((s) => s.title.startsWith('review card')).message);
+  const review = JSON.stringify(all.find((s) => s.title.startsWith('today card (08:00)')).message);
   assert.match(review, /"backgroundColor":"#0F766E"/, 'Night Tales band');
   assert.match(review, /"backgroundColor":"#C2410C"/, 'Cat Facts band');
   assert.match(review, /https:\/\/liff\.line\.me\/2000000000-sample\/video\/v1/);
@@ -541,7 +547,8 @@ test('web: everything a LINE button does can be done on a video page, and is log
     assert.equal((await act(door.id, { action: 'now' })).status, 409, 'not approved yet');
     assert.equal((await act(door.id, { action: 'nonsense' })).status, 400);
     assert.equal((await act('nope', { action: 'approve' })).status, 404);
-    assert.match((await act(door.id, { action: 'approve' })).text, /Jai approved it/);
+    assert.equal((await act(door.id, { action: 'approve' })).status, 409, 'Round 2: an approve must say which version the page showed');
+    assert.match((await act(door.id, { action: 'approve', seen: d.video.seen })).text, /Jai approved it/);
     assert.equal((await act(door.id, { action: 'undo' })).ok, true);
     assert.equal((await w.video('The door')).status, 'proposed');
     assert.equal((await act(door.id, { action: 'reject' })).ok, true);
@@ -553,7 +560,8 @@ test('web: everything a LINE button does can be done on a video page, and is log
     const swapped = await act(door.id, { action: 'swap', other: key.id });
     assert.equal(swapped.id, key.id, 'the page moves to the video that took the slot');
     assert.equal((await w.video('The door')).status, 'queued');
-    await act(key.id, { action: 'approve' });
+    const kd = await (await t.get(`/api/board/video/${key.id}`)).json();
+    await act(key.id, { action: 'approve', seen: kd.video.seen });
     const now = await act(key.id, { action: 'now' });
     assert.equal(now.started, true);
     await new Promise((r) => setTimeout(r, 30));

@@ -51,11 +51,13 @@ test('today card: approve, change time, swap and pick, reject and undo, all by t
   await w.library.planToday();
   let r = await w.say('Best', 'today');
   const door = await w.video('The door');
-  assert.ok(postbacks(r).includes(tapData('approve', { v: door.id })));
+  // Approve carries the version shown on the card (Round 2)
+  const approveData = postbacks(r).find((d) => d.startsWith(`${tapData('approve', { v: door.id })}&s=`));
+  assert.ok(approveData, postbacks(r).join('\n'));
   assert.match(flat(r), /The door/);
   assert.match(flat(r), /media\/thumb\//, 'preview image link');
 
-  r = await w.tap('Kiak', tapData('approve', { v: door.id }));
+  r = await w.tap('Kiak', approveData);
   assert.match(flat(r), /Kiak approved it\. Posting today at 13:00 to YouTube, TikTok/);
   r = await w.tap('Kiak', tapData('time', { v: door.id }), { datetime: '2026-12-01T17:30' });
   assert.match(flat(r), /moved it to today at 18:00/);
@@ -76,17 +78,18 @@ test('today card: approve, change time, swap and pick, reject and undo, all by t
   assert.equal(w.client.pushes.length, 0, 'replies only, no pushes');
 });
 
-test('channels card: tap a platform to switch it on/off; post time; pause', async () => {
+test('channels card: a summary with "Manage on the web"; buttons on older cards still work', async () => {
   const w = await makeWorld();
   const ch = await w.channel('Cat Facts');
   let r = await w.say('Jai', 'channels');
-  assert.ok(postbacks(r).includes(tapData('plat', { c: ch.id, p: 'tiktok' })));
+  assert.ok(!postbacks(r).some((d) => /^a=(plat|ctime|active)/.test(d)), 'no switches, pause or time controls on the card');
+  assert.match(flat(r), /Manage on the web/);
   await w.tap('Jai', tapData('plat', { c: ch.id, p: 'tiktok' }));
   await w.tap('Jai', tapData('plat', { c: ch.id, p: 'youtube' }));
   assert.equal((await w.channel('Cat Facts')).platforms, 'youtube, tiktok');
   r = await w.tap('Jai', tapData('plat', { c: ch.id, p: 'tiktok' }));
   assert.equal((await w.channel('Cat Facts')).platforms, 'youtube');
-  assert.match(flat(r), /connect\/youtube\//, 'connect link for the unconnected platform');
+  assert.match(flat(r), /Manage on the web/, 'the reply is the new summary card');
   await w.tap('Jai', tapData('ctime', { c: ch.id }), { time: '19:10' });
   assert.equal((await w.channel('Cat Facts')).time, '20:00');
   await w.tap('Jai', tapData('active', { c: ch.id }));

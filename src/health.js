@@ -6,7 +6,8 @@
 
 import { PLATFORMS, PLATFORM_NAME } from './library.js';
 import { tokenKey } from './tokens.js';
-import { addDays } from './dates.js';
+import { addDays, formatDay } from './dates.js';
+import { videoState, isDraft, isPublished, nothingSent } from './states.js';
 
 const DAY = 86400_000;
 
@@ -58,6 +59,12 @@ export function accountHealth({ token, record = null, now = Date.now(), warnDays
 }
 
 export const healthKey = (platform, channelId) => `acct:${platform}:${channelId}`;
+/** Kv key: { scan, tick, ai } the times of the last good Drive check, hourly run and AI answer (status card). */
+export const LAST_KEY = 'stats:last';
+/** Write down that something just worked (never throws: it is only for the status card). */
+export async function noteLast(db, what, at = new Date()) {
+  await db.kvUpdate(LAST_KEY, (m) => ({ ...(m || {}), [what]: at.toISOString() }), {}).catch(() => {});
+}
 /** Kv key: { <video id>: time a person dismissed the reminder about that failed video }. */
 export const DISMISSED = 'attention:dismissed';
 
@@ -124,10 +131,13 @@ export class Care {
 
   /**
    * Everything that needs a person, most serious first:
-   *   [{ key, level, channel, channelId, platform, text }]
+   *   [{ key, level, channel, channelId, platform, videoId?, kind?, text }]
+   * kind: 'hold', 'checking', 'failed', 'draft' (the rest are account and queue notes).
    */
   async attention() {
-    const [channels, videos] = await Promise.all([this.library.channels(), this.library.videos()]);
+    const [channels, videos, allUps] = await Promise.all([this.library.channels(), this.library.videos(), this.library.uploads().catch(() => [])]);
+    const upsOf = new Map();
+    for (const u of allUps) upsOf.set(u.video_id, [...(upsOf.get(u.video_id) || []), u]);
     const items = [];
     const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
     const nowMs = this.now().getTime();
@@ -137,13 +147,60 @@ export class Care {
     // reminder comes back only after a failure newer than the dismissal.
     const lastBad = new Map();
     if (Object.keys(dismissed).length) {
-      for (const u of await this.library.uploads().catch(() => [])) {
+      for (const u of allUps) {
         if (!['failed', 'unconfirmed', 'sending'].includes(u.status)) continue;
         const t = Date.parse(u.finished || u.started || '') || 0;
         if (t > (lastBad.get(u.video_id) || 0)) lastBad.set(u.video_id, t);
       }
     }
+    const today = this.library.clock().day;
     for (const ch of channels) {
+      if (ch.isHeld) {
+        const since = ch.hold_at ? formatDay(this.library.dayOf(ch.hold_at), today) : '';
+        items.push({ key: `hold:${ch.id}`, kind: 'hold', quiet: true, level: 'error', channel: ch.name, channelId: ch.id, platform: '', text: `${ch.name}: ALL uploads are on hold${since ? ` since ${since.toLowerCase() === 'today' ? 'today' : since}` : ''}${ch.hold_by ? ` (${ch.hold_by})` : ''}. Nothing is sent until someone releases it.` });
+      }
+      // what a person still has to do about videos that went out: drafts to publish, tries to check
+      for (const v of videos.filter((x) => x.channel_id === ch.id && ['posted', 'partial', 'failed'].includes(x.status))) {
+        const st = videoState(v, upsOf.get(v.id) || [], { platforms: ch.platformList, accounts: ch });
+        for (const l of st.lines.filter((x) => x.key === 'draft')) {
+          // listed for FAILED_ALERT_DAYS after it was delivered, and not after someone tapped
+          // "Stop reminding" (it stays a draft; it is never called public)
+          const at = Date.parse(l.at || '') || 0;
+          if (at && nowMs - at > keepMs) continue;
+          // its own dismissal (key "<video>:draft"): stopping a failure reminder never hides a draft
+          const off = dismissed[`${v.id}:draft`];
+          if (off && Date.parse(off) >= at) continue;
+          items.push({ key: `draft:${v.id}:${l.platform}`, kind: 'draft', quiet: true, level: 'warning', channel: ch.name, channelId: ch.id, videoId: v.id, platform: l.platform, text: `${ch.name}: "${v.title || v.episode}": ${l.label}. ${l.todo}` });
+        }
+        if (v.status === 'posted' && st.lines.some((x) => x.key === 'checking')) {
+          items.push({ key: `check:${v.id}`, kind: 'checking', quiet: true, level: 'warning', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text: `${ch.name}: "${v.title || v.episode}" needs checking on ${st.lines.filter((x) => x.key === 'checking').map((x) => PLATFORM_NAME[x.platform]).join(', ')}.` });
+        }
+      }
+      // A video that did not post everywhere is listed for a while (FAILED_ALERT_DAYS, default 14),
+      // not for ever, and not after someone dismissed it (until it fails again). Also for a
+      // channel whose new planning is paused: what already went out still needs a person.
+      for (const v of videos.filter((x) => x.channel_id === ch.id && ['partial', 'failed'].includes(x.status))) {
+        const at = Date.parse(v.updated || '') || 0;
+        if (nowMs - at > keepMs) continue;
+        if (dismissed[v.id] && Date.parse(dismissed[v.id]) >= (lastBad.get(v.id) || at)) continue;
+        const st = videoState(v, upsOf.get(v.id) || [], { platforms: ch.platformList, accounts: ch });
+        const check = st.lines.filter((x) => x.key === 'checking').map((x) => PLATFORM_NAME[x.platform]);
+        const failed = st.lines.filter((x) => ['failed', 'skipped'].includes(x.key)).map((x) => PLATFORM_NAME[x.platform]);
+        if (!check.length && !failed.length) continue; // only drafts or practice left: said above
+        const text = check.length
+          ? `${ch.name}: "${v.title || v.episode}" needs checking on ${check.join(', ')}${failed.length ? ` and failed on ${failed.join(', ')}` : ''}. Open it.`
+          : `${ch.name}: "${v.title || v.episode}" failed on ${failed.join(', ')}. Open it to retry.`;
+        // `quiet`: shown everywhere, but never a reason for a LINE push of its own. Only what
+        // made a push before this round still does (a paused channel's videos did not).
+        // what Round 2 brought (a copy held for checking, a platform skipped because of a hold)
+        // is never a reason for a push either: only real failures and unclear tries are
+        const rowOf = new Map((upsOf.get(v.id) || []).map((u) => [u.platform, u]));
+        const calm = st.lines.filter((x) => ['checking', 'failed', 'skipped'].includes(x.key)).every((x) => {
+          const u = rowOf.get(x.platform);
+          return u?.status === 'held' || (u?.status === 'skipped' && /on hold/i.test(String(u.error || '')));
+        });
+        items.push({ key: `failed:${v.id}`, kind: check.length ? 'checking' : 'failed', ...(ch.isActive && !calm ? {} : { quiet: true }), level: 'error', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text });
+      }
       if (!ch.isActive) continue;
       if (!ch.platformList.length) {
         items.push({ key: `noplat:${ch.id}`, level: 'warning', channel: ch.name, channelId: ch.id, platform: '', text: `${ch.name} has no platforms switched on, so nothing can be posted.` });
@@ -164,14 +221,6 @@ export class Care {
           text: waiting ? `${ch.name} has only ${waiting} video${waiting === 1 ? '' : 's'} left in Drive (about ${days} day${days === 1 ? '' : 's'}).` : `${ch.name} has no videos left in Drive.`,
         });
       }
-      // A video that did not post everywhere is listed for a while (FAILED_ALERT_DAYS, default 14),
-      // not for ever, and not after someone dismissed it (until it fails again).
-      for (const v of videos.filter((x) => x.channel_id === ch.id && ['partial', 'failed'].includes(x.status))) {
-        const at = Date.parse(v.updated || '') || 0;
-        if (nowMs - at > keepMs) continue;
-        if (dismissed[v.id] && Date.parse(dismissed[v.id]) >= (lastBad.get(v.id) || at)) continue;
-        items.push({ key: `failed:${v.id}`, level: 'error', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text: `${ch.name}: "${v.title || v.episode}" did not post everywhere. Open it to retry.` });
-      }
     }
     const rank = { error: 0, warning: 1, info: 2 };
     return items.sort((a, b) => rank[a.level] - rank[b.level]);
@@ -186,11 +235,17 @@ export class Care {
     const rows = channels.map((ch) => {
       const mine = videos.filter((v) => v.channel_id === ch.id);
       const ids = new Set(mine.map((v) => v.id));
-      const ups = uploads.filter((u) => ids.has(u.video_id) && dayOf(u.finished) === yesterday);
+      const all = uploads.filter((u) => ids.has(u.video_id));
+      const ups = all.filter((u) => dayOf(u.finished) === yesterday);
       return {
-        id: ch.id, name: ch.name, color: ch.color, active: ch.isActive, time: ch.time,
-        posted: ups.filter((u) => u.status === 'posted').length,
-        failed: ups.filter((u) => ['failed', 'unconfirmed'].includes(u.status)).length,
+        id: ch.id, name: ch.name, color: ch.color, active: ch.isActive, time: ch.time, hold: ch.isHeld, practice: ch.isPractice,
+        // "published" counts only what is really public: what went out public yesterday, plus
+        // drafts a person made public yesterday. A draft waiting in the TikTok inbox is not.
+        posted: all.filter((u) => isPublished(u) && (u.published_at ? dayOf(u.published_at) === yesterday : dayOf(u.finished) === yesterday)).length,
+        // every draft still to finish, however old (the same list as "@<name> drafts")
+        drafts: all.filter(isDraft).length,
+        practiced: ups.filter(nothingSent).length,
+        failed: ups.filter((u) => ['failed', 'unconfirmed', 'held'].includes(u.status)).length,
         today: mine.filter((v) => v.plan_date === day && ['proposed', 'approved', 'uploading'].includes(v.status)).length,
         waiting: mine.filter((v) => v.status === 'queued').length,
       };

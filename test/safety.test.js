@@ -20,7 +20,7 @@ async function approved(w) {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   return door;
 }
@@ -373,7 +373,7 @@ test('11: error text is cleaned before Cloud Logging and the Sheet; a view-only 
     const text = JSON.stringify(d);
     assert.doesNotMatch(text, /youtube-acct|tiktok-acct/, 'no account names');
     assert.doesNotMatch(text, /refused|access_token|SECRETVALUE/, 'no error text');
-    assert.deepEqual(d.uploads.map((u) => Object.keys(u).sort()), [['platform', 'status', 'url', 'video_id'], ['platform', 'status', 'url', 'video_id']]);
+    assert.deepEqual(d.uploads.map((u) => Object.keys(u).sort()), [['platform', 'state', 'status', 'url', 'video_id'], ['platform', 'state', 'status', 'url', 'video_id']], 'only the state word is added: no account, error or person');
     assert.equal(d.video.decided_by, '');
   } finally { t.close(); }
 });

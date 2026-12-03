@@ -6,7 +6,8 @@
 //   /connect/:p/:c     start connecting a platform account to a channel (signed link)
 //   /oauth/:p          where the platform sends the person back; tokens go to Secret Manager
 //   /privacy, /terms   public pages the platform apps ask for
-//   /assets/*          the logo (public/)
+//   /assets/logos/:key.png  a channel's logo (logo.png at the top of its Drive folder), resized
+//   /assets/*          the app logo and the platform marks (public/)
 // Nothing else here is open without a valid, unexpired signature or OAuth state.
 
 import express from 'express';
@@ -15,6 +16,7 @@ import { PLATFORMS, PLATFORM_NAME } from './library.js';
 import { makeBrand, PUBLIC_DIR } from './brand.js';
 import { Actions } from './actions.js';
 import { quietActivity } from './activity.js';
+import { logoHandler } from './logos.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -68,6 +70,8 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
   const page = (title, body, o) => simplePage(B, title, body, o);
   const again = `Start again from LINE (${esc(B.cmd('connect'))}) or from the channel's page in the web app.`;
 
+  // a broken or missing channel logo is a 404 (the cards and the web show the first letter instead)
+  r.get('/assets/logos/:key.png', logoHandler({ library, drive }));
   r.use('/assets', express.static(PUBLIC_DIR, { maxAge: '1h', index: false, fallthrough: true }));
   // The front door: a public page that says what this is and links on (the platform apps list it as the home page).
   r.get('/', (_req, res) => res.send(page('Home', `<h1>${esc(B.name)}</h1>

@@ -14,7 +14,7 @@ test('08:00: one review card to the group (one push = 3 people), only once a day
   assert.equal(out.review.sent, true);
   assert.equal(w.client.pushes.length, 1);
   assert.equal(w.client.pushes[0].to, 'Cteam');
-  assert.match(flat(w.client.pushes[0].messages), /2 videos to post today/);
+  assert.match(flat(w.client.pushes[0].messages), /Approve or reject 2 videos/);
   assert.equal(await w.db.kvGet('push:2026-12'), 3, 'a group push costs one per member');
   await w.scheduler.tick();
   assert.equal(w.client.pushes.length, 1, 'no second card');
@@ -34,7 +34,7 @@ test('approved video uploads at its time to every platform, then one report with
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Kiak', tapData('approve', { v: door.id }));
+  await w.tap('Kiak', await w.approveTap(door.id));
   w.setNow(at('12:00'));
   await w.scheduler.tick();
   assert.equal(w.platforms.youtube.uploads.length, 0, 'not before 13:00');
@@ -47,7 +47,8 @@ test('approved video uploads at its time to every platform, then one report with
   }
   assert.equal((await w.video('The door')).status, 'posted');
   const report = w.client.pushes.at(-1);
-  assert.match(flat(report.messages), /Upload report: 1\/1 posted everywhere/);
+  assert.match(flat(report.messages), /Upload report: 1 published/);
+  assert.doesNotMatch(flat(report.messages), /Draft delivered/, 'a direct post is not a draft');
   assert.match(flat(report.messages), /https:\/\/youtube\.example\//);
   // the unapproved Cat Facts video was not uploaded
   assert.equal((await w.video('Ep 1')).status, 'proposed');
@@ -62,7 +63,7 @@ test('a platform failing does not stop the others; Retry only re-sends the faile
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   await w.scheduler.tick();
   assert.equal((await w.video('The door')).status, 'partial');
@@ -82,7 +83,7 @@ test('not connected platforms are skipped and reported, never guessed', async ()
   await w.tokens.set(`youtube:${ch.id}`, { refresh_token: 'x' });
   w.setNow(at('08:00'));
   await w.scheduler.tick();
-  await w.tap('Jai', tapData('approve', { v: (await w.video('The door')).id }));
+  await w.tap('Jai', await w.approveTap((await w.video('The door')).id));
   w.setNow(at('13:00'));
   await w.scheduler.tick();
   assert.equal((await w.video('The door')).status, 'partial');
@@ -97,7 +98,7 @@ test('Post now uploads right away (approved only)', async () => {
   const ep = await w.video('Ep 1');
   let r = await w.tap('Best', tapData('now', { v: ep.id }));
   assert.match(flat(r), /Waiting|status: proposed|Can't/);
-  await w.tap('Best', tapData('approve', { v: ep.id }));
+  await w.tap('Best', await w.approveTap(ep.id));
   w.setNow(at('09:15'));
   await w.tap('Best', tapData('now', { v: ep.id }));
   assert.deepEqual(w.ran, [ep.id]);
@@ -109,7 +110,7 @@ test('REPORT_MODE=failures: no push when everything worked', async () => {
   await w.connect('Cat Facts', ['youtube']);
   w.setNow(at('08:00'));
   await w.scheduler.tick();
-  await w.tap('Jai', tapData('approve', { v: (await w.video('Ep 1')).id }));
+  await w.tap('Jai', await w.approveTap((await w.video('Ep 1')).id));
   const before = w.client.pushes.length;
   w.setNow(at('13:00'));
   await w.scheduler.tick();

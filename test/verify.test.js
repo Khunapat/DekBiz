@@ -22,7 +22,7 @@ async function approved(w) {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   w.library.sync = async () => ({ skipped: 'test' });
   return door;
@@ -59,7 +59,7 @@ test('an old cut-off run that hits a Sheet error never marks a running video fai
   openA();
   await runA;
   assert.equal((await sheetVideo(w, door.id)).status, 'uploading', 'still run B\'s');
-  const again = await w.actions.retry(door.id, 'Kiak', 'LINE', { again: true, checked: (await w.library.uploads(door.id, { fresh: true })).map((u) => `${u.platform}@${u.started}`).join(',') });
+  const again = await w.actions.retry(door.id, 'Kiak', 'LINE', { again: true, checked: (await w.library.uploads(door.id, { fresh: true })).map((u) => `${u.platform}@${u.started}`).join(','), confirmed: true });
   assert.equal(again.ok, false, 'Post again is refused while run B is uploading');
   openB();
   await runB;
@@ -188,7 +188,7 @@ test('Post again never re-sends a platform this copy is still sending', async ()
   await w.tap('Jai', tapData('retry', { v: door.id })); // run 2: TikTok unconfirmed, Facebook posts
   assert.ok(['sending', 'unconfirmed'].includes((await row(w, door.id, 'tiktok')).status));
   const tk = await row(w, door.id, 'tiktok');
-  await w.tap('Kiak', tapData('again', { v: door.id, t: `tiktok@${tk.started}` })); // run 3: forced, but TikTok is still on its way
+  await w.tap('Kiak', tapData('again', { v: door.id, t: `tiktok@${tk.started}`, ok: '1' })); // run 3: forced, but TikTok is still on its way
   open();
   await run1;
   assert.equal(w.platforms.tiktok.uploads.length, 1, 'TikTok got the video once');
@@ -238,7 +238,7 @@ test('a Drive scan never moves the stamp of a video that started uploading meanw
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   const stale = await w.db.all('Videos', { fresh: true }); // what the scan read before the claim
   const claim = await w.library.claim(door.id);
   assert.equal(claim.ok, true);
@@ -467,10 +467,10 @@ test('Post again from a card older than the last try asks to check again; it sen
   await w.scheduler.tick();
   const t1 = await row(w, door.id, 'tiktok');
   w.setNow(at('13:20'));
-  await w.tap('Kiak', tapData('again', { v: door.id, t: `tiktok@${t1.started}` })); // try 2, also unclear
+  await w.tap('Kiak', tapData('again', { v: door.id, t: `tiktok@${t1.started}`, ok: '1' })); // try 2, also unclear
   assert.equal(sends, 2);
   w.setNow(at('13:40'));
-  const r = await w.actions.retry(door.id, 'Jai', 'LINE', { again: true, checked: `tiktok@${t1.started}` }); // the same old card
+  const r = await w.actions.retry(door.id, 'Jai', 'LINE', { again: true, checked: `tiktok@${t1.started}`, confirmed: true }); // the same old card
   assert.equal(r.ok, false);
   assert.match(r.text, /another try was made after the one you checked/);
   assert.equal(sends, 2);
@@ -491,7 +491,7 @@ test('a kept "unconfirmed" result does not swallow the first Post again', async 
   assert.equal(t1.status, 'sending', 'the unclear result is only in memory');
   refuse = false;
   clear = true;
-  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}` }));
+  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}`, ok: '1' }));
   assert.equal(sends, 2, 'sent on the first tap');
   assert.equal((await row(w, door.id, 'tiktok')).status, 'posted');
 });
@@ -590,7 +590,7 @@ test('"It is there" landing just before a Post again run starts its try: nothing
   const real = w.library.startTry.bind(w.library);
   w.library.startTry = async (r, prev) => { if (r.platform === 'tiktok' && !sends) await w.library.confirmTry(t1, 'Kiak'); return real(r, prev); };
   w.setNow(at('13:20'));
-  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}` }));
+  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}`, ok: '1' }));
   assert.equal(sends, 0, 'the person had just said it is there');
   assert.equal((await row(w, door.id, 'tiktok')).status, 'posted');
   assert.match((await row(w, door.id, 'tiktok')).error, /confirmed by Kiak/);
@@ -656,9 +656,9 @@ test('Post again after someone already said "It is there" explains that, and poi
   await w.scheduler.tick();
   const t1 = await row(w, door.id, 'tiktok');
   await w.actions.confirmPosted(door.id, 'Kiak', 'LINE');
-  const r = await w.actions.retry(door.id, 'Jai', 'LINE', { again: true, checked: `tiktok@${t1.started}` });
+  const r = await w.actions.retry(door.id, 'Jai', 'LINE', { again: true, checked: `tiktok@${t1.started}`, confirmed: true });
   assert.equal(r.ok, false);
-  assert.match(r.text, /TikTok is already marked as posted/);
+  assert.match(r.text, /TikTok is already marked as done/);
   assert.match(r.text, /"Retry" sends it to YouTube/);
   assert.doesNotMatch(r.text, /another try/);
 });
@@ -858,7 +858,7 @@ test('a "skipped" result never overwrites an "It is there" said at the same mome
   const real = w.publisher.tokens.get.bind(w.publisher.tokens);
   w.publisher.tokens.get = async (key) => { if (key.startsWith('tiktok:')) { await w.library.confirmTry(t1, 'Kiak'); return null; } return real(key); };
   w.setNow(at('13:20'));
-  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}` })); // account looks disconnected
+  await w.tap('Jai', tapData('again', { v: door.id, t: `tiktok@${t1.started}`, ok: '1' })); // account looks disconnected
   const now = await row(w, door.id, 'tiktok');
   assert.equal(now.status, 'posted', "Kiak's answer stays");
   assert.match(now.error, /confirmed by Kiak/);
@@ -906,7 +906,7 @@ test('the hourly status re-check writes one log row per video it moves', async (
   assert.equal((await sheetVideo(w, door.id)).status, 'posted');
   const rows = (await w.log()).filter((r) => r.action === 'status_fixed');
   assert.equal(rows.length, 1);
-  assert.match(rows[0].detail, /was marked as posted on some platforms only.*now marked as posted/);
+  assert.match(rows[0].detail, /was marked as done on some platforms only.*now marked as done on every platform/);
 });
 
 test('the hourly status re-check never moves a video down, and never writes over a run that started meanwhile', async () => {

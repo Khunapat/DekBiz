@@ -18,9 +18,9 @@
   --todo:#8E9A8B;--blocked:#C8462F;--done:#2F8F3A;--warn:#B7791F;--blocked-soft:#F8E4DE;--warn-soft:#FBF0D9;--done-soft:#E2F0DF;
   --stripe:rgba(31,42,29,.09);--r:16px;--shadow:0 1px 2px rgba(31,42,29,.05),0 4px 14px rgba(31,42,29,.04);
   --font:"Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:light}
-:root[data-ui="dark"]{--bg:#10140F;--panel:#181D17;--panel-2:#20261F;--ink:#ECEFE6;--muted:#A3AD9F;--line:#2C342B;
+:root[data-ui="dark"]{--bg:#10140F;--panel:#181D17;--panel-2:#20261F;--ink:#ECEFE6;--muted:#BCC5B7;--line:#3A4438;
   --accent:#ECEFE6;--accent-soft:#2A3128;--on-accent:#10140F;--hero-a:#2E372C;--hero-b:#222A20;--on-hero:#FDFCF4;
-  --todo:#71836E;--blocked:#F07A60;--done:#7BD08A;--warn:#E8B14A;--blocked-soft:#3A201B;--warn-soft:#382D15;--done-soft:#1A3322;
+  --todo:#9AA896;--blocked:#F07A60;--done:#7BD08A;--warn:#E8B14A;--blocked-soft:#3A201B;--warn-soft:#382D15;--done-soft:#1A3322;
   --stripe:rgba(232,242,228,.10);--shadow:none;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -55,6 +55,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .nav .sep{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);padding:16px 12px 6px}
 .nav .dot{width:18px;display:grid;place-items:center;flex:none}
 .nav .dot i{width:11px;height:11px;border-radius:50%;background:var(--c)}
+.nav .dot .clogo{width:20px;height:20px}
 .side-foot{margin-top:auto;font-size:12px;color:var(--muted);padding:0 12px}
 .main{min-width:0;display:flex;flex-direction:column}
 .topbar{display:flex;align-items:center;gap:12px;padding:16px 28px}
@@ -90,6 +91,7 @@ a.icon-btn{text-decoration:none}
 .btn.danger{color:var(--blocked);border-color:color-mix(in srgb,var(--blocked) 55%,var(--line));background:transparent}
 .btn.sm{padding:6px 12px;font-size:13px}
 .btn[disabled]{opacity:.5;cursor:default}
+:root[data-ui="dark"] .btn[disabled],:root[data-ui="dark"] .icon-btn[disabled]{opacity:.7;border-style:dashed}
 
 /* cards */
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;display:grid;gap:14px;box-shadow:var(--shadow);min-width:0;align-content:start}
@@ -125,8 +127,30 @@ a.kpi:hover{transform:translateY(-3px)}
 .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel-2);white-space:nowrap}
 .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 
+/* platform marks (always next to the platform's name) and channel logos */
+.pname{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pm{width:16px;height:16px;flex:none;display:block}
+:root[data-ui="dark"] .pm{background:#fff;border-radius:4px;padding:1.5px;width:18px;height:18px}
+.clogo{width:28px;height:28px;border-radius:50%;flex:none;display:inline-grid;place-items:center;object-fit:contain;background:#fff;padding:3px;border:1px solid color-mix(in srgb,var(--on-c,#000) 25%,transparent)}
+.clogo.cinit{background:var(--c);color:var(--on-c);font-size:13px;font-weight:800;padding:0;border-color:color-mix(in srgb,var(--on-c) 40%,transparent)}
+.clogo.sm{width:20px;height:20px;font-size:10.5px;padding:2px}
+.clogo.lg{width:52px;height:52px;font-size:22px;padding:5px}
+.thumb{width:34px;height:34px;border-radius:10px;object-fit:cover;background:var(--panel-2);border:1px solid var(--line)}
+.loud{background:var(--blocked);color:#fff;border-radius:12px;padding:12px 16px;font-weight:700;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;text-decoration:none}
+:root[data-ui="dark"] .loud{color:#10140F}
+.loud span{font-weight:500;opacity:.95}
+.flab{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);font-weight:600}
+.acount{font-size:12.5px;color:var(--muted)}
+details.pset{border-radius:12px;background:var(--panel-2);border:1px solid var(--line)}
+details.pset>summary{list-style:none;cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;font-size:14px;font-weight:700;min-height:44px}
+details.pset>summary::-webkit-details-marker{display:none}
+details.pset>summary::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .2s ease}
+details.pset[open]>summary::after{transform:rotate(-135deg)}
+details.pset .set{background:none;border:0;padding:0 12px 12px}
+.jump{display:none}
+
 /* notes */
-.note{border:1px solid var(--line);background:var(--accent-soft);border-radius:12px;padding:10px 14px;font-size:13.5px}
+.note{border:1px solid var(--line);background:var(--accent-soft);border-radius:12px;padding:10px 14px;font-size:13.5px;overflow-wrap:anywhere}
 .note.warn{background:var(--warn-soft)}
 .note.bad{background:var(--blocked-soft)}
 
@@ -267,6 +291,7 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
   .seg a{display:inline-flex;align-items:center}
   input,select,textarea{font-size:16px !important}
   .vgrid{grid-template-columns:minmax(0,1fr)}
+  .jump{display:inline-flex}
   .player{position:static;max-width:300px;justify-self:center;width:100%}
   .player video,.player .nov{max-height:52vh}
   .overlay{padding:10px}
@@ -288,7 +313,8 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
   .card{padding:16px 14px}
   .cband{margin:-16px -14px 0;padding:10px 14px}
   .ch-grid{grid-template-columns:minmax(0,1fr)}
-  .nav a:not(.on):not(.ch) span.t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .nav a{gap:6px;padding:8px 10px;font-size:13.5px}
+  .nav a .ic{width:16px;height:16px}
   .nav .badge{display:none}
   .fields{grid-template-columns:minmax(0,1fr)}
   .li{grid-template-columns:34px minmax(0,1fr)}
@@ -375,7 +401,7 @@ async function api(path, body) {
     ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }
     : { credentials: 'same-origin' });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: r.status, data });
   return data;
 }
 let toastTimer = 0;
@@ -401,11 +427,27 @@ function fmtTime(iso, withDay = true) {
   try { return d.toLocaleString('en-GB', withDay ? { day: 'numeric', month: 'short', ...o } : o); } catch { return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
 }
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
-const VSTATUS = { queued: ['In the queue', 'todo'], proposed: ['Waiting for OK', 'warn'], approved: ['Approved', 'doing'], uploading: ['Posting now…', 'doing'], posted: ['Posted', 'done'], partial: ['Partly posted', 'warn'], failed: ['Not posted', 'blocked'], rejected: ['Rejected', 'todo'], missing: ['Gone from Drive', 'todo'] };
-const USTATUS = { posted: ['Posted', 'done'], failed: ['Failed', 'blocked'], skipped: ['Skipped', 'todo'], unconfirmed: ['Check the account', 'warn'], sending: ['Sending…', 'doing'] };
+// The shared words (src/states.js) come from the server on every video as v.state:
+// { key, label, tone, lines: [one per platform], todo }. A draft is never green.
+const TONE = { ok: 'done', warn: 'warn', bad: 'blocked', ink: 'doing', plain: 'todo' };
+const VSTATUS = { queued: ['In the queue', 'todo'], proposed: ['Waiting for approval', 'warn'], approved: ['Scheduled', 'doing'], uploading: ['Uploading', 'doing'], posted: ['Published', 'done'], partial: ['Needs checking', 'warn'], failed: ['Failed', 'blocked'], rejected: ['Skipped', 'todo'], missing: ['Gone from Drive', 'todo'] };
+const stag = (st) => (st ? `<span class="tag ${TONE[st.tone] || 'todo'}">${esc(st.label)}</span>` : '');
+/** A platform's mark next to its name; the picture carries the accessible name once. */
+const pname = (p) => `<span class="pname"><img class="pm" src="/assets/platforms/${esc(p)}.svg" alt="${esc(P[p] || p)}" width="16" height="16"><span aria-hidden="true">${esc(P[p] || p)}</span></span>`;
+const initialOf = (name) => ((String(name || '?').trim().match(/[\p{L}\p{N}]/u) || ['?'])[0]).toUpperCase();
+/** The channel's logo (logo.png in its Drive folder), or its first letter on its colour. Needs --c/--on-c on a parent. */
+const clogo = (c, cls = '') => (c?.logo
+  ? `<img class="clogo ${cls}" src="${esc(c.logo)}" alt="${esc(c.name)} logo" data-initial="${esc(initialOf(c.name))}" loading="lazy">`
+  : `<span class="clogo cinit ${cls}" aria-hidden="true">${esc(initialOf(c?.name))}</span>`);
+// a logo that does not load becomes the first letter (never a broken picture)
+document.addEventListener('error', (e) => { const im = e.target; if (im?.matches?.('img.clogo')) im.outerHTML = `<span class="clogo cinit ${im.classList.contains('sm') ? 'sm' : im.classList.contains('lg') ? 'lg' : ''}" aria-hidden="true">${esc(im.dataset.initial || '?')}</span>`; }, true);
+const dur = (sec) => { const n = Math.round(Number(sec) || 0); return n ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : ''; };
+const vById = (id) => S?.videos.find((x) => x.id === id);
 const LEVEL = { info: ['Info', 'todo'], warning: ['Warning', 'warn'], error: ['Error', 'blocked'] };
 const tag = (pair, fallback) => { const [t, k] = pair || [fallback, 'todo']; return `<span class="tag ${k}">${esc(t)}</span>`; };
 const vtag = (s) => tag(VSTATUS[s], s);
+/** The state tag of a video from the state list (falls back to its stored word). */
+const vstag = (v) => (v?.state ? stag(v.state) : vtag(v?.status));
 const chById = (id) => S?.channels.find((c) => c.id === id);
 const chByName = (n) => S?.channels.find((c) => c.name === n);
 const btag = (name, color, href) => (href ? `<a class="btag" data-link href="${esc(href)}" style="${cv(color)}">${esc(name)}</a>` : `<span class="btag" style="${cv(color)}">${esc(name)}</span>`);
@@ -444,7 +486,7 @@ function frame() {
       + (S.channels.length ? '<span class="sep">Channels</span>' : '')
       + S.channels.map((c) => {
         const on = (r.view === 'channel' && r.id === c.id) || (r.view === 'video' && D?.channel?.id === c.id);
-        return `<a href="${BASE}/channel/${encodeURIComponent(c.id)}" data-link class="ch ${on ? 'on' : ''}" style="${cv(c.color)}"${on ? ' aria-current="page"' : ''}><span class="dot"><i></i></span><span class="t">${esc(c.name)}</span>${c.attention ? `<span class="badge">${c.attention}</span>` : ''}</a>`;
+        return `<a href="${BASE}/channel/${encodeURIComponent(c.id)}" data-link class="ch ${on ? 'on' : ''}" style="${cv(c.color)}"${on ? ' aria-current="page"' : ''}><span class="dot">${clogo(c, 'sm')}</span><span class="t">${esc(c.name)}</span>${c.hold ? '<span class="badge" title="All uploads on hold">HOLD</span>' : c.attention ? `<span class="badge">${c.attention}</span>` : ''}</a>`;
       }).join('');
     $('#me').innerHTML = `<span class="avatar" title="${esc(S.me.name)}">${esc(initials(S.me.name))}</span><span class="who"><b>${esc(S.me.name)}</b><span>${esc(fmtDay(S.today))} · ${esc(S.time)}</span></span>`;
     $('#search').hidden = false;
@@ -473,15 +515,18 @@ function titleOf(r) {
 }
 
 // ---- Overview ---------------------------------------------------------------------------
-function videoRow(v, { showChannel = true } = {}) {
+const LINE_DOT = { published: 'ok', draft: 'expiring', checking: 'expiring', uploading: 'expiring', failed: 'broken' };
+function videoRow(v, { showChannel = true, thumb = false } = {}) {
   const c = chById(v.channel_id);
-  const ups = [...upsOf(v.id).values()];
-  const when = v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
+  // when it really goes out (an approval after the planned hour moves it to the next hourly check)
+  const when = v.slot ? v.slot.text : v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
   const bits = [showChannel ? v.channel : '', [v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '), when, v.decided_by ? `${v.status === 'rejected' ? 'rejected' : 'OK'} by ${v.decided_by}` : ''].filter(Boolean);
-  const res = ['posted', 'partial', 'failed'].includes(v.status) ? ups.map((u) => `<span class="chip"><span class="sdot ${u.status === 'posted' ? 'ok' : u.status === 'failed' ? 'broken' : 'expiring'}"></span>${esc(P[u.platform] || u.platform)}</span>`).join('') : '';
-  return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(v.id)}" style="${cv(c?.color)}"><span class="ico"><i></i></span>
+  const lines = ['posted', 'partial', 'failed'].includes(v.status) ? (v.state?.lines || []) : [];
+  const res = lines.map((l) => `<span class="chip" title="${esc(l.label)}"><span class="sdot ${LINE_DOT[l.key] || ''}"></span>${pname(l.platform)}${l.key === 'draft' ? ' draft' : l.key === 'checking' ? ' check' : ''}</span>`).join('');
+  const pic = thumb && safeUrl(v.thumb) ? `<img class="thumb" src="${esc(v.thumb)}" alt="" loading="lazy">` : '<span class="ico"><i></i></span>';
+  return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(v.id)}" style="${cv(c?.color)}">${pic}
     <span><span class="t">${esc(vTitle(v))}</span><br><span class="d">${esc(bits.join(' · '))}</span></span>
-    <span class="r">${res}${vtag(v.status)}</span></a></li>`;
+    <span class="r">${res}${vstag(v)}</span></a></li>`;
 }
 function attentionList(items) {
   return items.map((a) => {
@@ -492,46 +537,63 @@ function attentionList(items) {
 function accountChips(c) {
   const on = c.platforms;
   if (!on.length) return '<span class="muted small">No platforms chosen yet</span>';
-  return on.map((p) => { const a = c.accounts[p] || {}; return `<span class="chip" title="${esc(a.text || '')}"><span class="sdot ${esc(a.state || '')}"></span>${esc(P[p])}</span>`; }).join('');
+  return on.map((p) => { const a = c.accounts[p] || {}; return `<span class="chip" title="${esc(a.text || '')}"><span class="sdot ${esc(a.state || '')}"></span>${pname(p)}</span>`; }).join('');
 }
 function vOverview() {
   if (!S) return '<p class="empty">Loading…</p>';
   const v = S.videos;
   const today = v.filter((x) => x.plan_date === S.today && x.status !== 'queued' && x.status !== 'rejected');
-  const postedToday = today.filter((x) => x.status === 'posted').length;
+  const keyOf = (x) => x.state?.key || '';
+  const todayCount = (k) => today.filter((x) => keyOf(x) === k).length;
   const waiting = v.filter((x) => x.status === 'proposed');
-  const queued = v.filter((x) => x.status === 'queued').length;
+  const drafts = v.filter((x) => keyOf(x) === 'draft');
+  const checking = v.filter((x) => ['checking', 'failed'].includes(keyOf(x)));
   const att = S.attention;
+  const held = S.channels.filter((c) => c.hold);
+  const push = S.push;
   const soon = v.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status) && x.plan_date >= S.today)
     .concat(v.filter((x) => x.plan_date === S.today && ['posted', 'partial', 'failed'].includes(x.status)))
     .sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`)).slice(0, 12);
   const cards = S.channels.map((c) => {
-    const days = c.queued;
-    return `<a class="chc ${c.active ? '' : 'off'}" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}" style="${cv(c.color)}">
-      <div class="band"><b>${esc(c.name)}</b><span>${c.active ? `daily at ${esc(c.time)}` : 'Paused'}</span></div>
+    const nv = c.next ? vById(c.next.id) : null;
+    const lv = c.last ? vById(c.last.id) : null;
+    const left = c.daysLeft ?? c.queued;
+    const leftTag = !c.queued ? '<span class="tag blocked">No videos left in Drive</span>' : left <= 1 ? `<span class="tag blocked">about ${plural(left, 'day')} left</span>` : left <= 3 ? `<span class="tag warn">about ${plural(left, 'day')} left</span>` : `<span class="muted small">about ${plural(left, 'day')}</span>`;
+    const n = c.counts || {};
+    return `<a class="chc ${c.active && !c.hold ? '' : 'off'}" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}" style="${cv(c.color)}">
+      <div class="band"><span style="display:flex;gap:10px;align-items:center;min-width:0">${clogo(c)}<b>${esc(c.name)}</b></span><span>${c.hold ? 'ALL UPLOADS ON HOLD' : c.active ? `daily at ${esc(c.time)}` : 'New planning paused'}</span></div>
       <div class="chc-body">
-        <div class="tags">${accountChips(c)}</div>
+        <div class="tags">${accountChips(c)}${c.practice ? '<span class="tag todo">Practice mode</span>' : ''}</div>
         <dl class="facts">
-          <dt>Next post</dt><dd>${c.next ? `${esc(c.next.title)}<span class="l2">${esc(fmtDay(c.next.date))} ${esc(c.next.time)} ${vtag(c.next.status)}</span>` : `<span class="muted">${c.active ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'Paused'}</span>`}</dd>
-          <dt>Waiting</dt><dd>${days ? `${plural(days, 'video')} in Drive` : '<span class="muted">No videos left in Drive</span>'}</dd>
-          <dt>Last post</dt><dd>${c.last ? `${esc(c.last.title)}<span class="l2">${esc(fmtTime(c.last.at))} ${vtag(c.last.status)}</span>` : '<span class="muted">Nothing posted yet</span>'}</dd>
+          <dt>Next post</dt><dd>${c.next ? `${esc(c.next.title)}<span class="l2">${esc(nv?.slot ? nv.slot.text : `${fmtDay(c.next.date)} ${c.next.time}`)} ${vstag(nv || c.next)}</span>` : `<span class="muted">${c.active ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'New planning paused'}</span>`}</dd>
+          <dt>In Drive</dt><dd>${c.queued ? `${plural(c.queued, 'video')} ` : ''}${leftTag}</dd>
+          <dt>Last post</dt><dd>${c.last ? `${esc(c.last.title)}<span class="l2">${esc(fmtTime(c.last.at))} ${vstag(lv || c.last)}</span>` : '<span class="muted">Nothing posted yet</span>'}</dd>
+          <dt>So far</dt><dd>${n.published || 0} published${n.drafts ? ` · <b>${n.drafts} draft${n.drafts === 1 ? '' : 's'} to finish</b>` : ''}${n.checking ? ` · <b>${n.checking} to check</b>` : ''}</dd>
         </dl>
         ${c.attention ? `<div class="tags"><span class="tag warn">${plural(c.attention, 'thing')} to look at</span></div>` : ''}
       </div></a>`;
   }).join('');
+  const pct = push && push.limit ? Math.round((push.used / push.limit) * 100) : 0;
+  const forecast = push ? `<section class="card"><div class="card-head"><h2>LINE messages this month</h2><span class="meta">free plan: ${esc(push.limit)} a month</span></div>
+      <dl class="facts"><dt>Used</dt><dd class="num"><b>${esc(push.used)}</b> (${pct}%)</dd>
+        <dt>Expected</dt><dd class="num">about ${esc(push.expected)} by the end of the month at this pace${push.expected >= push.stopAt ? ' <span class="tag warn">over 90%</span>' : ''}</dd>
+        <dt>Left</dt><dd class="num">${esc(push.left)}</dd></dl>
+      <p class="small muted">At 90% (${esc(push.stopAt)}) the bot stops its own messages; failure reports go on until 100%. Posting to the platforms never stops, and replies to taps are free.</p></section>` : '';
   return `<div class="page-head"><div><h1>Overview</h1><p>${esc(fmtDay(S.today))}, ${esc(dayDate(S.today).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }))} · every channel at a glance</p></div>
       <div class="btns"><button class="btn" type="button" data-act="scan">${ic('refresh')}Re-read Drive</button></div></div>
+    ${held.map((c) => `<a class="loud" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}?tab=settings">${esc(c.name)}: ALL UPLOADS ON HOLD<span>${c.hold.by ? `by ${esc(c.hold.by)}` : ''}${c.hold.at ? ` since ${esc(fmtTime(c.hold.at))}` : ''} · nothing is posted until someone releases it</span></a>`).join('')}
     <div class="kpis">
-      <div class="kpi hero"><span class="label">Posting today</span><span class="value num">${today.length}</span><span class="hint">${today.length ? `${postedToday} posted so far` : 'Nothing is planned for today'}</span></div>
-      <div class="kpi"><span class="label">Waiting for an OK</span><span class="value num">${waiting.length}</span><span class="hint">${waiting.length ? 'Open one below to approve it' : 'Nothing to approve right now'}</span></div>
-      <div class="kpi"><span class="label">Videos waiting in Drive</span><span class="value num">${queued}</span><span class="hint">across ${plural(S.channels.length, 'channel')}</span></div>
-      <div class="kpi ${att.some((a) => a.level === 'error') ? 'alert' : ''}"><span class="label">Need attention</span><span class="value num">${att.length}</span><span class="hint">${att.length ? 'Listed just below' : 'Everything looks fine'}</span></div>
+      <div class="kpi hero"><span class="label">Today</span><span class="value num">${today.length}</span><span class="hint">${today.length ? `${todayCount('published')} published · ${todayCount('draft')} draft${todayCount('draft') === 1 ? '' : 's'} · ${todayCount('checking') + todayCount('failed')} to check` : 'Nothing is planned for today'}</span></div>
+      <div class="kpi"><span class="label">Waiting for approval</span><span class="value num">${waiting.length}</span><span class="hint">${waiting.length ? 'Open one below to approve it' : 'Nothing to approve right now'}</span></div>
+      <div class="kpi"><span class="label">Drafts to finish</span><span class="value num">${drafts.length}</span><span class="hint">${drafts.length ? 'Publish in the app, then tap "It\'s public now"' : 'No drafts waiting'}</span></div>
+      <div class="kpi ${checking.length || att.some((a) => a.level === 'error') ? 'alert' : ''}"><span class="label">Needs checking</span><span class="value num">${checking.length}</span><span class="hint">${checking.length ? 'Look at the account before anything is sent again' : `${plural(att.length, 'thing')} need attention`}</span></div>
     </div>
     ${att.length ? `<section class="card"><div class="card-head"><h2>Needs attention</h2><span class="meta">most urgent first</span></div><div class="list">${attentionList(att)}</div></section>` : ''}
     <section class="card" style="background:none;border:0;box-shadow:none;padding:0"><div class="card-head"><h2>Channels</h2><span class="meta">${plural(S.channels.length, 'channel')}</span></div>
       ${cards ? `<div class="ch-grid">${cards}</div>` : `<p class="empty">No channels yet. Add a folder for each channel in the Drive folder, then press "Re-read Drive".</p>`}</section>
     <section class="card"><div class="card-head"><h2>Today and coming up</h2><span class="meta">tap a video to open it</span></div>
-      ${soon.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}</ul>` : '<p class="empty">Nothing is planned yet. The next videos are planned each morning.</p>'}</section>`;
+      ${soon.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}</ul>` : '<p class="empty">Nothing is planned yet. The next videos are planned each morning.</p>'}</section>
+    ${forecast}`;
 }
 
 // ---- Channel ----------------------------------------------------------------------------
@@ -555,7 +617,7 @@ function vChannel(r) {
         ${queue.length ? `<ul class="list">${queue.slice(0, 60).map((x, i) => `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" style="${cv(c.color)}"><span class="ico num">${i + 1}</span><span><span class="t">${esc(vTitle(x))}</span><br><span class="d">${esc([x.series, x.title ? x.episode : ''].filter(Boolean).join(' · '))}</span></span><span class="r">${x.note ? `<span class="chip">${esc(x.note)}</span>` : ''}</span></a></li>`).join('')}</ul>${queue.length > 60 ? `<p class="empty">and ${queue.length - 60} more.</p>` : ''}` : '<p class="empty">No videos are waiting. Add new episode folders to this channel in Drive.</p>'}</section>`;
   } else if (tab === 'posted') {
     body = `<section class="card"><div class="card-head"><h2>Past posts</h2><span class="meta">newest first</span></div>
-      ${past.length ? `<ul class="list">${past.slice(0, 80).map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : '<p class="empty">Nothing has been posted from this channel yet.</p>'}</section>`;
+      ${past.length ? `<ul class="list">${past.slice(0, 80).map((x) => videoRow(x, { showChannel: false, thumb: true })).join('')}</ul>` : '<p class="empty">Nothing has been posted from this channel yet.</p>'}</section>`;
   } else {
     const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
     const plats = Object.keys(P).map((p) => {
@@ -563,15 +625,19 @@ function vChannel(r) {
       const on = c.platforms.includes(p);
       const has = a.state !== 'none';
       const bad = ['broken', 'expired', 'expiring'].includes(a.state);
-      return `<div class="set"><div><div class="t"><span class="sdot ${esc(a.state)}"></span>${esc(P[p])}${a.account ? ` <span class="chip">${esc(a.account)}</span>` : ''}${tag(a.state === 'ok' ? ['Working', 'done'] : a.state === 'none' ? ['Not connected', 'todo'] : a.state === 'expiring' ? ['Sign-in ends soon', 'warn'] : ['Sign-in stopped working', 'blocked'])}</div>
-          <div class="d">${esc(!has ? `Connect the ${P[p]} account this channel posts to.` : a.state === 'ok' ? 'The sign-in is working.' : `${String(a.text || '').replace(/^./, (x) => x.toUpperCase()).replace(/\.+$/, '')}.`)}</div></div>
+      const stateTag = tag(a.state === 'ok' ? ['Working', 'done'] : a.state === 'none' ? ['Not connected', 'todo'] : a.state === 'expiring' ? ['Sign-in ends soon', 'warn'] : ['Sign-in stopped working', 'blocked']);
+      // each platform is one row that opens and closes (closed on phones, open on wider screens)
+      return `<details class="pset" data-pset ${window.innerWidth > 560 || bad ? 'open' : ''}><summary><span class="sdot ${esc(a.state)}"></span>${pname(p)}${a.account ? ` <span class="chip">${esc(a.account)}</span>` : ''}${stateTag}<span class="small muted">${on ? 'Posting here' : 'Off'}</span></summary>
+        <div class="set"><div class="d">${esc(!has ? `Connect the ${P[p]} account this channel posts to.` : a.state === 'ok' ? 'The sign-in is working.' : `${String(a.text || '').replace(/^./, (x) => x.toUpperCase()).replace(/\.+$/, '')}.`)}</div>
         <div class="btns"><label class="switch" title="Post this channel's videos to ${esc(P[p])}"><input type="checkbox" data-act="plat" data-p="${p}" ${on ? 'checked' : ''}><i></i><span class="small">${on ? 'Posting here' : 'Off'}</span></label>
           <button class="btn sm ${bad || (!has && on) ? 'primary' : ''}" type="button" data-act="connect" data-p="${p}">${has ? 'Reconnect' : 'Connect'}</button>
-          ${has ? `<button class="btn sm danger" type="button" data-act="disconnect" data-p="${p}">Disconnect</button>` : ''}</div></div>`;
+          ${has ? `<button class="btn sm danger" type="button" data-act="disconnect" data-p="${p}">Disconnect</button>` : ''}</div></div></details>`;
     }).join('');
     const pal = (APP.palette || []);
     const isCustom = !pal.some((x) => x.hex.toLowerCase() === String(c.color).toLowerCase());
-    body = `<section class="card" style="${cv(c.color)}"><div class="card-head"><h2>Platforms and accounts</h2><span class="meta">where this channel's videos go</span></div>${plats}</section>
+    const real = !c.practice;
+    body = `${real ? '<div class="note warn"><b>Connected to real accounts: posts are public.</b> Whatever is approved here goes out to the accounts below for everyone to see.</div>' : '<div class="note">Practice mode is on: nothing is really sent from this channel.</div>'}
+      <section class="card" style="${cv(c.color)}"><div class="card-head"><h2>Platforms and accounts</h2><span class="meta">where this channel's videos go</span></div>${plats}</section>
       <div class="grid">
         <section class="card span2"><div class="card-head"><h2>Post time</h2></div>
           <div class="field"><label for="ctime">One video a day at this time (${esc(TZ || 'local time')})</label><select id="ctime" data-act="ctime">${hours.map((h) => `<option ${h === c.time ? 'selected' : ''}>${h}</option>`).join('')}${hours.includes(c.time) ? '' : `<option selected>${esc(c.time)}</option>`}</select></div>
@@ -579,16 +645,25 @@ function vChannel(r) {
         <section class="card span2"><div class="card-head"><h2>Colour</h2><span class="meta">used on the web and on every LINE card</span></div>
           <div class="swatches">${pal.map((x) => `<button class="swatch ${x.hex.toLowerCase() === String(c.color).toLowerCase() ? 'on' : ''}" type="button" data-act="color" data-color="${esc(x.hex)}" style="--c:${esc(okHex(x.hex))}" title="${esc(x.name)}" aria-label="${esc(x.name)}" aria-pressed="${x.hex.toLowerCase() === String(c.color).toLowerCase()}"><i></i></button>`).join('')}</div>
           <label class="custom-color"><input type="color" value="${esc(okHex(c.color))}" data-act="color-custom" aria-label="Pick another colour">${isCustom ? `Own colour ${esc(c.color)}` : 'or pick another colour'}</label></section>
-        <section class="card span4"><div class="card-head"><h2>${c.active ? 'This channel is on' : 'This channel is paused'}</h2></div>
-          <p class="small muted">${c.active ? 'Pause it to stop planning new videos. Videos that are already approved still go out.' : 'While paused, no new videos are planned for this channel.'}</p>
-          <div class="btns"><button class="btn ${c.active ? '' : 'primary'}" type="button" data-act="active" data-on="${c.active ? '0' : '1'}">${c.active ? 'Pause this channel' : 'Switch it back on'}</button></div></section>
+        <section class="card span2"><div class="card-head"><h2>${c.active ? 'New planning is on' : 'New planning is paused'}</h2></div>
+          <p class="small muted">${c.active ? 'Pausing stops planning NEW videos. Videos that are already approved still go out: use "Hold all uploads" to stop those.' : 'No new videos are planned for this channel. Videos already approved still go out.'}</p>
+          <div class="btns"><button class="btn ${c.active ? '' : 'primary'}" type="button" data-act="active" data-on="${c.active ? '0' : '1'}">${c.active ? 'Pause new planning' : 'Start planning again'}</button></div></section>
+        <section class="card span2" style="${c.hold ? 'border-color:var(--blocked)' : ''}"><div class="card-head"><h2>${c.hold ? 'ALL uploads are on hold' : 'Hold all uploads'}</h2>${c.hold ? '<span class="tag blocked">On hold</span>' : ''}</div>
+          <p class="small muted">${c.hold ? `Nothing at all is sent for this channel${c.hold.by ? ` (held by ${esc(c.hold.by)}${c.hold.at ? `, ${esc(fmtTime(c.hold.at))}` : ''})` : ''}. Approved videos wait. An upload already running finishes.` : 'For emergencies: nothing at all is sent for this channel, even approved videos, until someone releases it. It shows on the Overview and in the daily summary.'}</p>
+          <div class="btns"><button class="btn ${c.hold ? 'primary' : 'danger'}" type="button" data-act="hold" data-on="${c.hold ? '0' : '1'}">${c.hold ? 'Release the hold' : 'Hold all uploads'}</button></div></section>
+        <section class="card span4"><div class="card-head"><h2>Practice mode</h2><span class="tag ${c.practice ? 'warn' : 'todo'}">${c.practice ? 'On' : 'Off'}</span></div>
+          <p class="small muted">${c.practice ? 'Uploads are only pretended: results say "Practice · nothing sent". Switch it off to post for real.' : 'Off: posts are real. Switch it on to try the whole flow without sending anything to the platforms.'}</p>${c.practiceNote ? `<div class="note warn">${esc(c.practiceNote)}</div>` : ''}
+          <div class="btns"><label class="switch"><input type="checkbox" data-act="practice" ${c.practice ? 'checked' : ''}><i></i><span class="small">${c.practice ? 'Practice (nothing sent)' : 'Real posting'}</span></label></div></section>
       </div>`;
   }
-  const last = c.last ? VSTATUS[c.last.status]?.[0] || c.last.status : 'None yet';
-  return `<div class="ch-hero" style="${cv(c.color)}"><div style="position:relative;z-index:1;min-width:0"><h1>${esc(c.name)}</h1>
-        <p>${c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}` : 'Paused: nothing new is planned'}</p></div>
-      <div class="ch-stats"><div class="ch-stat"><b class="num">${queue.length}</b><span>waiting in Drive</span></div>
-        <div class="ch-stat"><b>${c.next ? `${esc(fmtDay(c.next.date))} ${esc(c.next.time)}` : 'Not planned'}</b><span>next post</span></div>
+  const lv = c.last ? vById(c.last.id) : null;
+  const nv = c.next ? vById(c.next.id) : null;
+  const last = c.last ? lv?.state?.label || VSTATUS[c.last.status]?.[0] || c.last.status : 'None yet';
+  return `${c.hold ? `<div class="loud">ALL UPLOADS ON HOLD<span>nothing is posted for ${esc(c.name)} until someone releases it in Settings</span></div>` : ''}
+    <div class="ch-hero" style="${cv(c.color)}"><div style="position:relative;z-index:1;min-width:0;display:flex;gap:14px;align-items:center">${clogo(c, 'lg')}<div style="min-width:0"><h1>${esc(c.name)}</h1>
+        <p>${c.hold ? 'All uploads on hold' : c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}` : 'New planning paused: approved videos still go out'}${c.practice ? ' · practice mode' : ''}</p></div></div>
+      <div class="ch-stats"><div class="ch-stat"><b class="num">${queue.length}</b><span>waiting in Drive${queue.length ? ` · about ${plural(c.daysLeft ?? queue.length, 'day')}` : ''}</span></div>
+        <div class="ch-stat"><b>${c.next ? esc(nv?.slot ? nv.slot.text.replace(/, because.*$/, '') : `${fmtDay(c.next.date)} ${c.next.time}`) : 'Not planned'}</b><span>next post</span></div>
         <div class="ch-stat"><b>${esc(last)}</b><span>last post</span></div></div></div>
     <div class="page-head" style="align-items:center">${seg}<div class="tags">${accountChips(c)}</div></div>
     ${att.length ? `<div class="list">${attentionList(att)}</div>` : ''}
@@ -596,57 +671,82 @@ function vChannel(r) {
 }
 
 // ---- Video ------------------------------------------------------------------------------
+// The version on screen (player and text) as the person was shown it: Approve sends this,
+// never a newer copy a background refresh brought in.
+let SHOWN = { id: '', seen: '' };
 async function loadVideo(id) {
   try {
     D = PREVIEW ? await api(`preview/${encodeURIComponent(id)}?${PREVIEW.q}`) : await api(`video/${encodeURIComponent(id)}`);
     if (!TODAY) TODAY = D.today;
   } catch (e) { D = { error: e.message, video: { id } }; }
+  SHOWN = { id, seen: D.video?.seen || '' };
   if (route().view === 'video' && route().id === id) show({ enter: true });
 }
 function videoSide() {
   const v = D.video; const c = D.channel;
+  const st = v.state || { key: v.status, label: VSTATUS[v.status]?.[0] || v.status, tone: 'plain', lines: [], todo: [] };
   const ups = latestUploads(D.uploads);
-  const plats = [...new Set([...(c?.platforms || []), ...ups.keys()])];
   const unsure = [...ups.values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status));
   const failed = [...ups.values()].filter((u) => u.status === 'failed');
   const can = D.signedIn;
+  // the real time it goes out ("Today 09:00, because 01:00 had passed")
+  const when = v.slot ? v.slot.text : v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
   const b = (a, label, icon, cls = '') => `<button class="btn ${cls}" type="button" data-act="vid" data-a="${a}">${icon ? ic(icon) : ''}${label}</button>`;
   let actions = ''; let say = '';
-  if (v.status === 'proposed') { actions = b('approve', 'Approve', 'tick', 'primary') + b('reject', 'Reject', 'x') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : ''); say = `Planned for ${fmtDay(v.plan_date)} at ${v.plan_time}. It is only posted after someone approves it.`; }
-  else if (v.status === 'approved') { actions = b('now', 'Post now', 'bolt', 'primary') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : '') + b('undo', 'Undo approve', 'undo'); say = `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}. It will be posted ${fmtDay(v.plan_date).toLowerCase()} at ${v.plan_time}.`; }
+  if (v.status === 'proposed') { actions = b('approve', 'Approve', 'tick', 'primary') + b('reject', 'Reject', 'x') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : ''); say = c?.hold ? `ALL uploads for ${c?.name || "this channel"} are on hold: even if approved, it goes out only after the hold is released.` : `If approved now it goes out ${when}. Nothing is posted until someone approves it.`; }
+  else if (v.status === 'approved') { actions = b('now', 'Post now', 'bolt', 'primary') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : '') + b('undo', 'Undo approve', 'undo'); say = c?.hold ? `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}, but ALL uploads for ${c?.name || "this channel"} are on hold: it goes out only after the hold is released.` : `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}. Goes out ${when}.`; }
   else if (v.status === 'rejected') { actions = b('undo', 'Undo reject', 'undo'); say = `Rejected${v.decided_by ? ` by ${v.decided_by}` : ''}. It will not be posted unless someone undoes this.`; }
-  else if (v.status === 'uploading') { say = 'Posting right now. This page updates by itself.'; }
-  else if (['partial', 'failed'].includes(v.status)) {
-    actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '') + (failed.length || !unsure.length ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
-      + ((S?.attention || []).some((a) => a.videoId === v.id) ? b('dismiss', 'Stop reminding', 'x') : '');
-    say = unsure.length ? `It may already be on ${unsure.map((u) => P[u.platform]).join(', ')}. Check the account first: "It is there" marks it posted, "Post again" sends it again.` : 'It did not post everywhere. "Try again" sends it only to the platforms that failed.';
-  } else if (v.status === 'posted') {
-    say = 'Posted everywhere it should go.';
-    if (unsure.length) { actions = b('confirm', 'It is there', 'tick'); say = `Posted, but the result for ${unsure.map((u) => P[u.platform]).join(', ')} was never written down. Check the account, then tap "It is there".`; }
+  else if (v.status === 'uploading') { say = 'Uploading right now. This page updates by itself.'; }
+  else if (['posted', 'partial', 'failed'].includes(v.status)) {
+    // its file in Drive was replaced after the OK: nothing more is sent until someone approves the new one
+    const newFile = String(v.note || '').startsWith('File changed in Drive after it was approved');
+    actions = (newFile ? b('approvefile', 'Approve the new file', 'tick', 'primary') : '')
+      + (unsure.length ? b('confirm', 'It is there', 'tick', newFile ? '' : 'primary') + b('again', 'Post again', 'refresh') : '')
+      + (failed.length || (!unsure.length && v.status !== 'posted') ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
+      // went out only in practice mode, and practice mode is off now: it can be sent for real
+      + (v.status === 'posted' && !failed.length && !unsure.length && !c?.practice && (D.uploads || []).some((u) => u.status === 'posted' && u.privacy === 'practice') ? b('retry', 'Send for real', 'refresh') : '')
+      + ((S?.attention || []).some((a) => a.videoId === v.id && (v.status !== 'posted' || a.kind === 'draft')) ? b('dismiss', 'Stop reminding', 'x') : '');
+    say = (st.todo || []).length ? '' : st.key === 'published' ? 'Published everywhere it should go.' : st.key === 'practice' ? 'Practice mode: nothing was really sent.' : '';
   }
   else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
   else if (v.status === 'missing') { say = 'Its folder is no longer in Drive.'; }
-  const rows = plats.map((p) => {
-    const u = ups.get(p);
+  // what is left to do, one short line per kind; each platform's row below says it in full
+  const by = (k, f = () => true) => st.lines.filter((l) => l.key === k && f(ups.get(l.platform))).map((l) => P[l.platform] || l.platform);
+  const names = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0] || '');
+  const left = { draft: by('draft'), held: by('checking', (u) => u?.status === 'held'), check: by('checking', (u) => u?.status !== 'held'), failed: by('failed') };
+  const todo = !['posted', 'partial', 'failed', 'uploading'].includes(v.status) ? [] : [
+    left.draft.length ? `Publish the draft in the ${names(left.draft)} app, then tap "It's public now".` : '',
+    left.held.length ? `The same video file was posted to ${names(left.held)} before: look at the earlier post first, then "Post anyway" only if it should go out again.` : '',
+    left.check.length ? `Check the ${names(left.check)} account: "It is there" or "Post again".` : '',
+    left.failed.length ? `${names(left.failed)} did not take it: "Try again" sends it again.` : '',
+  ].filter(Boolean);
+  const rows = st.lines.length || !c ? st.lines : (c.platforms || []).map((p) => ({ platform: p, key: '', label: '', tone: 'plain' }));
+  const rowHtml = rows.map((l) => {
+    const p = l.platform; const u = ups.get(p);
     const acct = c?.connected?.[p];
-    const link = safeUrl(u?.url);
-    return `<div class="plat"><div class="t">${esc(P[p] || p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
-      <div class="tags">${u ? tag(USTATUS[u.status], u.status) : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}</div>
-      ${u && u.status !== 'posted' && u.plain ? `<div class="d">${esc(u.plain)}</div>` : ''}
-      ${u && u.status !== 'posted' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
-      ${u?.finished ? `<div class="raw">${esc(fmtTime(u.finished))}${u.by ? ` · started by ${esc(u.by)}` : ''}</div>` : ''}</div>`;
+    const link = l.key === 'draft' ? '' : safeUrl(u?.url);
+    const pub = can && l.key === 'draft' ? `<button class="btn sm primary" type="button" data-act="pub" data-p="${esc(p)}">${ic('tick', 'sm')}It's public now</button>` : '';
+    const dup = can && u?.status === 'held' ? `<button class="btn sm danger" type="button" data-act="dupok" data-p="${esc(p)}">Post anyway</button>` : '';
+    return `<div class="plat"><div class="t">${pname(p)}${acct ? `<span class="chip">${esc(acct)}</span>` : ''}</div>
+      <div class="tags">${l.key ? `<span class="tag ${TONE[l.tone] || 'todo'}">${esc(l.label)}${l.key === 'published' ? ' ✓' : ''}</span>` : `<span class="tag todo">${acct || !can ? 'Not sent yet' : 'Not connected'}</span>`}${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">${ic('out', 'sm')}Open</a>` : ''}${pub}${dup}</div>
+      ${can && l.todo ? `<div class="d">${esc(l.todo)}</div>` : ''}
+      ${u && !['posted', 'held'].includes(u.status) && u.plain && u.plain !== l.todo ? `<div class="d">${esc(u.plain)}</div>` : ''}
+      ${u && u.status !== 'posted' && u.status !== 'held' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
+      ${u?.finished || u?.started ? `<div class="raw">${l.key === 'draft' ? (audience(u) === 'private' ? 'Sent (only the account can see it)' : audience(u) === 'limited' ? 'Sent (only friends or followers can see it)' : 'Sent to the inbox') : 'Sent'} ${esc(fmtTime(u.finished || u.started))}${u.by ? ` · started by ${esc(u.by)}` : ''}${u.published_at ? ` · made public by ${esc(u.published_by || 'someone')} ${esc(fmtTime(u.published_at))}` : ''}</div>` : ''}</div>`;
   }).join('');
   const liffLink = APP.liffId ? `https://liff.line.me/${APP.liffId}/video/${encodeURIComponent(v.id)}` : `${BASE}/video/${encodeURIComponent(v.id)}`;
+  const len = dur(v.duration);
   return `<section class="card" style="${cv(c?.color)}">
-      <div class="band cband"><b>${esc(c?.name || v.channel || '')}</b><span>${esc([v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '))}</span></div>
-      <h1 class="vtitle">${esc(vTitle(v))}</h1>
-      <div class="tags">${vtag(v.status)}${v.plan_date ? `<span class="chip">${ic('clock', 'sm')}${esc(fmtDay(v.plan_date))} ${esc(v.plan_time)}</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}</div>
+      <div class="band cband"><span style="display:flex;gap:10px;align-items:center;min-width:0">${clogo(c || { name: v.channel })}<b>${esc(c?.name || v.channel || '')}</b></span><span>${esc([v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '))}</span></div>
+      <h1 class="vtitle">${esc(vTitle(v))}${len ? ` <span class="chip num" title="Length">${ic('clock', 'sm')}${esc(len)}</span>` : ''}</h1>
+      <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
       ${say ? `<p class="small muted">${esc(say)}</p>` : ''}
+      ${can && todo.length ? `<div class="note ${st.tone === 'bad' ? 'bad' : 'warn'}"><b>Still to do:</b> ${todo.map(esc).join(' ')}</div>` : ''}
       ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
       ${can ? (actions ? `<div class="btns">${actions}</div>` : '') : `<div class="note">You are looking at this through a link from LINE. Sign in to approve, change or retry it.<div class="btns" style="margin-top:8px"><a class="btn primary sm" href="${esc(liffLink)}">Sign in with LINE</a></div></div>`}
     </section>
-    <section class="card"><div class="card-head"><h2>Where it goes</h2><span class="meta">one row per platform</span></div>${rows || '<p class="empty">No platforms are chosen for this channel yet.</p>'}</section>
-    <section class="card"><div class="card-head"><h2>Post text</h2><span class="meta">from post.txt in Drive</span></div>
+    <section class="card"><div class="card-head"><h2>Where it goes</h2><span class="meta">one row per platform</span></div>${rowHtml || '<p class="empty">No platforms are chosen for this channel yet.</p>'}</section>
+    <section class="card" id="posttext"><div class="card-head"><h2>Post text</h2><span class="meta">from post.txt in Drive</span></div>
       ${v.caption || v.hashtags ? `<div class="posttext">${esc([v.caption, v.hashtags].filter(Boolean).join('\n\n'))}</div>` : '<p class="empty">This video has no caption.</p>'}
       ${v.file_name ? `<p class="small muted">File: ${esc(v.file_name)}${v.found_at ? ` · found ${esc(fmtTime(v.found_at))}` : ''}</p>` : ''}</section>`;
 }
@@ -658,7 +758,7 @@ function vVideo(r) {
   const step = (x, icon, label) => (x ? `<a class="icon-btn" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" title="${esc(label)}: ${esc(x.title)}" aria-label="${esc(label)}: ${esc(x.title)}">${ic(icon)}</a>` : `<button class="icon-btn" type="button" disabled aria-label="${esc(label)}">${ic(icon)}</button>`);
   const file = safeUrl(D.media.file); const thumb = safeUrl(D.media.thumb);
   return `<div class="page-head" style="align-items:center">
-      ${back ? `<a class="btn" data-link href="${esc(back)}">${ic('back')}${esc(c.name)}</a>` : `<span class="btag" style="${cv(c?.color)}">${esc(c?.name || v.channel || '')}</span>`}
+      ${back ? `<a class="btn" data-link href="${esc(back)}" style="${cv(c.color)}">${ic('back')}${clogo(c, 'sm')}${esc(c.name)}</a>` : `<span class="btag" style="${cv(c?.color)}">${esc(c?.name || v.channel || '')}</span>`}
       ${PREVIEW ? '' : `<div class="btns">${step(D.prev, 'chev-l', 'Previous video')}${step(D.next, 'chev-r', 'Next video')}</div>`}</div>
     <div class="vgrid">
       <div class="card player">${file && v.status !== 'missing' ? `<video id="player" controls playsinline preload="metadata" ${thumb ? `poster="${esc(thumb)}"` : ''} src="${esc(file)}"></video>` : '<div class="nov">The video file cannot be shown right now.</div>'}</div>
@@ -675,19 +775,23 @@ async function loadActivity() {
 function activityRows() {
   if (!AROWS) return '<p class="empty">Loading…</p>';
   if (AROWS.error) return `<p class="empty">${esc(AROWS.error)}</p>`;
-  if (!AROWS.length) return '<p class="empty">Nothing in the log matches these filters.</p>';
+  if (!AROWS.length) return '<p class="acount" id="acount">0 rows match.</p><p class="empty">Nothing in the log matches these filters.</p>';
   const rows = AROWS.map((r) => {
     const c = chByName(r.channel);
     const m = /\(([^()]+)\)\s*$/.exec(r.video || '');
-    const vid = m && S?.videos.some((x) => x.id === m[1]) ? m[1] : '';
-    const vname = String(r.video || '').replace(/\s*\([^()]+\)\s*$/, '');
+    // an old row may name a video only by its id: show its title instead, the id under "Details"
+    const bare = !m && /^[\w-]{8,}$/.test(String(r.video || '').trim()) ? String(r.video).trim() : '';
+    const vid = m && S?.videos.some((x) => x.id === m[1]) ? m[1] : bare && vById(bare) ? bare : '';
+    const vname = bare ? (vById(bare) ? vTitle(vById(bare)) : 'a video') : String(r.video || '').replace(/\s*\([^()]+\)\s*$/, '');
+    const ids = [...new Set([bare, ...(String(r.detail || '').match(/\b(?=[\w-]*\d)[\w-]{16,}\b/g) || [])].filter(Boolean))];
+    const detail = ids.reduce((t, id) => t.split(id).join(vById(id) ? `"${vTitle(vById(id))}"` : 'a video'), String(r.detail || ''));
     const meta = [r.platform, vname ? (vid ? `<a data-link href="${BASE}/video/${encodeURIComponent(vid)}">${esc(vname)}</a>` : esc(vname)) : '', r.chat ? `via ${esc(r.chat)}` : ''].filter(Boolean);
     return `<tr><td class="when num">${esc(fmtTime(r.time))}</td><td>${tag(LEVEL[r.level], r.level)}</td>
       <td>${r.channel ? btag(r.channel, c?.color, c ? `${BASE}/channel/${encodeURIComponent(c.id)}` : '') : ''}</td>
       <td>${esc(r.who === 'bot' ? APP.name || 'bot' : r.who)}</td>
-      <td class="what">${esc(r.detail)}${meta.length ? `<small>${meta.map((x, i) => (i === 0 && r.platform ? esc(x) : x)).join(' · ')}</small>` : ''}</td></tr>`;
+      <td class="what">${esc(detail)}${meta.length ? `<small>${meta.map((x, i) => (i === 0 && r.platform ? esc(x) : x)).join(' · ')}</small>` : ''}${ids.length ? `<details><summary class="small muted">Details</summary><small>${ids.map(esc).join(', ')}</small></details>` : ''}</td></tr>`;
   }).join('');
-  return `<div class="table-wrap"><table class="otable"><thead><tr><th>When</th><th>Level</th><th>Channel</th><th>Who</th><th>What happened</th></tr></thead><tbody>${rows}</tbody></table></div>
+  return `<p class="acount" id="acount" role="status">${plural(AROWS.length, 'row')} match${AROWS.length === 1 ? 'es' : ''}${AROWS.length >= AF.limit ? ' (the newest shown)' : ''}. "Copy as text" copies exactly these.</p><div class="table-wrap"><table class="otable"><thead><tr><th>When</th><th>Level</th><th>Channel</th><th>Who</th><th>What happened</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${AROWS.length >= AF.limit && AF.limit < 1000 ? '<div class="btns"><button class="btn sm" type="button" data-act="more">Show older rows</button></div>' : ''}`;
 }
 function vActivity() {
@@ -695,12 +799,13 @@ function vActivity() {
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   return `<div class="page-head"><div><h1>Activity</h1><p>Everything the system did and who asked for it, newest first</p></div>
       <div class="btns"><button class="btn" type="button" data-act="copy">${ic('copy')}Copy as text</button></div></div>
+    <p class="small muted">Dates and times are ${esc(TZ || 'Asia/Bangkok')} time.</p>
     <section class="card"><div class="filters" id="afilters">
         <select data-f="channel" aria-label="Channel">${opt('', 'All channels', AF.channel)}${(S?.channels || []).map((c) => opt(c.name, c.name, AF.channel)).join('')}</select>
         <select data-f="kind" aria-label="Kind">${opt('', 'All kinds', AF.kind)}${Object.entries(kinds).map(([k, l]) => opt(k, l, AF.kind)).join('')}</select>
         <select data-f="level" aria-label="Level">${opt('', 'All levels', AF.level)}${opt('error', 'Errors', AF.level)}${opt('warning', 'Warnings', AF.level)}${opt('info', 'Info', AF.level)}</select>
-        <input type="date" data-f="from" value="${esc(AF.from)}" aria-label="From date" title="From date">
-        <input type="date" data-f="to" value="${esc(AF.to)}" aria-label="To date" title="To date">
+        <label class="flab">From <input type="date" data-f="from" value="${esc(AF.from)}"></label>
+        <label class="flab">To <input type="date" data-f="to" value="${esc(AF.to)}"></label>
         <input type="search" data-f="q" value="${esc(AF.q)}" placeholder="Search the log" aria-label="Search the log">
         ${Object.values(AF).some((v, i) => v && i < 6) ? '<button class="btn sm" type="button" data-act="clearf">Clear</button>' : ''}
       </div><div id="arows">${activityRows()}</div></section>`;
@@ -713,16 +818,18 @@ async function loadStatus() {
 }
 function vHelp() {
   const at = esc(APP.at || '@bot');
-  const cmds = [['today', 'the card for today\'s videos'], ['queue', 'what is planned and what is waiting'], ['channels', 'platforms, post time, on or off'], ['connect', 'sign-in links for the platform accounts'], ['scan', 're-read Drive now'], ['status', 'messages left this month, AI, Drive'], ['board', 'a link to this web app'], ['<any question>', 'ask about the videos in plain words']];
+  const cmds = [['today', 'what needs you first, then today\'s videos'], ['problems', 'only what needs a person'], ['drafts', 'drafts still to publish by hand'], ['queue', 'what is planned and what is waiting'], ['channels', 'platforms, post time, on or off'], ['connect', 'sign-in links for the platform accounts'], ['scan', 're-read Drive now'], ['status', 'messages left this month, AI, Drive'], ['board', 'a link to this web app'], ['<any question>', 'ask about the videos in plain words']];
   const st = STATUS;
   const fact = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
   const status = !st ? '<p class="empty">Loading…</p>' : st.error ? `<p class="empty">${esc(st.error)}</p>` : `<dl class="facts">
-      ${fact('LINE messages', st.push ? `${esc(st.push.used)} of ${esc(st.push.limit)} pushes used this month` : '<span class="muted">could not ask LINE</span>')}
+      ${fact('LINE messages', st.push ? `${esc(st.push.used)} of ${esc(st.push.limit)} pushes used this month. At 90% the bot stops its own messages (posting carries on).` : '<span class="muted">could not ask LINE</span>')}
+      ${st.last ? fact('Last checks', `Drive ${esc(st.last.scan || 'not yet')} · hourly run ${esc(st.last.tick || 'not yet')} · AI answer ${esc(st.last.ai || 'not yet')}`) : ''}
       ${fact('Team', st.members.length ? esc(st.members.join(', ')) : '<span class="muted">nobody yet</span>')}
       ${fact('Morning card', `every day at ${String(st.reviewHour).padStart(2, '0')}:00 (${esc(st.timeZone)})`)}
       ${fact('Drive', esc(st.drive))}
       ${fact('AI', st.ai ? `${esc(st.ai.label)}${st.ai.resting ? ' (resting)' : ''}` : '<span class="muted">not set up</span>')}
       ${st.dryRun ? fact('Dry run', '<span class="tag warn">On: nothing is really posted</span>') : ''}
+      ${(st.practice || []).length ? fact('Practice mode', esc(st.practice.map((x) => [x.name, x.on ? 'ON (nothing is sent)' : x.note].join(': ')).join(' · '))) : ''}
       ${st.tiktokMode ? fact('TikTok', esc(st.tiktokMode === 'inbox' ? 'sent as drafts to the TikTok inbox' : st.tiktokMode)) : ''}
       ${st.revision ? fact('Version', esc(st.revision)) : ''}</dl>`;
   return `<div class="page-head"><div><h1>Help</h1><p>How ${esc(APP.name || 'this')} works, in LINE and here</p></div>
@@ -743,7 +850,7 @@ function vHelp() {
         <div id="answer"></div></section>
       <section class="card span2"><div class="card-head"><h2>System status</h2></div>${status}</section>
       <section class="card span4"><div class="card-head"><h2>What the words mean</h2></div>
-        <dl class="facts">${Object.entries(VSTATUS).map(([k, [l, cls]]) => `<dt>${tag([l, cls])}</dt><dd>${esc({ queued: 'In Drive, not planned for a day yet.', proposed: 'Planned for a day; waiting for someone to approve it.', approved: 'Approved; it goes out at its time.', uploading: 'Being sent to the platforms right now.', posted: 'On every platform it should be on.', partial: 'On some platforms; at least one failed or needs checking.', failed: 'Not on any platform; open it to see why and retry.', rejected: 'Someone said no. It stays out unless that is undone.', missing: 'Its folder was removed from Drive.' }[k])}</dd>`).join('')}</dl></section>
+        <dl class="facts">${Object.entries(S?.words || {}).map(([, w]) => `<dt>${stag(w)}</dt><dd>${esc(w.meaning || '')}</dd>`).join('')}</dl></section>
     </div>`;
 }
 
@@ -774,15 +881,49 @@ function swapDialog() {
   'Swap', (f) => act('swap', { other: f.get('other') }));
 }
 
+/** "It's public now": optionally with the public link. Who and when are written down. */
+/** Who can see a post (as src/states.js audienceOf): 'private', 'limited' (friends or followers), 'draft' or ''. */
+function audience(u) { const p = String(u?.privacy || '').toLowerCase(); return p === 'draft' ? 'draft' : ['self_only', 'private'].includes(p) ? 'private' : ['mutual_follow_friends', 'follower_of_creator', 'friends', 'followers'].includes(p) ? 'limited' : ''; }
+function isPriv(u) { return ['private', 'limited'].includes(audience(u)); }
+function publicDialog(p) {
+  const where = isPriv(latestUploads(D.uploads).get(p)) ? `made it public in ${p === 'youtube' ? 'YouTube Studio' : `the ${esc(P[p] || p)} app`}` : `published it in the ${esc(P[p] || p)} app`;
+  modal(`Is it public on ${P[p] || p}?`, `<p class="small">Only after you ${where}${D.channel?.connected?.[p] ? ` (account "${esc(D.channel.connected[p])}")` : ''}. Your name and the time are written down.</p>
+    <div class="field"><label for="purl">Public link (optional)</label><input id="purl" name="url" type="url" inputmode="url" placeholder="https://" autocomplete="off"></div>`,
+  'Yes, it is public', (f) => act('public', { platform: p, url: String(f.get('url') || '').trim() }));
+}
+/** "Post anyway" on a video held because the same file was posted there before. */
+function dupDialog(p) {
+  const u = latestUploads(D.uploads).get(p);
+  modal(`Post it to ${P[p] || p} anyway?`, `<div class="note warn">${esc(u?.error || 'The same video file was posted there before.')}</div>
+    <p class="small">"${esc(vTitle(D.video))}" would then be on ${esc(P[p] || p)} twice. Only if that is what you want.</p>`,
+  'Yes, post anyway', () => act('dupok', { platform: p }));
+}
+/** "Post again": the server first names the exact account and episode; only a "yes" sends it. */
+async function postAgain(btn) {
+  const checked = [...latestUploads(D.uploads).values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => `${u.platform}@${u.started || ''}`).join(',');
+  if (btn) btn.disabled = true;
+  try { await act('again', { checked }); } catch (e) {
+    if (!e.data?.confirm) { toast(e.message); return; }
+    modal('Post it again?', `<div class="note warn">${esc(e.data.confirm)}</div><p class="small muted">Your name is written down as the person who checked.</p>`,
+      'Yes, post again', () => act('again', { checked: e.data.checked, confirmed: true }));
+  } finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+
 // ---- doing things -----------------------------------------------------------------------
 async function refresh({ quiet = true } = {}) {
   if (PREVIEW || !S) return;
   try {
-    S = await api('state'); TODAY = S.today; TZ = S.timeZone || undefined;
+    S = await api('state'); TODAY = S.today; TZ = S.timeZone || 'Asia/Bangkok';
     const r = route();
     if (r.view === 'video') {
       const d = await api(`video/${encodeURIComponent(r.id)}`).catch(() => null);
-      if (d && route().view === 'video' && route().id === r.id) { D = d; frame(); const side = $('#vside'); if (side) side.innerHTML = videoSide(); else show(); }
+      if (d && route().view === 'video' && route().id === r.id) {
+        D = d; frame();
+        // the video itself changed (a new file or text in Drive): the whole page is drawn again,
+        // player included, so what is approved is what is on screen
+        if (SHOWN.id === r.id && (d.video?.seen || '') !== SHOWN.seen) { SHOWN = { id: r.id, seen: d.video?.seen || '' }; show(); if (d.video?.status === 'proposed') toast('This video changed while the page was open: look at it again before approving.'); return; }
+        const side = $('#vside'); if (side) side.innerHTML = videoSide(); else show();
+      }
       return;
     }
     if (r.view === 'activity') { frame(); if (!quiet) loadActivity(); return; }
@@ -838,13 +979,24 @@ document.addEventListener('click', async (e) => {
     if (el.dataset.a === 'time') return timeDialog();
     if (el.dataset.a === 'swap') return swapDialog();
     // "Post again" and "It is there" carry the tries shown on this page: a newer try since then is never re-sent or marked unchecked.
-    if (el.dataset.a === 'again' || el.dataset.a === 'confirm') return busy(el, () => act(el.dataset.a, { checked: [...latestUploads(D.uploads).values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => `${u.platform}@${u.started || ''}`).join(',') }));
+    if (el.dataset.a === 'again') return postAgain(el);
+    if (el.dataset.a === 'confirm') return busy(el, () => act(el.dataset.a, { checked: [...latestUploads(D.uploads).values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => `${u.platform}@${u.started || ''}`).join(',') }));
+    // Approve says which version it is for; changed since: the page shows the new one
+    if (el.dataset.a === 'approve') return busy(el, async () => { try { await act('approve', { seen: SHOWN.id === D.video.id ? SHOWN.seen : '' }); } catch (e) { if (e.data?.changed) await refresh(); throw e; } });
     return busy(el, () => act(el.dataset.a));
   }
   if (a === 'connect') return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/connect`, { platform: el.dataset.p }); openOutside(out.url); toast(`Sign in to ${P[el.dataset.p]} in the page that opened. This page updates when it is done.`); fastUntil = Date.now() + 5 * 60_000; });
   if (a === 'disconnect') {
     if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Really disconnect?'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = 'Disconnect'; } }, 4000); return; }
     return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/disconnect`, { platform: el.dataset.p }); toast(out.text); S = await api('state'); show(); });
+  }
+  if (a === 'pub') return publicDialog(el.dataset.p);
+  if (a === 'dupok') return dupDialog(el.dataset.p);
+  if (a === 'jump') { $('#posttext')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (a === 'hold') {
+    // a loud switch: one more tap to be sure
+    if (el.dataset.sure !== '1') { el.dataset.sure = '1'; const was = el.textContent; el.textContent = el.dataset.on === '1' ? 'Tap again: hold ALL uploads' : 'Tap again: release the hold'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = was; } }, 4000); return; }
+    return saveChannel({ hold: el.dataset.on === '1' }, el);
   }
   if (a === 'color') return saveChannel({ color: el.dataset.color }, el);
   if (a === 'active') return saveChannel({ active: el.dataset.on === '1' }, el);
@@ -854,7 +1006,9 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.dataset.f === 'q') return; // the search box applies while typing (below)
   if (el.dataset.f) { AF[el.dataset.f] = el.value; AF.limit = 300; AROWS = null; show(); return; }
+  if (el.dataset.act === 'practice') return saveChannel({ practice: el.checked }, el);
   if (el.dataset.act === 'plat') {
     const list = [...document.querySelectorAll('[data-act=plat]')].filter((i) => i.checked).map((i) => i.dataset.p);
     return saveChannel({ platforms: list }, el);
@@ -871,12 +1025,19 @@ document.addEventListener('submit', async (e) => {
   await busy(btn, async () => { try { const r = await api('ask', { text }); $('#answer').innerHTML = `<div class="posttext">${esc(r.answer)}</div>`; } catch (err) { $('#answer').innerHTML = `<p class="empty">${esc(err.message)}</p>`; } });
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); $('#q-list').hidden = true; } });
+// Activity search: applies while typing (only the rows are redrawn, so the box keeps its focus)
+let aTimer = 0;
+document.addEventListener('input', (e) => {
+  if (e.target.dataset?.f !== 'q') return;
+  AF.q = e.target.value; AF.limit = 300;
+  clearTimeout(aTimer); aTimer = setTimeout(loadActivity, 250);
+});
 // find a video
 $('#q').addEventListener('input', () => {
   const want = $('#q').value.trim().toLowerCase(); const box = $('#q-list');
   if (!want || !S) { box.hidden = true; return; }
   const hits = S.videos.filter((v) => [v.title, v.episode, v.series, v.channel].join(' ').toLowerCase().includes(want)).slice(0, 8);
-  box.innerHTML = hits.length ? hits.map((v) => `<a data-link href="${BASE}/video/${encodeURIComponent(v.id)}">${esc(vTitle(v))}<small>${esc([v.channel, v.series, VSTATUS[v.status]?.[0]].filter(Boolean).join(' · '))}</small></a>`).join('') : '<a><small>No video with those words.</small></a>';
+  box.innerHTML = hits.length ? hits.map((v) => `<a data-link href="${BASE}/video/${encodeURIComponent(v.id)}">${esc(vTitle(v))}<small>${esc([v.channel, v.series, v.state?.label || VSTATUS[v.status]?.[0]].filter(Boolean).join(' · '))}</small></a>`).join('') : '<a><small>No video with those words.</small></a>';
   box.hidden = false;
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('#search')) $('#q-list').hidden = true; });
@@ -912,7 +1073,7 @@ async function start() {
     if (PREVIEW) { frame(); show(); return; }       // a signed link: show that one video
     await signIn(); S = await api('state');
   }
-  TODAY = S.today; TZ = S.timeZone || undefined;
+  TODAY = S.today; TZ = S.timeZone || 'Asia/Bangkok';
   if (PREVIEW) { const id = PREVIEW.id; PREVIEW = null; history.replaceState(null, '', `${BASE}/video/${encodeURIComponent(id)}`); }
   show({ enter: true });
   setInterval(() => { if (!document.hidden && (Date.now() < fastUntil || S.videos.some((v) => v.status === 'uploading'))) refresh(); }, 6000);

@@ -49,7 +49,7 @@ const publisher = new Publisher({ cfg, library, drive, tokens, platforms, links,
 let scheduler = null;
 const runNow = selfRunner({ cfg, base, runLocal: (ids, by, opts) => scheduler.publishAndReport(ids, by, opts) });
 const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
-const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive, brand, activity, actions, tokens });
+const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive, brand, activity, actions, tokens, care });
 scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care });
 
 // Part of the Sheet could not be prepared: tried again every 10 minutes in the background.
