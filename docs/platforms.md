@@ -1,4 +1,4 @@
-# What each platform allows (checked 1 Dec 2026)
+# What each platform allows (checked 1 Dec 2026; kids fields and lengths 3 Dec 2026)
 
 Official APIs only. These rules change often: check again before relying on them.
 Some official pages could not be opened directly during the check. Items marked (?)
@@ -11,7 +11,8 @@ need a second look in each developer console.
 | Review before full use | None for uploads: since 2 Nov 2026, uploads from unverified projects are no longer locked private (?). An audit is only for more quota | **Audit needed for public posts.** Before the audit: Direct Post is SELF_ONLY only, the account must be private, up to 5 users | Development mode works for accounts with a role on the Meta app, without App Review (?) | Same as Instagram |
 | Native scheduling | `publishAt` | No (the bot posts at the time) | No (the bot posts at the time) | `scheduled_publish_time` |
 | Limits | 100 uploads a day per project (separate bucket since 2026) | 6 starts a minute; daily cap per creator (number not published); inbox: 5 pending drafts in 24 h | 50–100 API posts in 24 h (docs disagree: the bot reads the real number) (?) | 30 Reels per Page in 24 h |
-| File | Up to 256 GB; vertical ≤ 3 min = a Short | ≤ 10 min, chunks of 5–64 MB | MP4/MOV, about 3 s–15 min, ≤ 300 MB (?) | MP4, 9:16, 3–90 s, ≥ 720p |
+| File | Up to 256 GB; square/vertical ≤ 3 min = a Short (help centre; how an API upload is classed is not documented (?)) | ≤ 10 min for the API; each account's own limit is `max_video_post_duration_sec` in creator_info (all accounts take 3 min, some 5 or 10); chunks of 5–64 MB | MP4/MOV, 3 s–15 min, ≤ 300 MB | MP4, 9:16, 3–90 s (error 1363128 when longer), ≥ 720p |
+| Made for kids | `status.selfDeclaredMadeForKids` (the bot sets it from the channel's `for_kids`); `status.madeForKids` is YouTube's own answer (read-only, YouTube may override) | No field in the Content Posting API (checked 3 Dec 2026) | No field in the IG User Media API (`children` means carousel items, not kids) | No field in the Page video / Reels API |
 | AI label | `status.containsSyntheticMedia` (the bot sets it) | `is_aigc` (the bot sets it in direct mode) | `is_ai_generated` reported in 2026 (?) (not sent yet; optional caption line `AI_CAPTION_NOTE`) | Same as Instagram |
 | Tokens | Refresh token (app must be "In production", or it expires after 7 days) | 24 h access, 365-day refresh (bot refreshes and saves) | The linked Page's token, taken from a long-lived user token: does not expire | Page token from a long-lived user token does not expire |
 
@@ -26,6 +27,8 @@ need a second look in each developer console.
   off completely, also remove the app's access in each account (Google account > Third-party access;
   TikTok > Settings > Security > Manage app permissions; Facebook > Settings > Business integrations,
   which also covers Instagram; menu names not checked (?)). Restoring the channel later needs a new sign-in for every account.
+- **Made for kids**: a channel with `for_kids` = yes tells YouTube `selfDeclaredMadeForKids: true` (YouTube then turns off comments, personalised ads and more on those videos). An official YouTube help page still says to use YouTube Studio for made-for-kids uploads, while the API reference lists the field as writable on insert (?): after the first upload of a kids channel, check in YouTube Studio that the video shows "Made for kids". The other three platforms have no such field.
+- **Length**: the bot refuses, before sending, a video longer than the platform takes (Facebook Reels 90 s, Instagram Reels 15 min, TikTok 10 min or the account's own limit). Episodes of 1–3 minutes fit YouTube, TikTok and Instagram, not Facebook Reels.
 
 ## Meta app setup for Facebook and Instagram
 

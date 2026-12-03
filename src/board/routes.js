@@ -167,7 +167,7 @@ export function boardRouter({
       const queued = mine.filter((v) => v.status === 'queued').length;
       out.push({
         id: c.id, name: c.name, color: c.color, platforms: c.platformList, time: c.time, active: c.isActive,
-        hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, practiceNote: c.practiceNote || '', logo: logoPath(c),
+        hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, practiceNote: c.practiceNote || '', forKids: !!c.isForKids, forKidsNote: c.forKidsNote || '', logo: logoPath(c),
         // days of videos left in Drive at this channel's pace (the web warns at 3, more strongly at 1)
         daysLeft: Math.floor(queued / perDay),
         counts: { published: keys.filter((k) => k === 'published').length, drafts: keys.filter((k) => k === 'draft').length, checking: keys.filter((k) => k === 'checking' || k === 'failed').length },
@@ -226,7 +226,7 @@ export function boardRouter({
       video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at, seen: ch ? viewSig(v, ch) : '' } : {}) },
       // "Video 3 of 12": where it sits in the channel's list
       position: { n: i + 1, of: list.length },
-      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, forKids: !!ch.isForKids, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -322,10 +322,11 @@ export function boardRouter({
   }));
 
   api.post('/channel', signedIn, safe('save the channel', async (req, res) => {
-    const { id, platforms, time, active, color, hold, practice } = req.body || {};
+    const { id, platforms, time, active, color, hold, practice, forKids } = req.body || {};
     const patch = { platforms, time, active, color };
     if (typeof hold === 'boolean') patch.hold = hold;
     if (typeof practice === 'boolean') patch.practice = practice;
+    if (typeof forKids === 'boolean') patch.forKids = forKids;
     const r = await A.updateChannel(String(id || ''), patch, req.member.name, 'web');
     if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
     if (r.changed.length) {

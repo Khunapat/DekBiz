@@ -2,8 +2,10 @@
 // user token; the Page token taken from a long-lived user token does not expire.
 // Upload: start -> push the bytes to rupload.facebook.com -> finish (PUBLISHED).
 // Limit: 30 Reels per Page per 24 h. Works in Development mode for people with a role on the app.
+// Length: Page Reels must be 3 to 90 seconds (Reels publishing guide, error 1363128);
+// a longer video is refused before anything is sent.
 
-import { call, sendStream, poll, captionOf, count, PlatformError } from './http.js';
+import { call, sendStream, poll, captionOf, checkLength, count, PlatformError } from './http.js';
 import { grantedPages } from './metaPages.js';
 import { metaAuth, metaProblem } from './instagram.js';
 
@@ -89,6 +91,7 @@ export function makeFacebook({ cfg, fetch = globalThis.fetch, send = sendStream,
     },
 
     async upload({ token, video, file }) {
+      checkLength(video, 90, 'Facebook Reels');
       const at = token.access_token;
       const { data: start } = await call(fetch, `${G}/${token.page_id}/video_reels`, { method: 'POST', form: { upload_phase: 'start', access_token: at } });
       if (!start.video_id) throw new PlatformError('Facebook did not start the upload');

@@ -82,7 +82,7 @@ test('each channel gets a colour in order, written to the Sheet once; a chosen c
   await w.library.ensureColors();
   assert.equal(await w.library.ensureColors(), 0, 'nothing left to fill in');
   const header = w.backend.tabs.Channels[0];
-  assert.deepEqual(header.slice(header.indexOf('updated')), ['updated', 'color', 'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'removed_at', 'removed_by'], 'new columns only ever come after the old ones');
+  assert.deepEqual(header.slice(header.indexOf('updated')), ['updated', 'color', 'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'for_kids', 'removed_at', 'removed_by'], 'new columns only ever come after the old ones');
   const cat = await w.channel('Cat Facts');
   const r = await w.actions.updateChannel(cat.id, { color: '#3f7a22' }, 'Jai', 'web');
   assert.equal(r.ok, true);

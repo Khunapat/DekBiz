@@ -24,6 +24,8 @@ export function explain(err, platform = '') {
   const status = Number(err?.status) || 0;
   const name = PLATFORM_NAME[platform] || platform || 'The platform';
   const is = (re) => re.test(raw);
+  // refused by the bot itself before sending (longer than the platform takes): said as is
+  if (err?.tooLong) return { kind: 'refused', plain: raw, raw };
   if (is(/not connected/i)) return { kind: 'setup', plain: `No ${name} account is connected for this channel.`, raw };
   if (is(/app is not set up/i)) return { kind: 'setup', plain: `The ${name} app keys are not set up on the server yet.`, raw };
   if (status === 401 || is(/connect(ed)? (the account )?again|invalid_grant|access (was removed|expired)|token (has )?expired|expired token|invalid.*access token|access_token_invalid|OAuthException|session has been invalidated|refused the refresh token|unauthorized/i)) {

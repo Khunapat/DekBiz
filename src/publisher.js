@@ -375,6 +375,12 @@ export class Publisher {
         await this.say('info', 'upload', `Practice: "${title(v)}" was NOT sent to ${name} (${ch.name} is in practice mode).`, about);
         return { result: await save({ status: 'posted', url: '', privacy: 'practice', note: 'practice: nothing was sent', error: 'practice' }) };
       }
+      if (p === 'youtube' && v.approved_sig) {
+        let okd = 'no';
+        try { okd = JSON.parse(v.approved_sig).kids || 'no'; } catch { okd = 'no'; }
+        const now = chNow?.isForKids ? 'yes' : 'no';
+        if (okd !== now) await this.say('warn', 'upload', `"${title(v)}" goes to YouTube marked ${now === 'yes' ? 'MADE for kids' : 'NOT made for kids'}: the channel's "Made for kids" setting was switched after ${v.decided_by || 'someone'} approved it (YouTube always gets the setting as it is at the moment of sending).`, about);
+      }
       if (!dupOk(v, p)) {
         const dup = await this.keep(() => this.library.duplicateOf(v, p));
         if (dup) {
@@ -408,7 +414,7 @@ export class Publisher {
       const mine = await this.keep(() => this.library.startTry({ ...row, status: 'sending', url: '', remote_id: '', error: '', finished: '', privacy: '', published_at: '', published_by: '' }, prev));
       if (!mine) { wroteSending = false; return { again: true }; }
       this.sending.add(k);
-      return { token };
+      return { token, ch: chNow };
     };
 
     const tries = 1 + (this.cfg.care?.uploadRetries ?? 0);
@@ -437,7 +443,7 @@ export class Publisher {
         let out;
         try {
           // a refreshed token is not saved back if the channel was removed meanwhile
-          out = await platform.upload({ token: go.token, video: v, file, onToken: (next) => this.library.keepToken(this.tokens, v.channel_id, key, next) });
+          out = await platform.upload({ token: go.token, video: v, file, channel: go.ch || ch, onToken: (next) => this.library.keepToken(this.tokens, v.channel_id, key, next) });
         } catch (err) {
           const why = explain(err, p);
           const raw = this.activity.clean(why.raw, 300);
@@ -461,7 +467,7 @@ export class Publisher {
             await this.say('error', 'upload', `Not sure whether "${title(v)}" reached ${name}: ${why.plain} The video had already been sent when this happened, so it may be posted. Someone should look at the ${name} account, then choose "It is there" or "Post again". (${name} said: ${raw})`, about);
             return await save({ status: 'unconfirmed', error: raw, plain: `${why.plain} The video may already be there: check the account first.` });
           }
-          await this.say('error', 'upload', `Could not post "${title(v)}" to ${name}${n > 1 ? ` after ${n} tries` : ''}: ${why.plain} (${name} said: ${raw})`, about);
+          await this.say('error', 'upload', `Could not post "${title(v)}" to ${name}${n > 1 ? ` after ${n} tries` : ''}: ${why.plain}${err?.tooLong ? '' : ` (${name} said: ${raw})`}`, about);
           return await save({ status: 'failed', error: raw, plain: why.plain });
         }
         // The platform took the video. From here on nothing may turn this into a failure.

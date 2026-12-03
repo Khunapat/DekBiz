@@ -6,7 +6,7 @@
 //                      SELF_ONLY (private) and only to accounts set to private.
 // AI-made videos are marked with post_info.is_aigc (direct mode).
 
-import { call, sendStream, poll, captionOf, parseBig, count, PlatformError } from './http.js';
+import { call, sendStream, poll, captionOf, parseBig, count, checkLength, PlatformError } from './http.js';
 import { readRange } from '../drive.js';
 
 const AUTH = 'https://www.tiktok.com/v2/auth/authorize/';
@@ -162,12 +162,15 @@ export function makeTiktok({ cfg, fetch = globalThis.fetch, send = sendStream, d
     },
 
     async upload({ token, video, file, onToken }) {
+      // the API takes 10 minutes at most; each creator may have a lower limit (creator_info)
+      checkLength(video, 600, 'TikTok');
       const at = await accessToken(token, onToken);
       const { chunkSize, count } = chunkPlan(file.size);
       const source_info = { source: 'FILE_UPLOAD', video_size: file.size, chunk_size: chunkSize, total_chunk_count: count };
       let init;
       if (c.mode === 'direct') {
         const info = await api('/post/publish/creator_info/query/', at, {});
+        checkLength(video, Number(info.max_video_post_duration_sec) || 0, 'This TikTok account');
         const options = info.privacy_level_options || [];
         const privacy = options.includes(c.privacy) ? c.privacy : options.includes('SELF_ONLY') ? 'SELF_ONLY' : options[0];
         init = await api('/post/publish/video/init/', at, {

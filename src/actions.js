@@ -21,8 +21,15 @@ export const cleanUrl = (u) => { const s = String(u || '').trim(); return /^http
 
 /** One log row per video that went back to waiting for approval because something changed after the OK. */
 export async function logResets(activity, resets = [], { who = 'bot', chat = 'schedule', cause = '' } = {}) {
-  for (const { video: v, changes, by } of resets) {
-    await Promise.resolve(activity.warn('approval_reset', `"${title(v)}" went back to waiting for approval: ${sayChanges(changes)} changed${cause ? ` (${cause})` : ' in Drive'} after ${by || 'someone'} approved it. Nothing is posted until someone approves it again.`, { who, chat, channel: v.channel || '', video: `${title(v)} (${v.id})` })).catch(() => {});
+  for (const { video: v, changes, by, where } of resets) {
+    await Promise.resolve(activity.warn('approval_reset', `"${title(v)}" went back to waiting for approval: ${sayChanges(changes)} changed${where ? ` ${where}` : cause ? ` (${cause})` : ' in Drive'} after ${by || 'someone'} approved it. Nothing is posted until someone approves it again.`, { who, chat, channel: v.channel || '', video: `${title(v)} (${v.id})` })).catch(() => {});
+  }
+}
+
+/** One plain log row per channel whose "Made for kids" cell was switched by hand in the Sheet. */
+export async function logKids(activity, switched = [], { who = 'bot', chat = 'schedule' } = {}) {
+  for (const { channel: c, on } of switched) {
+    await Promise.resolve(activity[on ? 'info' : 'warn']('settings', `The for_kids cell of ${c.name} was changed in the Sheet: made for kids is now ${on ? 'ON (YouTube is told the videos are made for children: no comments, no personalised ads)' : 'OFF (YouTube is told the videos are not made for children)'}.`, { who, chat, channel: c.name || '' })).catch(() => {});
   }
 }
 
@@ -453,6 +460,8 @@ export class Actions {
    *   active   false = "Pause new planning": no new videos are proposed (approved ones still go)
    *   hold     true = "Hold all uploads": nothing at all is sent for this channel until released
    *   practice true = nothing is really sent; results say "practice"
+   *   forKids  true = "Made for kids": YouTube is told the videos are made for children
+   *            (selfDeclaredMadeForKids). Approved videos of the channel must be approved again.
    */
   async updateChannel(channelId, patch, by, via = 'web') {
     const cur = await this.library.channel(channelId);
@@ -474,7 +483,7 @@ export class Actions {
       next.active = patch.active ? 'yes' : 'no';
       if (!!patch.active !== cur.isActive) said.push(patch.active ? 'new planning switched back on' : 'new planning paused (no new videos are proposed; approved ones still go out)');
     }
-    const header = (patch.hold !== undefined || patch.practice !== undefined) ? await this.db.headerOf('Channels') : [];
+    const header = (patch.hold !== undefined || patch.practice !== undefined || patch.forKids !== undefined) ? await this.db.headerOf('Channels') : [];
     if (patch.hold !== undefined && !!patch.hold !== cur.isHeld) {
       if (!header.includes('hold_at')) return { ok: false, status: 409, text: 'The hold cannot be saved yet: the Channels tab of the Sheet has no "hold_at" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
       Object.assign(next, patch.hold ? { hold_at: this.library.stamp(), hold_by: by } : { hold_at: '', hold_by: '' });
@@ -484,6 +493,12 @@ export class Actions {
       if (!header.includes('practice')) return { ok: false, status: 409, text: 'Practice mode cannot be saved yet: the Channels tab of the Sheet has no "practice" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
       next.practice = patch.practice ? 'yes' : '';
       said.push(patch.practice ? 'practice mode on (nothing is really sent)' : 'practice mode off (posts are real and public)');
+    }
+    const kidsChanged = patch.forKids !== undefined && !!patch.forKids !== !!cur.isForKids;
+    if (kidsChanged) {
+      if (!header.includes('for_kids')) return { ok: false, status: 409, text: '"Made for kids" cannot be saved yet: the Channels tab of the Sheet has no "for_kids" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
+      next.for_kids = patch.forKids ? 'yes' : '';
+      said.push(patch.forKids ? 'made for kids ON (YouTube: no comments, no personalised ads)' : 'made for kids OFF (YouTube is told the videos are not for children)');
     }
     if (patch.color !== undefined) {
       const color = normalizeColor(patch.color);
@@ -496,8 +511,12 @@ export class Actions {
       if (color !== cur.color) said.push(`colour: ${color} (was ${cur.color})`);
     }
     const channel = await this.library.updateChannel(cur.id, next);
-    if (said.length) await this.activity[next.hold_at || next.practice === '' ? 'warn' : 'info']('settings', `${by} changed ${cur.name}: ${said.join('; ')}.`, this.aboutCh(cur, by, via));
+    // remembered at once, so the hourly check does not report it again as a Sheet edit
+    if (kidsChanged) await this.library.seenKids([{ id: cur.id, isForKids: !!patch.forKids }]).catch(() => {});
+    if (said.length) await this.activity[next.hold_at || next.practice === '' || next.for_kids === '' ? 'warn' : 'info']('settings', `${by} changed ${cur.name}: ${said.join('; ')}.`, this.aboutCh(cur, by, via));
     if (next.platforms !== undefined && next.platforms !== cur.platformList.join(', ')) await this.recheck(cur.id, by, via, 'the platforms changed');
+    // an approval was given for the setting as it was: approved videos are asked about again
+    if (kidsChanged) await this.recheck(cur.id, by, via, '"Made for kids" was switched');
     return { ok: true, channel, before: cur, changed: said, text: said.length ? `${cur.name}: ${said.join('; ')}` : 'Nothing changed.' };
   }
 
@@ -651,7 +670,11 @@ export class Actions {
     if (r.missing) lines.push(`${r.missing} video${r.missing > 1 ? 's are' : ' is'} no longer in Drive.`);
     await this.activity.info('scan', scanSentence(r, `${by} asked to re-read Drive.`), { who: by, chat: via });
     await logResets(this.activity, r.reset, { who: by, chat: via });
-    if (r.reset?.length) lines.push(`${r.reset.length} approved video${r.reset.length === 1 ? '' : 's'} changed in Drive and need${r.reset.length === 1 ? 's' : ''} a new OK.`);
+    await logKids(this.activity, r.kidsSwitched, { who: by, chat: via });
+    const inDrive = (r.reset || []).filter((x) => !x.where).length;
+    const bySetting = (r.reset || []).length - inDrive;
+    if (inDrive) lines.push(`${inDrive} approved video${inDrive === 1 ? '' : 's'} changed in Drive and need${inDrive === 1 ? 's' : ''} a new OK.`);
+    if (bySetting) lines.push(`${bySetting} approved video${bySetting === 1 ? '' : 's'} need${bySetting === 1 ? 's' : ''} a new OK because a channel setting was changed in the Sheet.`);
     return { ok: true, result: r, text: lines.join('\n') };
   }
 }

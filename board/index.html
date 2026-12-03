@@ -711,6 +711,9 @@ function vChannel(r) {
         <section class="card span4"><div class="card-head"><h2>Practice mode</h2><span class="tag ${c.practice ? 'warn' : 'todo'}">${c.practice ? 'On' : 'Off'}</span></div>
           <p class="small muted">${c.practice ? 'Uploads are only pretended: results say "Practice · nothing sent". Switch it off to post for real.' : 'Off: posts are real. Switch it on to try the whole flow without sending anything to the platforms.'}</p>${c.practiceNote ? `<div class="note warn">${esc(c.practiceNote)}</div>` : ''}
           <div class="btns"><label class="switch"><input type="checkbox" data-act="practice" ${c.practice ? 'checked' : ''}><i></i><span class="small">${c.practice ? 'Practice (nothing sent)' : 'Real posting'}</span></label></div></section>
+        <section class="card span4"><div class="card-head"><h2>Made for kids (YouTube)</h2><span class="tag ${c.forKids ? 'done' : 'todo'}">${c.forKids ? 'On' : 'Off'}</span></div>
+          <p class="small muted">${c.forKids ? 'On: YouTube is told these videos are made for children, so YouTube turns off comments and personalised ads on them (YouTube rules and US law, COPPA).' : 'Off: YouTube is told these videos are not made for children. Switch it on if this channel is for kids: YouTube then turns off comments and personalised ads.'} Changing it sends this channel\'s approved videos back for a new OK. You can also type yes in the channel\'s for_kids cell in the Sheet.</p>${c.forKidsNote ? `<div class="note warn">${esc(c.forKidsNote)}</div>` : ''}
+          <div class="btns"><label class="switch"><input type="checkbox" data-act="forkids" ${c.forKids ? 'checked' : ''}><i></i><span class="small">${c.forKids ? 'Made for kids' : 'Not made for kids'}</span></label></div></section>
         <section class="card span4 danger-zone" style="border-color:var(--blocked)"><div class="card-head"><h2>Remove this channel</h2><span class="tag blocked">Danger zone</span></div>
           <p class="small"><b>What happens:</b> ${esc(APP.name || 'the app')} stops planning and posting for this channel, deletes its saved sign-ins, and hides it from the Overview, the LINE cards and the lists. Its Drive folder is ignored.</p>
           <p class="small muted"><b>What does NOT happen:</b> nothing is deleted on YouTube, TikTok, Instagram, Facebook or in Drive. Its videos and history stay. It can be restored from Help.</p>
@@ -812,7 +815,7 @@ function videoSide() {
   return `<section class="card" style="${cv(c?.color)}">
       <div class="band cband"><span style="display:flex;gap:10px;align-items:center;min-width:0">${clogo(c || { name: v.channel })}<b>${esc(c?.name || v.channel || '')}</b></span><span>${esc([v.series, v.title ? v.episode : ''].filter(Boolean).join(' · '))}</span></div>
       <h1 class="vtitle">${esc(vTitle(v))}${len ? ` <span class="chip num" title="Length">${ic('clock', 'sm')}${esc(len)}</span>` : ''}</h1>
-      <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${D.views?.total > 0 ? `<span class="chip num" title="Views on every platform it is published on">${esc(fmtN(D.views.total))} views</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
+      <div class="tags">${stag(st)}${when ? `<span class="chip">${ic('clock', 'sm')}${esc(when)}${c?.hold && ['proposed', 'approved'].includes(v.status) ? ' (on hold)' : ''}</span>` : ''}${D.views?.total > 0 ? `<span class="chip num" title="Views on every platform it is published on">${esc(fmtN(D.views.total))} views</span>` : ''}${String(v.ai || '').toLowerCase().startsWith('y') ? '<span class="chip">Labelled as AI-made</span>' : ''}${c?.forKids && (c.platforms || []).includes('youtube') ? '<span class="chip">YouTube: made for kids</span>' : ''}${D.position && can ? `<span class="chip num">Video ${esc(D.position.n)} of ${esc(D.position.of)}</span>` : ''}<button class="btn sm jump" type="button" data-act="jump">Post text ↓</button></div>
       ${say ? `<p class="small muted">${esc(say)}</p>` : ''}
       ${can && !gone && todo.length ? `<div class="note ${st.tone === 'bad' ? 'bad' : 'warn'}"><b>Still to do:</b> ${todo.map(esc).join(' ')}</div>` : ''}
       ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
@@ -1116,6 +1119,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.f === 'q') return; // the search box applies while typing (below)
   if (el.dataset.f) { AF[el.dataset.f] = el.value; AF.limit = 300; AROWS = null; show(); return; }
   if (el.dataset.act === 'practice') return saveChannel({ practice: el.checked }, el);
+  if (el.dataset.act === 'forkids') return saveChannel({ forKids: el.checked }, el);
   if (el.dataset.act === 'plat') {
     const list = [...document.querySelectorAll('[data-act=plat]')].filter((i) => i.checked).map((i) => i.dataset.p);
     return saveChannel({ platforms: list }, el);

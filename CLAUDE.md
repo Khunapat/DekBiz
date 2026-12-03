@@ -74,6 +74,13 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   tries would vanish from the lists). An Approve with no token (old card, old page) is
   refused. "Post anyway" marks are `platform:md5-start` (`library.dupOk`). Only `privacy 'practice'` rows
   can be "sent for real"; old dry-run rows are `nothingSent` but never re-sent.
+  **Made for kids** (`Channels.for_kids`, `library.isForKidsCh`, read like `practice`): YouTube
+  gets `selfDeclaredMadeForKids` from the channel the publisher read fresh (`upload({ channel })`);
+  it is part of `approved_sig` (`kids`; an approval without it counts as off), so switching it
+  resets approvals (web: `Actions.updateChannel`; Sheet: the hourly `sync` runs
+  `recheckApprovals` for every channel). Only YouTube has such a field. Platforms refuse a
+  video longer than they take BEFORE sending (`http.checkLength`: Facebook 90 s, Instagram
+  15 min, TikTok 10 min / creator_info). Tests: `test/forkids.test.js`.
   **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
   `scheduler.isFailure` decides the failure report exactly as before (a platform with no
   result of the run is a failure).
@@ -131,7 +138,10 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   Channels logo, logo_v, hold_at, hold_by, practice; Videos md5, modified, duration,
   approved_sig, dup_ok; Uploads md5, published_at, published_by. New Kv key `stats:last`.
   No new pushes. `npm run cards` draws the sample cards as a web page.
-- Branch `claude/bigger-channel-logos` (off `claude/dekbiz-publishing`) makes channel logos fill
+- Branch `claude/channel-for-kids` (a pull request into `claude/dekbiz-publishing`) adds the
+  per-channel **Made for kids** setting (new column Channels `for_kids`) for the kids' cartoon
+  channel, and refuses, before sending, videos longer than a platform takes. No new pushes.
+- Branch `claude/bigger-channel-logos` (merged, live) makes channel logos fill
   their round spots: `squareLogo` (src/logos.js) trims clear margins (and a plain background),
   and scales the visible part to reach `REACH` (0.46) of the side, never cut by the circle;
   the web's `.clogo` has no inner padding. Change `LOGO_FIT` whenever the fitting changes
@@ -152,6 +162,10 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   `channel_removed` / `channel_restored` (kind Settings). Restore leaves it paused and not
   connected. Nothing is deleted on any platform or in Drive. Tests: `test/remove.test.js`.
   No new pushes. Not checked against live services.
+- Branch `claude/views-forkids-together` = `claude/views-and-remove-channel` + `claude/channel-for-kids`
+  merged (Channels columns in this order: `for_kids`, `removed_at`, `removed_by`). Merging it alone
+  into `claude/dekbiz-publishing` deploys all three changes. Removed channels are skipped by the
+  hourly "Made for kids" check.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

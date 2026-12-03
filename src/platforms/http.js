@@ -98,6 +98,22 @@ export async function poll(check, { everyMs = 5000, timeoutMs = 10 * 60_000, wai
 }
 
 /** Caption text for platforms with one text field. */
+/** "2:05" */
+export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+/**
+ * A video longer than the platform takes is refused BEFORE anything is sent (a clear
+ * "failed", Retry-safe), instead of an upload the platform throws away. Uses the length
+ * Drive gave (Videos.duration, seconds); no length known = let the platform decide.
+ */
+export function checkLength(video, maxSec, name) {
+  const s = Number(video?.duration) || 0;
+  if (s && maxSec && s > maxSec) {
+    const e = new PlatformError(`${name} takes videos up to ${mmss(maxSec)} only; this one is ${mmss(s)}. Nothing was sent. Make it shorter, or switch this platform off for the channel.`, { status: 422, definite: true });
+    e.tooLong = true;
+    throw e;
+  }
+}
+
 export function captionOf(v, { max = 2200, note = '' } = {}) {
   const parts = [v.caption, v.hashtags, v.ai === 'yes' && note ? note : ''].map((s) => String(s || '').trim()).filter(Boolean);
   return parts.join('\n\n').slice(0, max);

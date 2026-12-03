@@ -1,6 +1,9 @@
 // YouTube Data API v3: resumable upload pushed from the server (YouTube can't pull
-// from a URL). A vertical video up to 3 minutes becomes a Short by itself.
+// from a URL). A vertical video up to 3 minutes becomes a Short by itself; a longer one is a
+// normal video (its link is then youtube.com/watch).
 // AI-made videos are marked with status.containsSyntheticMedia.
+// A channel set to "Made for kids" (Channels.for_kids) sends status.selfDeclaredMadeForKids
+// true (YouTube then turns off comments and personalised ads, as its policy and COPPA require).
 // Quota (2026): a separate bucket of 100 videos.insert calls a day per project.
 
 import { call, sendStream, count, PlatformError } from './http.js';
@@ -80,7 +83,7 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
       return { got, problem: null };
     },
 
-    async upload({ token, video, file }) {
+    async upload({ token, video, file, channel }) {
       const at = await accessToken(token);
       const tags = String(video.hashtags || '').split(/\s+/).map((h) => h.replace(/^#/, '')).filter(Boolean).slice(0, 30);
       const meta = {
@@ -89,7 +92,7 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
           description: [video.caption, video.hashtags].filter(Boolean).join('\n\n').slice(0, 4900),
           tags, categoryId: c.categoryId,
         },
-        status: { privacyStatus: c.privacy, selfDeclaredMadeForKids: false, containsSyntheticMedia: video.ai === 'yes' },
+        status: { privacyStatus: c.privacy, selfDeclaredMadeForKids: !!channel?.isForKids, containsSyntheticMedia: video.ai === 'yes' },
       };
       const start = await call(fetch, `${UPLOAD}?uploadType=resumable&part=snippet,status`, {
         method: 'POST', json: meta,
@@ -104,7 +107,7 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
       if (!id) throw new PlatformError('YouTube did not return a video id');
       const privacy = res.data.status?.privacyStatus || c.privacy;
       return {
-        url: `https://youtube.com/shorts/${id}`, remoteId: id, privacy,
+        url: Number(video.duration) > 180 ? `https://youtube.com/watch?v=${id}` : `https://youtube.com/shorts/${id}`, remoteId: id, privacy,
         note: privacy !== c.privacy ? `YouTube set it to ${privacy}` : '',
       };
     },
