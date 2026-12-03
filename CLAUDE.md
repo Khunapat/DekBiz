@@ -125,6 +125,11 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   Channels logo, logo_v, hold_at, hold_by, practice; Videos md5, modified, duration,
   approved_sig, dup_ok; Uploads md5, published_at, published_by. New Kv key `stats:last`.
   No new pushes. `npm run cards` draws the sample cards as a web page.
+- Branch `claude/bigger-channel-logos` (off `claude/dekbiz-publishing`) makes channel logos fill
+  their round spots: `squareLogo` (src/logos.js) trims clear margins (and a plain background),
+  and scales the visible part to reach `REACH` (0.46) of the side, never cut by the circle;
+  the web's `.clogo` has no inner padding. Change `LOGO_FIT` whenever the fitting changes
+  (it is in the address, so cached copies are replaced). Tests: `test/logos.test.js`.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform
