@@ -620,7 +620,10 @@ function videoSide() {
     actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '') + (failed.length || !unsure.length ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
       + ((S?.attention || []).some((a) => a.videoId === v.id) ? b('dismiss', 'Stop reminding', 'x') : '');
     say = unsure.length ? `It may already be on ${unsure.map((u) => P[u.platform]).join(', ')}. Check the account first: "It is there" marks it posted, "Post again" sends it again.` : 'It did not post everywhere. "Try again" sends it only to the platforms that failed.';
-  } else if (v.status === 'posted') { say = 'Posted everywhere it should go.'; }
+  } else if (v.status === 'posted') {
+    say = 'Posted everywhere it should go.';
+    if (unsure.length) { actions = b('confirm', 'It is there', 'tick'); say = `Posted, but the result for ${unsure.map((u) => P[u.platform]).join(', ')} was never written down. Check the account, then tap "It is there".`; }
+  }
   else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
   else if (v.status === 'missing') { say = 'Its folder is no longer in Drive.'; }
   const rows = plats.map((p) => {

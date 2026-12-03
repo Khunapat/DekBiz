@@ -20,7 +20,7 @@ import { makeBrand } from './brand.js';
 import { Activity } from './activity.js';
 import { Actions } from './actions.js';
 import { Care } from './health.js';
-import { greet } from './startup.js';
+import { greet, keepReady } from './startup.js';
 
 const cfg = loadConfig();
 const brand = makeBrand(cfg);
@@ -52,17 +52,12 @@ const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand 
 const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive, brand, activity, actions, tokens });
 scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care });
 
-let ready = null;
-let greeted = false;
-function init() {
-  ready ||= db.init().then(async (problems) => {
-    await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems, again: greeted });
-    greeted = true;
-    // Part of the Sheet could not be prepared: try again in 10 minutes (next request after that).
-    if (problems.length) setTimeout(() => { ready = null; }, 10 * 60_000).unref?.();
-  }).catch((err) => { ready = null; throw err; });
-  return ready;
-}
+// Part of the Sheet could not be prepared: tried again every 10 minutes in the background.
+const init = keepReady(async ({ again }) => {
+  const problems = await db.init();
+  await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems, again });
+  return problems;
+});
 
 const shell = makeShell({ brand, liffId: cfg.board.liffId });
 const web = webRoutes({ cfg, init, library, drive, tokens, platforms, links, bot, base, brand, shell, actions, activity });

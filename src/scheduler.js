@@ -55,7 +55,15 @@ export class Scheduler {
       });
     }
     if (morning) {
-      await this.db.kvSet(key, true);
+      // Marked done BEFORE the card goes (never two cards). If the write's answer is an
+      // error, read it back: it may have landed (then the card is ours to make now).
+      morning = await this.db.kvSet(key, true).then(() => true, async (err) => {
+        const landed = await this.db.kvGet(key, false, { fresh: true }).catch(() => false);
+        if (!landed) await Promise.resolve(this.activity.error('cron_error', `Could not mark the morning card as made (${this.activity.clean?.(err?.message || err, 200) ?? err}). It is tried again at the next hourly check.`, { chat: 'schedule' })).catch(() => {});
+        return landed === true;
+      });
+    }
+    if (morning) {
       out.daily = await this.daily().catch(async (err) => {
         await this.activity.error('cron_error', `The daily jobs (account check, summary, log archive) failed: ${err?.message || err}`, { chat: 'schedule' });
         return { error: String(err?.message || err) };

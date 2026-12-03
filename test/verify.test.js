@@ -1100,12 +1100,15 @@ test('with a platform switched off, a Retry run and the 70-minute cut-off check 
   const w = await makeWorld();
   await w.connect('Night Tales', ['youtube', 'tiktok']);
   const door = await approved(w);
+  w.platforms.youtube.fail = 'YouTube said no';
   w.platforms.tiktok.fail = 'TikTok said no';
   await w.scheduler.tick();
-  assert.equal((await sheetVideo(w, door.id)).status, 'partial');
+  assert.equal((await sheetVideo(w, door.id)).status, 'failed');
   await w.connect('Night Tales', ['youtube']);
+  w.platforms.youtube.fail = null;
   w.setNow(at('13:30'));
-  await w.tap('Jai', tapData('retry', { v: door.id }));
+  await w.tap('Jai', tapData('retry', { v: door.id })); // YouTube posts now; TikTok is off
+  assert.equal(w.platforms.youtube.uploads.length, 1);
   assert.equal((await sheetVideo(w, door.id)).status, 'partial', 'the run counts TikTok too');
   // a run cut off by a restart while TikTok is off
   await w.db.update('Videos', 'id', door.id, { status: 'uploading', updated: at('13:40').toISOString() });
@@ -1183,4 +1186,70 @@ test('"It is there" is logged even when the video\'s own status cannot be writte
   assert.equal(r.ok, true);
   assert.ok((await w.log()).some((x) => x.action === 'confirm_posted' && /Kiak checked YouTube/.test(x.detail)));
   assert.equal((await row(w, door.id, 'youtube')).status, 'posted');
+});
+
+// ---- final check round -------------------------------------------------------------------
+test('Retry with nothing left to send says why, and costs no push', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube', 'tiktok']);
+  const door = await approved(w);
+  w.platforms.tiktok.fail = 'TikTok said no';
+  await w.scheduler.tick();
+  await w.connect('Night Tales', ['youtube']); // TikTok taken off this channel for good
+  const pushes = w.client.pushes.length;
+  const r = await w.actions.retry(door.id, 'Jai', 'LINE');
+  assert.equal(r.ok, false);
+  assert.match(r.text, /Nothing to send.*TikTok is switched off for this channel/);
+  w.setNow(at('13:30'));
+  await w.tap('Jai', tapData('retry', { v: door.id }));
+  assert.equal(w.client.pushes.length, pushes, 'no report push');
+  assert.equal(w.platforms.youtube.uploads.length, 1);
+});
+
+test('the morning card is made when its "done" mark landed although the Sheet answered with an error', async () => {
+  for (const landed of [true, false]) {
+    const w = await makeWorld();
+    await w.connect('Night Tales', ['youtube']);
+    const door = await approved(w);
+    await w.db.update('Videos', 'id', door.id, { status: 'approved', plan_date: '2026-12-02', plan_time: '08:00' });
+    const real = w.db.kvSet.bind(w.db);
+    let once = true;
+    w.db.kvSet = async (key, value) => {
+      if (once && key.startsWith('ran:review:')) { once = false; if (landed) await real(key, value); throw new Error('socket hang up'); }
+      return real(key, value);
+    };
+    const reviews = () => w.client.pushes.filter((p) => /Approve/.test(JSON.stringify(p.messages))).length;
+    const before = reviews();
+    w.setNow(at('08:00', '2026-12-02'));
+    const out = await w.scheduler.tick();
+    assert.equal(out.uploads?.uploaded, 1, 'the upload due at 08:00 still went');
+    assert.equal(reviews() - before, landed ? 1 : 0, landed ? 'made at 08:00' : 'not at 08:00');
+    w.setNow(at('09:00', '2026-12-02'));
+    await w.scheduler.tick();
+    w.setNow(at('10:00', '2026-12-02'));
+    await w.scheduler.tick();
+    assert.equal(reviews() - before, 1, 'exactly one morning card that day');
+  }
+});
+
+test('re-preparing the Sheet runs in the background: a hiccup then never fails a request', async () => {
+  const { keepReady } = await import('../src/startup.js');
+  const timers = [];
+  let calls = 0;
+  const setup = async () => { calls++; if (calls === 2) throw new Error('429 on listTabs'); return [{ tab: 'Log', missing: ['x'], error: 'protected' }]; };
+  const init = keepReady(setup, { retryMs: 1, timer: (fn) => { timers.push(fn); return null; } });
+  await init();
+  assert.equal(calls, 1);
+  assert.equal(timers.length, 1, 'a retry is planned');
+  timers.shift()(); // the retry hits a hiccup...
+  await settle();
+  await init(); // ...and a request at that moment is still served
+  assert.equal(calls, 2, 'the request did not wait for, or re-run, the set-up');
+  assert.equal(timers.length, 1, 'tried again later');
+  // a set-up that fails before ever working is tried again by the next request
+  let n = 0;
+  const init2 = keepReady(async () => { if (n++ === 0) throw new Error('not shared yet'); return []; }, { timer: () => null });
+  await assert.rejects(init2(), /not shared yet/);
+  await init2();
+  assert.equal(n, 2);
 });

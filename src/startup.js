@@ -10,6 +10,26 @@
  * `problems`: what Db.init() could not do ([{ tab, missing, error }]).
  * Returns { started, problem } saying which rows were written.
  */
+/**
+ * `init()` for the server: prepares the Sheet once (requests wait for that, and a
+ * failure is tried again by the next request). While part of it could not be done,
+ * it is tried again every `retryMs` IN THE BACKGROUND: requests keep being served by
+ * the set-up that worked, so a hiccup during a retry never drops a person's tap.
+ */
+export function keepReady(setup, { retryMs = 10 * 60_000, timer = setTimeout } = {}) {
+  let ready = null;
+  const again = () => {
+    const t = timer(() => {
+      setup({ again: true }).then((problems) => { if (problems?.length) again(); }, () => again());
+    }, retryMs);
+    t?.unref?.();
+  };
+  return () => {
+    ready ||= setup({ again: false }).then((problems) => { if (problems?.length) again(); }).catch((err) => { ready = null; throw err; });
+    return ready;
+  };
+}
+
 export async function greet({ db, library, activity, cfg, brand, aiLabel = '', problems = [], again = false }) {
   const out = { started: false, problem: false };
 

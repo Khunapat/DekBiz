@@ -135,6 +135,14 @@ export class Actions {
       force = still.map((u) => `${u.platform}@${u.started || ''}`);
       await this.activity.warn('post_again', `${by} asked to send "${title(v)}" again to ${still.map((u) => PLATFORM_NAME[u.platform]).join(', ')}, after checking that the earlier try did not arrive.`, this.about(v, by, via));
     } else {
+      // Nothing a run could send: every platform the channel posts to now has it (or waits
+      // for a person). A platform that was switched off keeps the video "some platforms only".
+      const on = (await this.library.channel(v.channel_id))?.platformList || [];
+      const left = on.filter((p) => !['posted', 'sending', 'unconfirmed'].includes(ups.find((u) => u.platform === p)?.status));
+      if (on.length && !left.length && !unsure.some((u) => on.includes(u.platform))) {
+        const off = ups.filter((u) => u.status !== 'posted' && !on.includes(u.platform)).map((u) => PLATFORM_NAME[u.platform]);
+        return { ok: false, why: 'nothing to send', video: v, text: `Nothing to send: every platform this channel posts to has it.${off.length ? ` ${off.join(', ')} ${off.length === 1 ? 'is' : 'are'} switched off for this channel: switch ${off.length === 1 ? 'it' : 'them'} on again to send it there, or tap "Stop reminding" on the video's page.` : ''}` };
+      }
       await this.activity.info('retry', `${by} asked to try "${title(v)}" again on the platforms that failed.`, this.about(v, by, via));
     }
     return {

@@ -188,6 +188,9 @@ request limit, and uploads run inside an open request so the CPU stays on.
   formulas, numbers, dates and columns people added are never rewritten, and two writes
   to the same row at the same moment do not undo each other. Every change to a video is
   decided on its row as it is at that moment, not on a copy from a few seconds before.
+- **A platform switched off keeps its videos "posted on some platforms only".** Retry then
+  says there is nothing to send (no run, no push) and points to switching it back on or
+  **Stop reminding**.
 - **Passing failures are retried.** When a platform is busy or unreachable *and nothing
   was sent yet*, the bot waits (`UPLOAD_RETRY_WAIT` seconds, then three times longer)
   and tries again, up to `UPLOAD_RETRIES` more times. If it still fails, the report card
