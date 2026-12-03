@@ -5,9 +5,9 @@
 // Each method returns { ok, text, video? / channel? }: `text` is one plain
 // sentence saying what happened (shown in LINE and on the web).
 
-import { PLATFORMS, PLATFORM_NAME, dupOk } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, dupOk, fileChangedNote, isFileChanged } from './library.js';
 import { roundUpHour, isDayKey, isTime, formatDay } from './dates.js';
-import { sayChanges, isDraft, isPractice, isPublished, postSlot } from './states.js';
+import { sayChanges, isDraft, isPractice, nothingSent, isPublished, postSlot } from './states.js';
 import { tokenKey } from './tokens.js';
 import { normalizeColor } from './colors.js';
 import { healthKey, DISMISSED } from './health.js';
@@ -62,7 +62,7 @@ export class Actions {
       const ups = r.ups || (await this.library.uploads(r.video.id, { fresh: true }).catch(() => []));
       const names = (f) => ups.filter(f).map((u) => PLATFORM_NAME[u.platform] || u.platform);
       const drafts = names(isDraft);
-      const practice = names(isPractice);
+      const practice = names(nothingSent);
       if (drafts.length) text = `It was already sent, but ${drafts.join(', ')} ${drafts.length === 1 ? 'has' : 'have'} it only as a draft or private post: it is not public there yet. Publish it in the app, then tap "It's public now".`;
       else if (practice.length && !ups.some(isPublished)) text = 'It already went through in practice mode: nothing was really sent.';
     }
@@ -76,8 +76,17 @@ export class Actions {
   }
 
   // ---- videos ----------------------------------------------------------------
-  async approve(id, by, via = 'LINE') {
-    const r = await this.library.approve(id, by);
+  /** `seen`: the version the person was shown (states.viewSig), from the card or the web page. */
+  async approve(id, by, via = 'LINE', { seen } = {}) {
+    const r = await this.library.approve(id, by, { seen });
+    if (!r.ok && r.why === 'old card') {
+      return { ok: false, why: 'changed', video: r.video, changes: [], text: via === 'LINE' ? 'Not approved: this button is from a card made before an update, so it cannot show which version you saw. Here is the video as it is now: approve it from this card if it looks right.' : 'Not approved: reload the page and look at the video again, then approve.' };
+    }
+    if (!r.ok && r.why === 'changed') {
+      const what = sayChanges(r.changes || []);
+      await this.activity.info('approve', `${by} tapped Approve on "${title(r.video)}", but ${what} had changed since it was shown, so it was NOT approved. The new version was shown instead.`, this.about(r.video, by, via));
+      return { ok: false, why: 'changed', video: r.video, changes: r.changes, text: `Not approved: this video changed since it was shown (${what}). Here is the new version: approve it again if it looks right.` };
+    }
     if (!r.ok) return this.no(r);
     if (r.same) return { ok: true, same: true, video: r.video, text: `Already approved by ${r.video.decided_by} ✓` };
     const where = await this.platformText(r.video);
@@ -127,11 +136,44 @@ export class Actions {
     return { ok: true, video: r.video, text: `⇄ ${by} swapped it. Approve the new one?` };
   }
 
+  /**
+   * One last look at Drive before a person sends a video (Post now, Retry, Post again, Post
+   * anyway, Send for real): if the file or its text changed since the approval, nothing is
+   * sent and the video goes back to waiting for a new OK. Returns null when it may go, or
+   * the refusal to give the person. (The upload itself looks once more, right before it sends.)
+   */
+  async lastLook(v, ch, by, via, cause = 'in Drive, found before sending it') {
+    if (!v.approved_sig) return null;
+    let changes;
+    // a video already (partly) sent: only its file counts (its approved text is what is sent)
+    const sent = v.status !== 'approved';
+    try { changes = await this.library.freshLook(v, ch, { content: sent }); } catch (err) {
+      if (err?.status === 404 || err?.code === 404 || err?.response?.status === 404) {
+        return { ok: false, why: 'file gone', video: v, text: 'Nothing was sent: the video file is no longer in Drive (deleted or moved). Put it back in its folder, then try again.' };
+      }
+      return { ok: false, why: 'drive', video: v, text: 'Could not check the video in Drive just now, so nothing was sent. Try again in a minute.' };
+    }
+    if (!changes.length) return null;
+    const from = v.status;
+    if (sent) {
+      // it keeps its status and its upload rows (tries to check stay listed); only the new file waits
+      const kept = await this.library.change(v.id, (cur) => (cur.status === from ? (isFileChanged(cur) ? null : { note: fileChangedNote() }) : cur.status));
+      await this.activity.warn('approval_reset', `${by} tried to send "${title(v)}" again, but its video file in Drive was replaced after ${v.decided_by || 'someone'} approved it. Nothing was sent; it waits until someone approves the new file (or the approved file is put back).`, this.about(v, by, via));
+      return { ok: false, why: 'changed', video: kept.video || v, text: `Nothing was sent: the video file in Drive was replaced after it was approved. ${via === 'LINE' ? 'Open the video on the web and tap "Approve the new file"' : 'Tap "Approve the new file"'} if the new file should go out, or put the approved file back.` };
+    }
+    const back = await this.library.change(v.id, (cur) => (cur.status === from ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.` } : cur.status));
+    await logResets(this.activity, [{ video: back.video || v, changes, by: v.decided_by }], { who: by, chat: via, cause });
+    return { ok: false, why: 'changed', video: back.video || v, text: `Nothing was sent: ${sayChanges(changes)} changed after it was approved. It is back to waiting for approval.` };
+  }
+
   async postNow(id, by, via = 'LINE') {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
     if (v.status !== 'approved') return this.no({ why: v.status, video: v });
-    if ((await this.library.channel(v.channel_id))?.isHeld) return this.no({ why: 'on hold', video: v });
+    const chNow = await this.library.channel(v.channel_id);
+    if (chNow?.isHeld) return this.no({ why: 'on hold', video: v });
+    const stop = await this.lastLook(v, chNow, by, via);
+    if (stop) return stop;
     const { day, time } = this.library.clock();
     await this.library.setTime(id, day, time);
     await this.activity.info('post_now', `${by} asked to post "${title(v)}" right now instead of waiting for ${v.plan_date} at ${v.plan_time}.`, this.about(v, by, via));
@@ -157,15 +199,8 @@ export class Actions {
     if (chNow?.isHeld) return this.no({ why: 'on hold', video: v });
     if (practiced) {
       // its first real upload: the same last look at Drive as any approved video gets
-      let changes;
-      try { changes = await this.library.freshLook(v, chNow); } catch {
-        return { ok: false, why: 'drive', video: v, text: 'Could not check the video in Drive just now, so nothing was sent. Try again in a minute.' };
-      }
-      if (changes.length) {
-        const back = await this.library.change(id, (cur) => (cur.status === 'posted' ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.` } : cur.status));
-        await logResets(this.activity, [{ video: back.video || v, changes, by: v.decided_by }], { who: by, chat: via, cause: 'in Drive, found before sending it for real' });
-        return { ok: false, why: 'changed', video: back.video || v, text: `Nothing was sent: ${sayChanges(changes)} changed after it was approved. It is back to waiting for approval.` };
-      }
+      const stop = await this.lastLook(v, chNow, by, via, 'in Drive, found before sending it for real');
+      if (stop) return stop;
       const r = await this.library.change(id, (cur) => (cur.status === 'posted' ? { status: 'partial' } : cur.status));
       if (!r.ok) return this.no({ ...r, ups });
       v = r.video || v;
@@ -199,6 +234,9 @@ export class Actions {
         return { ok: false, why: 'confirm', video: v, checked: still.map((u) => `${u.platform}@${u.started || ''}`).join(','), text: `Post ${what} again to the ${accts.join(' and the ')}? Only if you looked there and it is NOT there: if it is, this makes a second copy.` };
       }
       force = still.map((u) => `${u.platform}@${u.started || ''}`);
+      // Post again sends the approved video, or nothing: a file replaced in Drive needs a new OK first
+      const stop = await this.lastLook(v, chNow, by, via);
+      if (stop) return stop;
       await this.activity.warn('post_again', `${by} confirmed that the ${accts.join(' and the ')} does not have ${what} and asked to send it again.`, this.about(v, by, via));
     } else {
       // Nothing a run could send: every platform the channel posts to now has it (or waits
@@ -215,6 +253,11 @@ export class Actions {
       if (on.length && !left.length && !unsure.some((u) => on.includes(u.platform))) {
         const off = ups.filter((u) => u.status !== 'posted' && !on.includes(u.platform)).map((u) => PLATFORM_NAME[u.platform]);
         return { ok: false, why: 'nothing to send', video: v, text: `Nothing to send: every platform this channel posts to has it.${off.length ? ` ${off.join(', ')} ${off.length === 1 ? 'is' : 'are'} switched off for this channel: switch ${off.length === 1 ? 'it' : 'them'} on again to send it there, or tap "Stop reminding" on the video's page.` : ''}` };
+      }
+      // Retry and Post anyway send the approved video, or nothing (Send for real looked above)
+      if (!practiced) {
+        const stop = await this.lastLook(v, chNow, by, via);
+        if (stop) return stop;
       }
       await this.activity.info('retry', practiced
         ? `${by} asked to send "${title(v)}" for real (before, it went out only in practice mode, so nothing had been sent).`
@@ -305,6 +348,19 @@ export class Actions {
    * "Post anyway": a person checked that this video should go to `platform` although the
    * same file was posted there before. Saved on the video (dup_ok), then sent.
    */
+  /** "Approve the new file": a (partly) sent video whose file in Drive was replaced after the OK. */
+  async approveFile(id, by, via = 'web') {
+    let r;
+    try { r = await this.library.approveFile(id, by); } catch {
+      return { ok: false, why: 'drive', text: 'Could not read the video file in Drive just now. Try again in a minute.' };
+    }
+    if (!r.ok && r.why === 'not changed') return { ok: false, why: r.why, video: r.video, text: 'Nothing to approve: the file has not changed since it was approved.' };
+    if (!r.ok && r.why === 'file gone') return { ok: false, why: r.why, video: r.video, text: 'The video file is in the Drive trash: put it back first.' };
+    if (!r.ok) return this.no(r);
+    await this.activity.info('approve', `${by} approved the new video file of "${title(r.video)}" (it was replaced in Drive after the first OK). Platforms not done yet get the new file; platforms that already have the video keep what they have.`, this.about(r.video, by, via));
+    return { ok: true, video: r.video, text: `✓ ${by} approved the new file. Tap Retry to send it to the platforms that do not have the video yet.` };
+  }
+
   async allowDuplicate(id, platform, by, via = 'LINE') {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
@@ -312,7 +368,10 @@ export class Actions {
     const u = (await this.library.uploads(id, { fresh: true })).find((x) => x.platform === platform);
     if (u?.status !== 'held') return { ok: false, why: 'not held', video: v, text: `${PLATFORM_NAME[platform]} is not held for this video.` };
     if (!(await this.db.headerOf('Videos')).includes('dup_ok')) return { ok: false, why: 'no column', video: v, text: 'This cannot be saved yet: the Videos tab of the Sheet has no "dup_ok" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
-    const r = await this.library.change(id, (cur) => (dupOk(cur, platform) ? null : { dup_ok: [String(cur.dup_ok || '').trim(), platform].filter(Boolean).join(', ') }));
+    // "Post anyway" is for this very file: kept with the start of its md5, so a file replaced later is checked again
+    const md5 = String(v.md5 || '') || (v.video_file_id ? await this.library.md5OfFile(v.video_file_id).catch(() => '') : '');
+    const mark = md5 ? `${platform}:${md5.slice(0, 8).toLowerCase()}` : platform;
+    const r = await this.library.change(id, (cur) => (dupOk({ ...cur, md5: cur.md5 || md5 }, platform) ? null : { dup_ok: [String(cur.dup_ok || '').trim(), mark].filter(Boolean).join(', '), ...(!cur.md5 && md5 ? { md5 } : {}) }));
     if (!r.ok) return this.no(r);
     await this.activity.warn('post_anyway', `${by} checked "${title(v)}" and said it should go to ${PLATFORM_NAME[platform]} although the same file was posted there before (${this.activity.clean(u.error || '', 200)}).`, { ...this.about(v, by, via), platform: PLATFORM_NAME[platform] });
     const again = await this.retry(id, by, via);

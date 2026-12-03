@@ -232,11 +232,33 @@ request limit, and uploads run inside an open request so the CPU stays on.
   byte leaves (a fresh look at Drive). Any change sends the video back to Waiting for
   approval. A video already uploading is left alone. Approvals from before this existed
   get their fingerprint at the next scan, without a reset.
+  **Approve is for the version the person saw.** The Approve button on a card and on the
+  web carries a short token of what it showed (`states.viewSig`, about 31 characters).
+  If the video changed since (for example the 09:00 scan read a new caption after the
+  08:00 card), nothing is approved: the reply shows the new version to approve (a reply,
+  not a push). A button from a card made before this update has no token: it approves
+  nothing and the reply is the video as it is now, with a new Approve button. On the web,
+  the token is the one of the version the page drew (a background refresh does not change
+  it; if the video changed while the page was open, the page redraws and says so).
+  When the row does not know the file's md5 yet, the bot asks Drive at approval, so a file
+  replaced in Drive under the same id ("Manage versions") still counts as a change.
+  **Every way of sending looks at Drive first:** Post now, Retry, Post again, Post anyway
+  and Send for real. A file that is gone from Drive sends nothing and says so. For a video
+  not sent anywhere yet (Post now), any change sends it back to waiting for an OK. For a
+  video already sent somewhere (Retry, Post again, Post anyway, Send for real), only a
+  replaced **file** counts (a Retry follows the channel's platforms as they are now): then
+  nothing is sent, the video keeps its status, its earlier posts and the tries to check stay
+  listed, and its page shows **Approve the new file**. After someone taps it, Retry sends
+  the new file to the platforms that do not have the video yet; putting the approved file
+  back works too. The hourly run follows the same rule.
 - **The same file is not posted twice from two folders.** Before a platform, the bot
   compares the file's Drive md5 with every earlier upload to that platform, in any
   channel. A match is held as **Needs checking** naming the earlier post; **Post anyway**
-  (with a confirm) lets a person send it. Older rows with no md5 written down yet (from
-  before this was added) are looked up in Drive right then, so they are compared too.
+  (with a confirm) lets a person send it. "Post anyway" is kept for that file only (the start
+  of its md5): a file replaced later is checked again. Older rows with no md5 written down yet (from
+  before this was added) are looked up in Drive right then (8 at a time, answers kept for
+  10 minutes, up to 10 found md5s written back to the Videos tab per check), so they are
+  compared too.
 - **Hold all uploads** (per channel) stops every upload, also Post now; the hold, who set
   it and when are shown on the Overview, in "needs attention" and in the daily summary.
 - **Practice mode** (per channel, off everywhere unless turned on) runs the whole flow and
@@ -244,11 +266,15 @@ request limit, and uploads run inside an open request so the CPU stays on.
   Sheet, right before the one place that uploads, so Post now, Retry, Post again and Post
   anyway send nothing either. Turn it on in the channel's Settings on the web, or type
   `yes` in the channel's `practice` cell in the Channels tab (empty = off). Practice
-  results never count as posted elsewhere (no duplicate hold). The daily sign-in check
+  results never count as posted elsewhere (no duplicate hold). Only "yes", "true", "on" or
+  "1" turn it on; anything else that is not clearly off (for example "y") counts as OFF,
+  and the channel's Settings, the web Help page and `@<name> status` say so. Old
+  `DRY_RUN` rows also say "Practice · nothing sent" but are never sent again by a Retry
+  (only rows written by practice mode get **Send for real**). The daily sign-in check
   still asks each platform whether the connection works (read-only; nothing is posted).
   After practice mode is turned off, a video that only went out in practice shows **Send
-  for real** on its page; it takes the same last look at Drive first (a changed file or
-  text sends nothing and asks for a new OK).
+  for real** on its page; it takes the same last look at Drive first (a replaced file sends
+  nothing and asks for **Approve the new file**).
 - **The Sheet is written cell by cell.** A change writes only the cells it changes, so
   formulas, numbers, dates and columns people added are never rewritten, and two writes
   to the same row at the same moment do not undo each other. Every change to a video is
@@ -271,9 +297,17 @@ request limit, and uploads run inside an open request so the CPU stays on.
   are listed the same way and can be stopped the same way (the video stays a draft; it is
   never marked public). The two reminders are kept apart: stopping one never hides the
   other. A draft reminder never causes a LINE push by itself.
+- **No new LINE pushes in Round 2.** What Round 2 added to "needs attention" (drafts, a
+  hold, tries to check on a posted video, a paused channel's failed videos, a copy held
+  for checking, a platform skipped because of a hold) is marked quiet: it rides along with
+  the morning card and shows on the web and in replies, but never sends the daily summary
+  card on its own. A run whose only gaps are a held copy or a hold is not a "failure"
+  report (`scheduler.isFailure`). Real failures push exactly as before.
 - **Private posts.** A YouTube upload set to private (`YOUTUBE_PRIVACY`) or a TikTok direct
   post before the audit is "Posted privately · make it public in ...", never Published ✓,
-  until someone taps **It's public now**.
+  until someone taps **It's public now**. A TikTok post for friends or followers only
+  (`MUTUAL_FOLLOW_FRIENDS`, `FOLLOWER_OF_CREATOR`) is "Friends/followers only · make it
+  public in TikTok" in the same way. A YouTube **unlisted** video counts as published.
 - **One Drive scan at a time**, also across two running copies of the bot (a lock row in
   the Kv tab), and a Drive folder that already has a row is never added again. Should a
   folder ever have two rows, the one furthest along (posted beats queued) is the only one

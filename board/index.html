@@ -652,7 +652,7 @@ function vChannel(r) {
           <p class="small muted">${c.hold ? `Nothing at all is sent for this channel${c.hold.by ? ` (held by ${esc(c.hold.by)}${c.hold.at ? `, ${esc(fmtTime(c.hold.at))}` : ''})` : ''}. Approved videos wait. An upload already running finishes.` : 'For emergencies: nothing at all is sent for this channel, even approved videos, until someone releases it. It shows on the Overview and in the daily summary.'}</p>
           <div class="btns"><button class="btn ${c.hold ? 'primary' : 'danger'}" type="button" data-act="hold" data-on="${c.hold ? '0' : '1'}">${c.hold ? 'Release the hold' : 'Hold all uploads'}</button></div></section>
         <section class="card span4"><div class="card-head"><h2>Practice mode</h2><span class="tag ${c.practice ? 'warn' : 'todo'}">${c.practice ? 'On' : 'Off'}</span></div>
-          <p class="small muted">${c.practice ? 'Uploads are only pretended: results say "Practice · nothing sent". Switch it off to post for real.' : 'Off: posts are real. Switch it on to try the whole flow without sending anything to the platforms.'}</p>
+          <p class="small muted">${c.practice ? 'Uploads are only pretended: results say "Practice · nothing sent". Switch it off to post for real.' : 'Off: posts are real. Switch it on to try the whole flow without sending anything to the platforms.'}</p>${c.practiceNote ? `<div class="note warn">${esc(c.practiceNote)}</div>` : ''}
           <div class="btns"><label class="switch"><input type="checkbox" data-act="practice" ${c.practice ? 'checked' : ''}><i></i><span class="small">${c.practice ? 'Practice (nothing sent)' : 'Real posting'}</span></label></div></section>
       </div>`;
   }
@@ -671,11 +671,15 @@ function vChannel(r) {
 }
 
 // ---- Video ------------------------------------------------------------------------------
+// The version on screen (player and text) as the person was shown it: Approve sends this,
+// never a newer copy a background refresh brought in.
+let SHOWN = { id: '', seen: '' };
 async function loadVideo(id) {
   try {
     D = PREVIEW ? await api(`preview/${encodeURIComponent(id)}?${PREVIEW.q}`) : await api(`video/${encodeURIComponent(id)}`);
     if (!TODAY) TODAY = D.today;
   } catch (e) { D = { error: e.message, video: { id } }; }
+  SHOWN = { id, seen: D.video?.seen || '' };
   if (route().view === 'video' && route().id === id) show({ enter: true });
 }
 function videoSide() {
@@ -694,10 +698,13 @@ function videoSide() {
   else if (v.status === 'rejected') { actions = b('undo', 'Undo reject', 'undo'); say = `Rejected${v.decided_by ? ` by ${v.decided_by}` : ''}. It will not be posted unless someone undoes this.`; }
   else if (v.status === 'uploading') { say = 'Uploading right now. This page updates by itself.'; }
   else if (['posted', 'partial', 'failed'].includes(v.status)) {
-    actions = (unsure.length ? b('confirm', 'It is there', 'tick', 'primary') + b('again', 'Post again', 'refresh') : '')
+    // its file in Drive was replaced after the OK: nothing more is sent until someone approves the new one
+    const newFile = String(v.note || '').startsWith('File changed in Drive after it was approved');
+    actions = (newFile ? b('approvefile', 'Approve the new file', 'tick', 'primary') : '')
+      + (unsure.length ? b('confirm', 'It is there', 'tick', newFile ? '' : 'primary') + b('again', 'Post again', 'refresh') : '')
       + (failed.length || (!unsure.length && v.status !== 'posted') ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
       // went out only in practice mode, and practice mode is off now: it can be sent for real
-      + (v.status === 'posted' && !failed.length && !unsure.length && !c?.practice && (st.lines || []).some((l) => l.key === 'practice') ? b('retry', 'Send for real', 'refresh') : '')
+      + (v.status === 'posted' && !failed.length && !unsure.length && !c?.practice && (D.uploads || []).some((u) => u.status === 'posted' && u.privacy === 'practice') ? b('retry', 'Send for real', 'refresh') : '')
       + ((S?.attention || []).some((a) => a.videoId === v.id && (v.status !== 'posted' || a.kind === 'draft')) ? b('dismiss', 'Stop reminding', 'x') : '');
     say = (st.todo || []).length ? '' : st.key === 'published' ? 'Published everywhere it should go.' : st.key === 'practice' ? 'Practice mode: nothing was really sent.' : '';
   }
@@ -725,7 +732,7 @@ function videoSide() {
       ${can && l.todo ? `<div class="d">${esc(l.todo)}</div>` : ''}
       ${u && !['posted', 'held'].includes(u.status) && u.plain && u.plain !== l.todo ? `<div class="d">${esc(u.plain)}</div>` : ''}
       ${u && u.status !== 'posted' && u.status !== 'held' && u.error && u.error !== u.plain ? `<div class="raw">${esc(P[p] || p)} said: ${esc(u.error)}</div>` : ''}
-      ${u?.finished || u?.started ? `<div class="raw">${l.key === 'draft' ? (isPriv(u) ? 'Sent (only the account can see it)' : 'Sent to the inbox') : 'Sent'} ${esc(fmtTime(u.finished || u.started))}${u.by ? ` · started by ${esc(u.by)}` : ''}${u.published_at ? ` · made public by ${esc(u.published_by || 'someone')} ${esc(fmtTime(u.published_at))}` : ''}</div>` : ''}</div>`;
+      ${u?.finished || u?.started ? `<div class="raw">${l.key === 'draft' ? (audience(u) === 'private' ? 'Sent (only the account can see it)' : audience(u) === 'limited' ? 'Sent (only friends or followers can see it)' : 'Sent to the inbox') : 'Sent'} ${esc(fmtTime(u.finished || u.started))}${u.by ? ` · started by ${esc(u.by)}` : ''}${u.published_at ? ` · made public by ${esc(u.published_by || 'someone')} ${esc(fmtTime(u.published_at))}` : ''}</div>` : ''}</div>`;
   }).join('');
   const liffLink = APP.liffId ? `https://liff.line.me/${APP.liffId}/video/${encodeURIComponent(v.id)}` : `${BASE}/video/${encodeURIComponent(v.id)}`;
   const len = dur(v.duration);
@@ -822,6 +829,7 @@ function vHelp() {
       ${fact('Drive', esc(st.drive))}
       ${fact('AI', st.ai ? `${esc(st.ai.label)}${st.ai.resting ? ' (resting)' : ''}` : '<span class="muted">not set up</span>')}
       ${st.dryRun ? fact('Dry run', '<span class="tag warn">On: nothing is really posted</span>') : ''}
+      ${(st.practice || []).length ? fact('Practice mode', esc(st.practice.map((x) => [x.name, x.on ? 'ON (nothing is sent)' : x.note].join(': ')).join(' · '))) : ''}
       ${st.tiktokMode ? fact('TikTok', esc(st.tiktokMode === 'inbox' ? 'sent as drafts to the TikTok inbox' : st.tiktokMode)) : ''}
       ${st.revision ? fact('Version', esc(st.revision)) : ''}</dl>`;
   return `<div class="page-head"><div><h1>Help</h1><p>How ${esc(APP.name || 'this')} works, in LINE and here</p></div>
@@ -874,7 +882,9 @@ function swapDialog() {
 }
 
 /** "It's public now": optionally with the public link. Who and when are written down. */
-function isPriv(u) { return /^(self_only|private)$/i.test(String(u?.privacy || '')); }
+/** Who can see a post (as src/states.js audienceOf): 'private', 'limited' (friends or followers), 'draft' or ''. */
+function audience(u) { const p = String(u?.privacy || '').toLowerCase(); return p === 'draft' ? 'draft' : ['self_only', 'private'].includes(p) ? 'private' : ['mutual_follow_friends', 'follower_of_creator', 'friends', 'followers'].includes(p) ? 'limited' : ''; }
+function isPriv(u) { return ['private', 'limited'].includes(audience(u)); }
 function publicDialog(p) {
   const where = isPriv(latestUploads(D.uploads).get(p)) ? `made it public in ${p === 'youtube' ? 'YouTube Studio' : `the ${esc(P[p] || p)} app`}` : `published it in the ${esc(P[p] || p)} app`;
   modal(`Is it public on ${P[p] || p}?`, `<p class="small">Only after you ${where}${D.channel?.connected?.[p] ? ` (account "${esc(D.channel.connected[p])}")` : ''}. Your name and the time are written down.</p>
@@ -907,7 +917,13 @@ async function refresh({ quiet = true } = {}) {
     const r = route();
     if (r.view === 'video') {
       const d = await api(`video/${encodeURIComponent(r.id)}`).catch(() => null);
-      if (d && route().view === 'video' && route().id === r.id) { D = d; frame(); const side = $('#vside'); if (side) side.innerHTML = videoSide(); else show(); }
+      if (d && route().view === 'video' && route().id === r.id) {
+        D = d; frame();
+        // the video itself changed (a new file or text in Drive): the whole page is drawn again,
+        // player included, so what is approved is what is on screen
+        if (SHOWN.id === r.id && (d.video?.seen || '') !== SHOWN.seen) { SHOWN = { id: r.id, seen: d.video?.seen || '' }; show(); if (d.video?.status === 'proposed') toast('This video changed while the page was open: look at it again before approving.'); return; }
+        const side = $('#vside'); if (side) side.innerHTML = videoSide(); else show();
+      }
       return;
     }
     if (r.view === 'activity') { frame(); if (!quiet) loadActivity(); return; }
@@ -965,6 +981,8 @@ document.addEventListener('click', async (e) => {
     // "Post again" and "It is there" carry the tries shown on this page: a newer try since then is never re-sent or marked unchecked.
     if (el.dataset.a === 'again') return postAgain(el);
     if (el.dataset.a === 'confirm') return busy(el, () => act(el.dataset.a, { checked: [...latestUploads(D.uploads).values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => `${u.platform}@${u.started || ''}`).join(',') }));
+    // Approve says which version it is for; changed since: the page shows the new one
+    if (el.dataset.a === 'approve') return busy(el, async () => { try { await act('approve', { seen: SHOWN.id === D.video.id ? SHOWN.seen : '' }); } catch (e) { if (e.data?.changed) await refresh(); throw e; } });
     return busy(el, () => act(el.dataset.a));
   }
   if (a === 'connect') return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/connect`, { platform: el.dataset.p }); openOutside(out.url); toast(`Sign in to ${P[el.dataset.p]} in the page that opened. This page updates when it is done.`); fastUntil = Date.now() + 5 * 60_000; });

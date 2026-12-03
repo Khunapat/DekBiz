@@ -65,6 +65,18 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   **Hold all uploads** (`Channels.hold_at`) stops `due()`, Post now and the publisher.
   **Practice mode** sends nothing (`privacy 'practice'`). "Post again" on an unconfirmed
   try needs an explicit confirm naming the account (`retry(..., { confirmed })`).
+  Approve carries the version shown (`states.viewSig`, postback `s`, web `seen`) and is
+  refused if the video changed since. Every person-started send (Post now, Retry, Post
+  again, Post anyway, Send for real) and every run takes a last look at Drive against
+  `approved_sig` (`Actions.lastLook`, `Library.freshLook`). A video already sent somewhere
+  whose file was replaced keeps its status and gets the `FILE_CHANGED` note until "Approve
+  the new file" (`Actions.approveFile`); never reset a partly sent video to proposed (its
+  tries would vanish from the lists). An Approve with no token (old card, old page) is
+  refused. "Post anyway" marks are `platform:md5-start` (`library.dupOk`). Only `privacy 'practice'` rows
+  can be "sent for real"; old dry-run rows are `nothingSent` but never re-sent.
+  **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
+  `scheduler.isFailure` decides the failure report exactly as before (a platform with no
+  result of the run is a failure).
 - **One set of status words** (`src/states.js`: WORDS, videoState, platformState) for
   cards, web, summary and AI. Never call a draft "posted"/"live" or give it a ✓.
 - **The Sheet is the database**: add columns only at the END of a tab; never reorder,

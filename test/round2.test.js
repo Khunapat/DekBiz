@@ -26,7 +26,7 @@ async function approvedDoor(w, by = 'Jai') {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap(by, tapData('approve', { v: door.id }));
+  await w.tap(by, await w.approveTap(door.id));
   return door;
 }
 const rows = async (w, id) => w.library.uploads(id, { fresh: true });
@@ -146,7 +146,7 @@ test('ASTRA: approved, then the caption is edited in Drive: back to waiting for 
   assert.equal(reset.length, 1);
   assert.match(reset[0].detail, /went back to waiting for approval: the caption changed in Drive after Jai approved it/);
   // a new OK, then it goes
-  await w.tap('Best', tapData('approve', { v: door.id }));
+  await w.tap('Best', await w.approveTap(door.id));
   w.setNow(at('14:00'));
   await w.scheduler.tick();
   assert.equal(w.platforms.youtube.uploads.length, 1);
@@ -216,7 +216,7 @@ test('ASTRA: the same file in two folders is held as "Needs checking" naming the
   assert.equal(w.platforms.youtube.uploads.length, 1, 'The door went out');
   // the same file, saved again in another channel's folder, is approved later that day
   const cat = await w.video('Ep 1');
-  await w.tap('Kiak', tapData('approve', { v: cat.id }));
+  await w.tap('Kiak', await w.approveTap(cat.id));
   w.setNow(at('14:00'));
   await w.scheduler.tick();
   assert.equal(w.platforms.youtube.uploads.length, 1, 'the copy was not sent');
@@ -251,7 +251,7 @@ test('the real post time: approving after the planned hour moves it to the next 
   await w.scheduler.tick();
   const door = await w.video('The door');
   w.setNow(at('14:20'));
-  const r = await w.tap('Jai', tapData('approve', { v: door.id }));
+  const r = await w.tap('Jai', await w.approveTap(door.id));
   assert.match(flat(r), /15:00, because 13:00 had passed/);
   assert.equal((await w.video('The door')).plan_time, '15:00');
 });
@@ -378,7 +378,7 @@ test('channel logo: logo.png at the top of the folder is picked up, served squar
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const cat = await w.video('Ep 1');
-  await w.tap('Jai', tapData('approve', { v: cat.id }));
+  await w.tap('Jai', await w.approveTap(cat.id));
   w.setNow(at('13:00'));
   await w.scheduler.tick();
   assert.equal((await w.video('Ep 1')).status, 'posted');
@@ -449,7 +449,7 @@ test('practice mode: Post now, Retry, Post again and Post anyway also send nothi
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   // Post now
   const now = await w.actions.postNow(door.id, 'Jai', 'web');
   assert.ok(now.ok);
@@ -483,7 +483,7 @@ test('practice mode: Post now, Retry, Post again and Post anyway also send nothi
   assert.ok(ups.every((u) => u.privacy === 'practice'), JSON.stringify(ups.map((u) => [u.platform, u.status, u.privacy])));
   // the other channel is not in practice mode and posts for real
   const cat = await w.video('Ep 1');
-  await w.tap('Jai', tapData('approve', { v: cat.id }));
+  await w.tap('Jai', await w.approveTap(cat.id));
   w.setNow(at('18:00'));
   await w.scheduler.tick();
   assert.equal(sent(), 4, 'Cat Facts (not in practice) posted to the four platforms');
@@ -592,8 +592,8 @@ test('review: two videos with the same file started at the same moment: only one
   await w.scheduler.tick();
   const door = await w.video('The door');
   const cat = await w.video('Ep 1');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
-  await w.tap('Kiak', tapData('approve', { v: cat.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
+  await w.tap('Kiak', await w.approveTap(cat.id));
   await Promise.all([w.publisher.publish(door.id, { by: 'Jai' }), w.publisher.publish(cat.id, { by: 'Kiak' })]);
   assert.equal(w.platforms.youtube.uploads.length, 1, 'the same file went to YouTube once');
   const st = [...(await rows(w, door.id)), ...(await rows(w, cat.id))].map((u) => u.status).sort();
@@ -705,14 +705,14 @@ test('review: the time shown before approving is the time it really goes out (al
   const door = await w.video('The door');
   await w.db.update('Videos', 'id', door.id, { status: 'proposed', plan_date: '2026-11-30', plan_time: '21:00' });
   w.setNow(at('01:10'));
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   let v = await w.video('The door');
   assert.deepEqual([v.plan_date, v.plan_time], ['2026-12-01', '21:00']);
   // planned 22:00 today, approved at 23:10: tomorrow 00:00, and it says so
   await w.db.update('Videos', 'id', door.id, { status: 'proposed', plan_date: '2026-12-01', plan_time: '22:00' });
   assert.equal(postSlot({ status: 'proposed', plan_date: '2026-12-01', plan_time: '22:00' }, { day: '2026-12-01', time: '23:10' }).text, 'Tomorrow 00:00, because 22:00 had passed');
   w.setNow(at('23:10'));
-  const r = flat(await w.tap('Jai', tapData('approve', { v: door.id })));
+  const r = flat(await w.tap('Jai', await w.approveTap(door.id)));
   v = await w.video('The door');
   // it stays on its own day (23:59) and goes out at the midnight check, so the next
   // morning's plan still sees the day free and proposes the next episode
@@ -741,7 +741,7 @@ test('review: old buttons on a draft-only video never say "already posted ✓"; 
   const door = await approvedDoor(w);
   w.setNow(at('13:00'));
   await w.scheduler.tick();
-  const r = flat(await w.tap('Kiak', tapData('approve', { v: door.id })));
+  const r = flat(await w.tap('Kiak', await w.approveTap(door.id)));
   assert.doesNotMatch(r, /already posted ✓/);
   assert.match(r, /only as a draft or private post/);
   const log = (await w.log()).filter((x) => x.action === 'upload').map((x) => x.detail);
@@ -781,7 +781,7 @@ test('re-check: "It is there" on YouTube set to private stays private; a later l
   assert.match(u.error, /confirmed by Best/, 'the person\'s answer stays');
 });
 
-test('re-check: "Send for real" after the file changed in Drive sends nothing and asks for a new OK', async () => {
+test('re-check: "Send for real" after the file changed in Drive sends nothing and asks to approve the new file', async () => {
   const w = await makeWorld();
   await w.connect('Night Tales', ['youtube']);
   const ch = await w.channel('Night Tales');
@@ -794,14 +794,25 @@ test('re-check: "Send for real" after the file changed in Drive sends nothing an
   await w.actions.updateChannel(ch.id, { practice: false }, 'Jai', 'web');
   w.library.sync = async () => ({ skipped: 'test' }); // only the last look can see it
   w.drive.md5[w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4')] = 'a'.repeat(32);
+  const before = (await w.video('The door')).status;
   const r = await w.actions.retry(door.id, 'Jai', 'web');
   assert.equal(r.ok, false);
-  assert.match(r.text, /Nothing was sent: the video file changed/);
+  assert.match(r.text, /Nothing was sent: the video file in Drive was replaced/);
+  assert.match(r.text, /Approve the new file/);
   assert.equal(w.platforms.youtube.uploads.length, 0);
   const v = await w.video('The door');
-  assert.equal(v.status, 'proposed');
-  assert.equal(v.approved_sig, '');
-  assert.ok((await w.log()).some((x) => x.action === 'approval_reset' && /for real/.test(x.detail)));
+  assert.equal(v.status, before, 'the status (and its tries) stay as they were');
+  assert.ok(v.approved_sig, 'the old approval is kept, so the old file can still be put back');
+  assert.match(v.note, /^File changed in Drive after it was approved/);
+  assert.ok((await w.log()).some((x) => x.action === 'approval_reset' && /replaced/.test(x.detail)));
+  // once someone approves the new file, "Send for real" sends it
+  const a = await w.actions.approveFile(door.id, 'Kiak', 'web');
+  assert.ok(a.ok, a.text);
+  assert.match(a.text, /Kiak approved the new file/);
+  const ok = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.ok(ok.ok, ok.text);
+  await ok.start();
+  assert.equal(w.platforms.youtube.uploads.length, 1);
 });
 
 test('re-check: an older post with no md5 recorded (rows from before this update) still holds a copy', async () => {
@@ -815,14 +826,14 @@ test('re-check: an older post with no md5 recorded (rows from before this update
   await w.scheduler.tick();
   const door = await w.video('The door');
   const cat = await w.video('Ep 1');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   await w.publisher.publish(door.id, { by: 'Jai' });
   assert.equal(w.platforms.youtube.uploads.length, 1);
   // as if both were written by the old code, which kept no md5 (and the scan did not reach them yet)
   await w.db.update('Videos', 'id', door.id, { md5: '' });
   await w.db.updateWhere('Uploads', (u) => u.video_id === door.id, { md5: '' });
   await w.db.update('Videos', 'id', cat.id, { md5: '' });
-  await w.tap('Kiak', tapData('approve', { v: cat.id }));
+  await w.tap('Kiak', await w.approveTap(cat.id));
   w.library.sync = async () => ({ skipped: 'test' });
   await w.publisher.publish(cat.id, { by: 'Kiak' });
   assert.equal(w.platforms.youtube.uploads.length, 1, 'the copy was not sent');
@@ -875,4 +886,387 @@ test('re-check: the web page says "only the account can see it" for a private po
   const html = readFileSync(new URL('../board/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('Sent (only the account can see it)'));
   assert.ok(html.includes('made it public in'));
+});
+
+// ---- review of 8079af5 (before deploy) -------------------------------------------------
+import { viewSig, viewChanges, audienceOf, nothingSent, isPractice as practiceRow } from '../src/states.js';
+import { isFailure } from '../src/scheduler.js';
+import { practiceNoteOf, dupOk } from '../src/library.js';
+
+const boardOf = async (w) => {
+  const shell = makeShell({ brand: w.brand, liffId: '' });
+  const auth = { login: async () => ({}), cookieHeader: () => 'x=1', member: async () => ({ uid: 'Ujai', name: 'Jai' }) };
+  const app = express();
+  app.use(boardRouter({ auth, init: async () => {}, library: w.library, brand: w.brand, cfg: w.cfg, actions: w.actions, activity: w.activity, care: w.care, links: w.links, line: w.line, ai: w.ai, members: w.members, shell }));
+  const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { server, base, post: (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }) };
+};
+
+test('fix 1: Approve on a card made before the caption changed in Drive approves nothing and shows the new version', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  w.setNow(at('08:00'));
+  await w.scheduler.tick();
+  const door = await w.video('The door');
+  const card = await w.say('Best', 'today');
+  const oldTap = postbacks(card).find((d) => d.startsWith(`${tapData('approve', { v: door.id })}&s=`));
+  assert.ok(oldTap, 'the button carries the version shown');
+  assert.ok(oldTap.length < 300, 'inside the LINE postback limit');
+  // 09:00: the waiting video gets a new caption in Drive (not approved yet, so nothing resets)
+  const tree = copy(TREE);
+  tree['Night Tales']['Season 1']['Episode 1']['post.txt'] = 'Title: The door\nCaption: A DIFFERENT caption\nHashtags: story, #horror\nAI: yes';
+  w.drive.set(tree);
+  w.setNow(at('09:00'));
+  await w.library.sync();
+  assert.match((await w.video('The door')).caption, /A DIFFERENT caption/);
+  const pushes = w.client.pushes.length;
+  const r = flat(await w.tap('Kiak', oldTap));
+  assert.match(r, /Not approved: this video changed since it was shown \(the caption\)/);
+  assert.match(r, /A DIFFERENT caption/, 'the new version is shown in the reply');
+  assert.equal(w.client.pushes.length, pushes, 'a reply, not a push');
+  assert.equal((await w.video('The door')).status, 'proposed');
+  assert.ok((await w.log()).some((x) => x.action === 'approve' && /was NOT approved/.test(x.detail)));
+  // the button on the new card approves it
+  const newTap = postbacks(await w.tap('Kiak', oldTap)).find((d) => d.startsWith(`${tapData('approve', { v: door.id })}&s=`));
+  assert.notEqual(newTap, oldTap);
+  assert.match(flat(await w.tap('Kiak', newTap)), /Kiak approved it/);
+  assert.equal((await w.video('The door')).status, 'approved');
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  assert.equal(w.platforms.youtube.uploads.length, 1);
+});
+
+test('fix 1: the version token: learning the md5 later is not a change; a new file under the same id is', () => {
+  const ch = { platformList: ['youtube'], youtube: 'acct' };
+  const v = { video_file_id: 'f1', title: 'T', caption: 'C', hashtags: '#h', ai: 'yes', md5: '', modified: '' };
+  const seen = viewSig(v, ch);
+  assert.deepEqual(viewChanges(seen, { ...v, md5: 'a'.repeat(32) }, ch), []);
+  const known = viewSig({ ...v, md5: 'a'.repeat(32) }, ch);
+  assert.deepEqual(viewChanges(known, { ...v, md5: 'b'.repeat(32) }, ch), ['file']);
+  assert.deepEqual(viewChanges(known, { ...v, md5: 'a'.repeat(32), caption: 'C2', ai: 'no' }, ch), ['caption', 'ai']);
+  assert.deepEqual(viewChanges(seen, v, { ...ch, platformList: ['youtube', 'tiktok'] }), ['where']);
+  assert.deepEqual(viewChanges('garbage', v, ch), ['file'], 'a token that cannot be read never approves');
+  assert.ok(known.length <= 31);
+});
+
+test('fix 1: the web page sends the version it shows; a changed video gets 409 and the page reloads', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  w.setNow(at('08:00'));
+  await w.scheduler.tick();
+  const door = await w.video('The door');
+  const { server, base, post } = await boardOf(w);
+  try {
+    const page = await (await fetch(`${base}/api/board/video/${door.id}`)).json();
+    assert.ok(page.video.seen);
+    await w.db.update('Videos', 'id', door.id, { title: 'Renamed in Drive' });
+    let r = await post(`/api/board/video/${door.id}/act`, { action: 'approve', seen: page.video.seen });
+    assert.equal(r.status, 409);
+    const body = await r.json();
+    assert.equal(body.changed, true);
+    assert.match(body.error, /changed since it was shown \(the title\)/);
+    assert.equal((await w.video('Renamed in Drive')).status, 'proposed');
+    const again = await (await fetch(`${base}/api/board/video/${door.id}`)).json();
+    r = await post(`/api/board/video/${door.id}/act`, { action: 'approve', seen: again.video.seen });
+    assert.equal(r.status, 200);
+    const html = await (await fetch(`${base}/board`)).text();
+    // the page keeps the token of the version it DREW (a background refresh does not change it)
+    assert.ok(html.includes("act('approve', { seen: SHOWN.id === D.video.id ? SHOWN.seen : '' })"));
+    // a request without a token (an old page) approves nothing
+    await w.db.update('Videos', 'id', door.id, { status: 'proposed', approved_sig: '', decided_by: '' });
+    r = await post(`/api/board/video/${door.id}/act`, { action: 'approve' });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /reload the page/);
+    assert.equal((await w.video('Renamed in Drive')).status, 'proposed');
+  } finally { server.close(); }
+});
+
+test('fix 3: an approval made while the row has no md5 asks Drive, so a file replaced under the same id is caught', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  w.setNow(at('08:00'));
+  await w.scheduler.tick();
+  const door = await w.video('The door');
+  await w.db.update('Videos', 'id', door.id, { md5: '', modified: '' });
+  await w.tap('Jai', await w.approveTap(door.id));
+  const v = await w.video('The door');
+  assert.match(JSON.parse(v.approved_sig).content, /^m:/, 'the approval knows the file content');
+  assert.ok(v.md5, 'and the row learned it too');
+  // the file is replaced in Drive ("Manage versions": same id, new content)
+  w.library.sync = async () => ({ skipped: 'test' });
+  w.drive.md5[w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4')] = 'c'.repeat(32);
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  assert.equal(w.platforms.youtube.uploads.length, 0);
+  assert.equal((await w.video('The door')).status, 'proposed');
+});
+
+test('fix 3: Retry, Post again and Post anyway send nothing when the file was replaced in Drive since the approval', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube', 'tiktok']);
+  w.platforms.tiktok.fail = 'TikTok said: bad request (code 400)';
+  const door = await approvedDoor(w);
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  w.platforms.tiktok.fail = null;
+  assert.equal((await w.video('The door')).status, 'partial');
+  w.library.sync = async () => ({ skipped: 'test' });
+  const fileId = w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4');
+  w.drive.md5[fileId] = 'd'.repeat(32);
+  // Retry
+  const r = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.equal(r.ok, false);
+  assert.match(r.text, /Nothing was sent: the video file in Drive was replaced after it was approved/);
+  assert.equal(w.platforms.tiktok.uploads.length, 0);
+  let v = await w.video('The door');
+  assert.equal(v.status, 'partial', 'kept: the YouTube post and its tries stay listed');
+  assert.match(v.note, /^File changed in Drive after it was approved/);
+  assert.ok((await w.log()).some((x) => x.action === 'approval_reset' && /tried to send/.test(x.detail)));
+  // Post again and Post anyway are refused the same way
+  for (const go of [() => w.actions.retry(door.id, 'Jai', 'web', { platform: 'tiktok', confirmed: true }), () => w.actions.allowDuplicate(door.id, 'tiktok', 'Jai', 'web')]) {
+    const x = await go();
+    assert.equal(x.ok, false, x.text);
+    assert.equal(w.platforms.tiktok.uploads.length, 0);
+  }
+  // the publisher itself also looks at Drive (a run started some other way, the Sheet row
+  // not yet aware of the new file): nothing is sent
+  await w.db.update('Videos', 'id', door.id, { status: 'failed', note: '', approved_sig: JSON.stringify(sigOf(v, await w.channel('Night Tales'))) });
+  const out = await w.publisher.publish(door.id, { by: 'Jai' });
+  assert.equal(out.busy, 'changed');
+  assert.equal((await w.video('The door')).status, 'failed', 'the publisher keeps the status too');
+  assert.match((await w.video('The door')).note, /^File changed in Drive/);
+  assert.equal(w.platforms.tiktok.uploads.length + w.platforms.youtube.uploads.length, 1, 'only the first YouTube upload, ever');
+  // a platform switched on or off is not a content change: Retry still follows the channel
+  v = await w.video('The door');
+  await w.db.update('Videos', 'id', door.id, { status: 'partial', note: '', approved_sig: JSON.stringify(sigOf({ ...v, md5: 'd'.repeat(32) }, await w.channel('Night Tales'))) });
+  await w.actions.updateChannel((await w.channel('Night Tales')).id, { platforms: ['youtube', 'tiktok', 'facebook'] }, 'Jai', 'web');
+  const ok = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.ok(ok.ok, ok.text);
+});
+
+test('fix 2: no new pushes: a paused channel\'s failure, a try to check on a posted video, a held copy and a hold are quiet', async () => {
+  const w = await makeWorld({ env: { REPORT_MODE: 'failures' } });
+  await w.connect('Night Tales', ['youtube']);
+  await w.connect('Cat Facts', ['youtube']);
+  const night = await w.channel('Night Tales');
+  const door = await w.video('The door');
+  // a failed video in a paused channel: listed, but not a reason for a push
+  await w.actions.updateChannel(night.id, { active: false }, 'Jai', 'web');
+  await w.db.update('Videos', 'id', door.id, { status: 'failed', updated: at('07:00').toISOString() });
+  await w.library.recordUpload({ video_id: door.id, platform: 'youtube', status: 'failed', error: 'YouTube said no', started: at('07:00').toISOString(), finished: at('07:00').toISOString(), by: 'schedule' });
+  let att = await w.care.attention();
+  const item = att.find((a) => a.key === `failed:${door.id}`);
+  assert.ok(item && item.quiet);
+  assert.equal(await w.scheduler.worthAlerting(att.filter((a) => a.level !== 'info' && !/^(low|empty):/.test(a.key))), false);
+  // the same failure in an active channel still makes a push, as before
+  await w.actions.updateChannel(night.id, { active: true }, 'Jai', 'web');
+  att = await w.care.attention();
+  assert.ok(!att.find((a) => a.key === `failed:${door.id}`).quiet);
+  assert.equal(await w.scheduler.worthAlerting(att.filter((a) => a.key === `failed:${door.id}`)), true);
+  // a run whose only gap is a held copy, or a channel put on hold: no failure report
+  const two = { platformList: ['youtube', 'tiktok'] };
+  assert.equal(isFailure({ channel: two, video: { status: 'partial' }, results: [{ platform: 'youtube', status: 'posted' }, { platform: 'tiktok', status: 'held' }] }), false);
+  assert.equal(isFailure({ channel: { platformList: ['youtube'] }, video: { status: 'failed' }, results: [{ platform: 'youtube', status: 'skipped', error: 'uploads are on hold for this channel' }] }), false);
+  assert.equal(isFailure({ channel: { platformList: ['youtube'] }, video: { status: 'failed' }, results: [{ platform: 'youtube', status: 'skipped', error: 'YouTube account not connected' }] }), true, 'as before');
+  assert.equal(isFailure({ channel: two, video: { status: 'partial' }, results: [{ platform: 'youtube', status: 'posted' }, { platform: 'tiktok', status: 'failed' }] }), true, 'as before');
+  assert.equal(isFailure({ channel: two, video: { status: 'failed' }, results: [] }), true, 'stopped with an error: as before');
+  assert.equal(isFailure({ channel: two, video: { status: 'partial' }, results: [{ platform: 'youtube', status: 'posted' }] }), true, 'a run stopped part-way (TikTok has no result): a failure, as before');
+});
+
+test('fix 2: a duplicate held by the bot sends no report push of its own (REPORT_MODE failures)', async () => {
+  const w = await makeWorld({ tree: copy(TREE), env: { REPORT_MODE: 'failures' } });
+  await w.connect('Night Tales', ['youtube']);
+  await w.connect('Cat Facts', ['youtube']);
+  const doorFile = w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4');
+  w.drive.md5[w.drive.idOf('Cat Facts', 'Ep 1', 'clip.mp4')] = (await w.drive.meta(doorFile)).md5Checksum;
+  await w.library.sync();
+  w.setNow(at('08:00'));
+  await w.scheduler.tick();
+  const door = await w.video('The door');
+  const cat = await w.video('Ep 1');
+  await w.tap('Jai', await w.approveTap(door.id));
+  await w.scheduler.publishAndReport([door.id], 'Jai');
+  await w.tap('Jai', await w.approveTap(cat.id));
+  const before = w.client.pushes.length;
+  const out = await w.scheduler.publishAndReport([cat.id], 'Jai');
+  assert.equal((await rows(w, cat.id))[0].status, 'held');
+  assert.equal(out.failed, false);
+  assert.equal(w.client.pushes.length, before, 'no push for a held copy');
+  // and the hourly summary does not push for it on its own either
+  const att = await w.care.attention();
+  const held = att.find((a) => a.key === `failed:${cat.id}`);
+  assert.ok(held && held.quiet, JSON.stringify(att.map((a) => a.key)));
+});
+
+test('fix 4: an old dry-run row is never sent for real by a plain Retry; only practice-mode rows can be "sent for real"', async () => {
+  const dry = { status: 'posted', error: 'dry run', privacy: '' };
+  assert.equal(practiceRow(dry), false);
+  assert.equal(nothingSent(dry), true);
+  assert.equal(platformState(dry), 'practice', 'its words still say nothing was sent');
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube', 'tiktok']);
+  const door = await approvedDoor(w);
+  await w.db.update('Videos', 'id', door.id, { status: 'partial' });
+  await w.library.recordUpload({ video_id: door.id, platform: 'youtube', status: 'posted', error: 'dry run', started: at('07:00').toISOString(), finished: at('07:00').toISOString(), by: 'schedule' });
+  await w.library.recordUpload({ video_id: door.id, platform: 'tiktok', status: 'failed', error: 'TikTok said no', started: at('07:00').toISOString(), finished: at('07:00').toISOString(), by: 'schedule' });
+  const r = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.ok(r.ok, r.text);
+  await r.start();
+  assert.equal(w.platforms.youtube.uploads.length, 0, 'the dry-run platform is not sent by a plain Retry');
+  assert.equal(w.platforms.tiktok.uploads.length, 1);
+  // a posted video whose only "nothing sent" rows are dry runs offers no "Send for real"
+  await w.db.update('Videos', 'id', door.id, { status: 'posted' });
+  const again = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.equal(again.ok, false);
+});
+
+test('fix 5: a practice cell that is not clearly yes or no is OFF and says so on the web and the status card', async () => {
+  assert.equal(practiceNoteOf({ practice: 'yes' }), '');
+  assert.equal(practiceNoteOf({ practice: 'no' }), '');
+  assert.equal(practiceNoteOf({ practice: '' }), '');
+  assert.match(practiceNoteOf({ practice: 'y' }), /practice cell says "y": treated as OFF/);
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  const ch = await w.channel('Night Tales');
+  await w.library.updateChannel(ch.id, { practice: 'y' });
+  const now = await w.library.channel(ch.id, { fresh: true });
+  assert.equal(now.isPractice, false);
+  assert.match(now.practiceNote, /"y"/);
+  assert.match(flat(await w.say('Jai', 'status')), /Night Tales: The Sheet's practice cell says \\"y\\": treated as OFF/);
+  const { server, base } = await boardOf(w);
+  try {
+    const s = await (await fetch(`${base}/api/board/state`)).json();
+    assert.match(s.channels.find((c) => c.name === 'Night Tales').practiceNote, /treated as OFF/);
+    const st = await (await fetch(`${base}/api/board/status`)).json();
+    assert.deepEqual(st.practice.map((x) => [x.name, x.on]), [['Night Tales', false]]);
+  } finally { server.close(); }
+  // nothing changes for sending: it is OFF, so it posts for real
+  await approvedDoor(w);
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  assert.equal(w.platforms.youtube.uploads.length, 1);
+});
+
+test('fix 6: TikTok friends/followers-only posts are not public; YouTube unlisted is', () => {
+  for (const p of ['MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR']) {
+    const u = { platform: 'tiktok', status: 'posted', privacy: p };
+    assert.equal(audienceOf(u), 'limited');
+    assert.equal(isDraft(u), true);
+    assert.equal(platformState(u), 'draft');
+    const st = videoState({ id: 'v', status: 'posted' }, [{ ...u, video_id: 'v' }], { platforms: ['tiktok'] });
+    assert.equal(st.lines[0].label, 'Friends/followers only · make it public in TikTok');
+    assert.match(st.lines[0].todo, /Only friends or followers can see it/);
+    assert.equal(st.short, 'Not public');
+    assert.equal(isDraft({ ...u, published_at: '2026-12-01T10:00:00Z' }), false, '"It\'s public now" settles it');
+  }
+  assert.equal(isDraft({ platform: 'tiktok', status: 'posted', privacy: 'PUBLIC_TO_EVERYONE' }), false);
+  assert.equal(isDraft({ platform: 'youtube', status: 'posted', privacy: 'unlisted' }), false, 'unlisted counts as published (Jai\'s choice)');
+  const card = flat(F.draftsMessage([{ video: { id: 'v', channel: 'Night Tales', title: 'The door' }, platform: 'tiktok', at: '', color: '', privacy: 'FOLLOWER_OF_CREATOR' }]));
+  assert.match(card, /only friends or followers can see it/);
+});
+
+test('fix 7: old rows without md5: Drive is asked once per file (misses too), in batches, and the md5 is written back', async () => {
+  const w = await makeWorld({ tree: copy(TREE) });
+  await w.connect('Night Tales', ['youtube']);
+  // twelve earlier posts written by the old code (no md5 anywhere)
+  const vids = (await w.library.videos()).slice(0, 12);
+  for (const x of vids) {
+    await w.db.update('Videos', 'id', x.id, { md5: '', status: 'posted' });
+    await w.library.recordUpload({ video_id: x.id, platform: 'youtube', status: 'posted', started: at('07:00').toISOString(), finished: at('07:00').toISOString(), by: 'schedule' });
+  }
+  // one of them is gone from Drive (no md5 to be had): that answer is remembered too
+  await w.db.update('Videos', 'id', vids[0].id, { video_file_id: 'gone-from-drive' });
+  let asked = 0;
+  const meta = w.drive.meta.bind(w.drive);
+  w.drive.meta = async (id) => { asked += 1; return meta(id); };
+  const probe = { id: 'new', video_file_id: '', md5: 'f'.repeat(32) };
+  assert.equal(await w.library.duplicateOf(probe, 'youtube'), null);
+  const first = asked;
+  assert.ok(first > 0 && first <= vids.length);
+  const written = (await w.library.videos()).filter((x) => vids.some((y) => y.id === x.id) && x.md5).length;
+  assert.ok(written >= Math.min(10, first - 1), `md5 written back (${written} of ${first} asked, one is gone from Drive)`);
+  assert.ok(written <= 10, 'at most 10 Sheet writes an hour for this, so a big library never floods the Sheet');
+  asked = 0;
+  await w.library.duplicateOf(probe, 'youtube');
+  assert.equal(asked, 0, 'nothing asked again within 10 minutes');
+});
+
+test('review fix: an Approve button from a card made before this update (no version token) approves nothing and shows the video as it is now', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube']);
+  w.setNow(at('08:00'));
+  await w.scheduler.tick();
+  const door = await w.video('The door');
+  const pushes = w.client.pushes.length;
+  const r = await w.tap('Kiak', tapData('approve', { v: door.id }));
+  assert.match(flat(r), /Not approved: this button is from a card made before an update/);
+  assert.equal((await w.video('The door')).status, 'proposed');
+  const fresh = postbacks(r).find((d) => d.startsWith(`${tapData('approve', { v: door.id })}&s=`));
+  assert.ok(fresh, 'the reply is the current card, with a button that carries the version');
+  assert.equal(w.client.pushes.length, pushes, 'a reply, not a push');
+  await w.tap('Kiak', fresh);
+  assert.equal((await w.video('The door')).status, 'approved');
+});
+
+test('review fix: "Post anyway" belongs to the file that was checked; a file replaced later is held again', () => {
+  const v = { md5: 'abcdef0123456789abcdef0123456789', dup_ok: 'youtube:abcdef01' };
+  assert.equal(dupOk(v, 'youtube'), true);
+  assert.equal(dupOk({ ...v, md5: '99999999' + 'a'.repeat(24) }, 'youtube'), false, 'a new file: held again');
+  assert.equal(dupOk(v, 'tiktok'), false, 'only for the platform that was checked');
+  assert.equal(dupOk({ md5: 'x', dup_ok: 'tiktok' }, 'tiktok'), true, 'a mark from before this fix still works');
+});
+
+test('review fix: Retry on a video whose file is gone from Drive says so (not "try again in a minute"); a partly sent video keeps its status', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube', 'tiktok']);
+  w.platforms.tiktok.fail = 'TikTok said: bad request (code 400)';
+  const door = await approvedDoor(w);
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  w.platforms.tiktok.fail = null;
+  assert.equal((await w.video('The door')).status, 'partial');
+  w.library.sync = async () => ({ skipped: 'test' });
+  await w.db.update('Videos', 'id', door.id, { video_file_id: 'deleted-in-drive' });
+  const r = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.equal(r.ok, false);
+  assert.match(r.text, /no longer in Drive/);
+  assert.doesNotMatch(r.text, /try again in a minute/);
+  assert.equal(w.platforms.tiktok.uploads.length, 0);
+  assert.equal((await w.video('The door')).status, 'partial');
+});
+
+test('review fix: after the file changed, the earlier posts and tries stay listed, and "Approve the new file" lets Retry finish the rest', async () => {
+  const w = await makeWorld();
+  await w.connect('Night Tales', ['youtube', 'tiktok']);
+  w.platforms.tiktok.fail = 'TikTok said: bad request (code 400)';
+  const door = await approvedDoor(w);
+  w.setNow(at('13:00'));
+  await w.scheduler.tick();
+  w.platforms.tiktok.fail = null;
+  w.library.sync = async () => ({ skipped: 'test' });
+  w.drive.md5[w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4')] = 'e'.repeat(32);
+  assert.equal((await w.actions.retry(door.id, 'Jai', 'web')).ok, false);
+  const ys = (await rows(w, door.id)).find((u) => u.platform === 'youtube');
+  assert.equal(ys.status, 'posted', 'the YouTube post is still listed');
+  // the hourly run does not send it either, and makes no push of its own
+  const pushes = w.client.pushes.length;
+  w.setNow(at('14:00'));
+  await w.scheduler.tick();
+  assert.equal(w.platforms.tiktok.uploads.length, 0);
+  assert.equal((await w.video('The door')).status, 'partial');
+  assert.equal(w.client.pushes.length, pushes, 'no push for it');
+  // the web page offers the button
+  const html = await import('node:fs').then((m) => m.readFileSync(new URL('../board/index.html', import.meta.url), 'utf8'));
+  assert.ok(html.includes('Approve the new file'));
+  const a = await w.actions.approveFile(door.id, 'Best', 'web');
+  assert.ok(a.ok, a.text);
+  assert.equal((await w.video('The door')).note, '');
+  assert.equal((await w.actions.approveFile(door.id, 'Best', 'web')).ok, false, 'once only');
+  const ok = await w.actions.retry(door.id, 'Jai', 'web');
+  assert.ok(ok.ok, ok.text);
+  await ok.start();
+  assert.equal(w.platforms.tiktok.uploads.length, 1);
+  assert.equal(w.platforms.youtube.uploads.length, 1, 'YouTube is never sent twice');
+  assert.equal((await w.video('The door')).status, 'posted');
 });

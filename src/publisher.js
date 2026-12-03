@@ -38,8 +38,8 @@
 //  11. A channel on hold sends nothing (checked before every platform); a channel in
 //      practice mode sends nothing either and its results say "practice".
 
-import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk } from './library.js';
-import { sayChanges, isDraft, isPractice } from './states.js';
+import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote } from './library.js';
+import { sayChanges, isDraft, isPractice, audienceOf } from './states.js';
 import { tokenKey } from './tokens.js';
 import { explain } from './health.js';
 import { quietActivity } from './activity.js';
@@ -166,9 +166,17 @@ export class Publisher {
         await this.say('warn', 'upload', `Did not post "${title(v)}": all uploads for ${ch.name} are on hold${ch.hold_by ? ` (${ch.hold_by})` : ''}. Nothing was sent; it goes out once the hold is released.`, this.about(v, ch, '', by));
         return { busy: 'on hold', video: v };
       }
-      // the first upload of an approval: one last look at the file and its text in Drive
-      if (was === 'approved' && v.approved_sig) {
-        const changes = await this.library.freshLook(v, ch).catch(() => []);
+      // one last look at the file and its text in Drive before anything is sent: the first
+      // upload of an approval, and also Retry, Post again, Post anyway and Send for real (a
+      // file replaced in Drive under the same id must never go out unapproved)
+      if (v.approved_sig) {
+        const changes = await this.library.freshLook(v, ch, { content: was !== 'approved' }).catch(() => []);
+        if (changes.length && was !== 'approved') {
+          // already (partly) sent: it keeps its status and rows; the new file waits for "Approve the new file"
+          const back = await giveBack({ note: fileChangedNote() });
+          await this.say('warn', 'approval_reset', `"${title(v)}" was not sent again: its video file in Drive was replaced after ${v.decided_by || 'someone'} approved it. Nothing was sent; it stays as it was until someone approves the new file (or the approved file is put back).`, this.about(v, ch, '', by));
+          return { busy: 'changed', video: back?.video || v };
+        }
         if (changes.length) {
           const back = await this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.`, updated: this.now().toISOString() } : null)).catch(() => null);
           await this.say('warn', 'approval_reset', `"${title(v)}" was not posted: ${sayChanges(changes)} changed in Drive after ${v.decided_by || 'someone'} approved it, so it went back to waiting for approval. Nothing was sent.`, this.about(v, ch, '', by));
@@ -440,8 +448,8 @@ export class Publisher {
         const acct = ch[p] ? ` (account ${ch[p]})` : '';
         const tryN = n > 1 ? ` on try ${n}` : '';
         const said = isDraft({ status: 'posted', privacy: out?.privacy || '' })
-          ? (/^(self_only|private)$/i.test(String(out?.privacy || ''))
-            ? `Sent "${title(v)}" to ${name}${acct}${tryN}, but only the account can see it: it is NOT public yet. Make it public in ${name}, then tap "It's public now".`
+          ? (['private', 'limited'].includes(audienceOf(out))
+            ? `Sent "${title(v)}" to ${name}${acct}${tryN}, but only ${audienceOf(out) === 'limited' ? 'friends or followers' : 'the account'} can see it: it is NOT public yet. Make it public in ${name}, then tap "It's public now".`
             : `Delivered "${title(v)}" to the ${name} inbox as a draft${acct}${tryN}. It is NOT public yet: publish it in the ${name} app, then tap "It's public now".`)
           : `Posted "${title(v)}" to ${name}${acct}${tryN}.`;
         await Promise.resolve(this.activity.info('upload', `${said}${out?.url ? ` Link: ${out.url}` : ''}${out?.note ? ` Note: ${out.note}.` : ''}`, about)).catch(() => {});

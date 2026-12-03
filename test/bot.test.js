@@ -51,11 +51,13 @@ test('today card: approve, change time, swap and pick, reject and undo, all by t
   await w.library.planToday();
   let r = await w.say('Best', 'today');
   const door = await w.video('The door');
-  assert.ok(postbacks(r).includes(tapData('approve', { v: door.id })));
+  // Approve carries the version shown on the card (Round 2)
+  const approveData = postbacks(r).find((d) => d.startsWith(`${tapData('approve', { v: door.id })}&s=`));
+  assert.ok(approveData, postbacks(r).join('\n'));
   assert.match(flat(r), /The door/);
   assert.match(flat(r), /media\/thumb\//, 'preview image link');
 
-  r = await w.tap('Kiak', tapData('approve', { v: door.id }));
+  r = await w.tap('Kiak', approveData);
   assert.match(flat(r), /Kiak approved it\. Posting today at 13:00 to YouTube, TikTok/);
   r = await w.tap('Kiak', tapData('time', { v: door.id }), { datetime: '2026-12-01T17:30' });
   assert.match(flat(r), /moved it to today at 18:00/);

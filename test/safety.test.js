@@ -20,7 +20,7 @@ async function approved(w) {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   return door;
 }

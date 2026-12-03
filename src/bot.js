@@ -168,6 +168,7 @@ export class Bot {
         return this.reply(c, F.statusMessage({
           push, ai: { off, resting: off ? false : await this.ai.resting().catch(() => false) }, members: members.length,
           drive: this.cfg.driveFolderId ? 'folder set' : 'not set', channels: channels.map((ch) => ch.name).join(', ') || 'none yet',
+          practice: channels.filter((ch) => ch.isPractice || ch.practiceNote).map((ch) => ({ name: ch.name, on: !!ch.isPractice, note: ch.practiceNote || '' })),
           last: last || {}, when: (iso) => this.library.when(iso) || 'not yet',
         }));
       }
@@ -314,7 +315,9 @@ export class Bot {
     const say = (r) => this.reply(c, F.textMsg(r.text));
     switch (a) {
       case 'approve': case 'reject': case 'undo': {
-        const r = await A[a](id, by, 'LINE');
+        const r = a === 'approve' ? await A.approve(id, by, 'LINE', { seen: p.has('s') ? p.get('s') : null }) : await A[a](id, by, 'LINE');
+        // changed since this card was sent: the new version, as a reply (no push), to approve again
+        if (!r.ok && r.why === 'changed' && r.video) return this.videoReply(c, r.video, r.text);
         return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'time': {

@@ -15,7 +15,7 @@
 // matching page.
 
 import { formatDay } from './dates.js';
-import { PLATFORMS, PLATFORM_NAME, WORDS, videoState, postSlot, isDraft, platformState, platformLabel } from './states.js';
+import { PLATFORMS, PLATFORM_NAME, WORDS, videoState, postSlot, isDraft, platformState, platformLabel, viewSig, audienceOf } from './states.js';
 import { makeBrand } from './brand.js';
 import { textOn, normalizeColor } from './colors.js';
 import { explain } from './health.js';
@@ -234,11 +234,12 @@ export function videoBubble(v, { today, now = null, color = '', logo = '', platf
   const image = links?.thumb ? { type: 'image', url: links.thumb, size: 'full', aspectRatio: '4:3', aspectMode: 'cover', ...(links.watch ? { action: link('Watch', links.watch) } : {}) } : undefined;
   return bubble({
     header: band(v.channel, color, bandWord(st.key, st), logo), image, body,
-    footer: buttons ? videoButtons(v, { links, results }) : [], web: `/video/${v.id}`,
+    // Approve carries the version shown here: a video changed since is not approved unseen
+    footer: buttons ? videoButtons(v, { links, results, seen: viewSig(v, { platformList: platforms, ...accounts }) }) : [], web: `/video/${v.id}`,
   });
 }
 
-function videoButtons(v, { links, results = [] }) {
+function videoButtons(v, { links, results = [], seen = '' }) {
   const id = v.id;
   const name = nameOf(v);
   const watch = links?.watch ? link('▶ Watch', links.watch) : null;
@@ -246,7 +247,7 @@ function videoButtons(v, { links, results = [] }) {
   const time = timePicker('🕐 Change time', data('time', { v: id }), { initial });
   if (v.status === 'proposed' || v.status === 'queued') {
     return buttonRows([
-      postback('✓ Approve', data('approve', { v: id }), `Approve: ${name}`),
+      postback('✓ Approve', data('approve', seen ? { v: id, s: seen } : { v: id }), `Approve: ${name}`),
       postback('✗ Reject', data('reject', { v: id }), `Reject: ${name}`),
       time, postback('⇄ Swap', data('swap', { v: id })), watch,
     ].filter(Boolean), ['primary', 'danger']);
@@ -404,7 +405,8 @@ export function reportMessage(reports) {
     const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
     const rows = results.flatMap((r) => {
       const key = platformState(r) || 'checking';
-      const priv = key === 'draft' && /^(self_only|private)$/i.test(String(r.privacy || ''));
+      const aud = key === 'draft' ? audienceOf(r) : '';
+      const priv = aud === 'private' || aud === 'limited';
       const word = stateWord(key, key === 'draft' && !priv ? `Draft delivered · Finish in ${PLATFORM_NAME[r.platform]}` : platformLabel(r, key));
       const why = key === 'published' || key === 'draft' || key === 'practice' ? '' : plainOf(r);
       // a posted row's note is the platform's own remark ("YouTube set it to private"): shown as is
@@ -415,7 +417,7 @@ export function reportMessage(reports) {
           t(word, { size: 'xs', weight: 'bold', flex: 1, color: TONE_COLOR[WORDS[key].tone], align: 'end', gravity: 'center' }),
         ], { margin: 'md', alignItems: 'center', spacing: 'md', ...(r.url ? { action: link('Open', r.url) } : {}) }),
         key === 'draft' ? t(priv
-          ? `Only the account can see it, it is not public yet. Make it public in ${r.platform === 'youtube' ? 'YouTube Studio' : `the ${PLATFORM_NAME[r.platform]} app`}, then tap "It's public now".`
+          ? `${aud === 'limited' ? 'Only friends or followers can see it' : 'Only the account can see it'}, it is not public yet. Make it public in ${r.platform === 'youtube' ? 'YouTube Studio' : `the ${PLATFORM_NAME[r.platform]} app`}, then tap "It's public now".`
           : `It is in the ${PLATFORM_NAME[r.platform]} app as a draft, not public yet. Publish it there, then tap "It's public now".`, { size: 'xs', color: C.ink }) : null,
         why ? t(why, { size: 'xs', color: C.ink }) : null,
         raw && raw !== why ? t(r.status === 'posted' ? raw : `${PLATFORM_NAME[r.platform]} said: ${raw}`, { size: 'xxs', color: C.muted, maxLines: 4 }) : null,
@@ -516,7 +518,7 @@ export function queueMessage(list, today) {
  * The status card, in plain words. `last`: { scan, tick, ai } ISO times of the last
  * successful Drive check, hourly run and AI answer; `when(iso)` writes one for people.
  */
-export function statusMessage({ push, ai, members, drive, channels, last = {}, when = (x) => x || 'not yet' }) {
+export function statusMessage({ push, ai, members, drive, channels, last = {}, when = (x) => x || 'not yet', practice = [] }) {
   const pct = push.limit ? Math.round((push.used / push.limit) * 100) : 0;
   const aiWord = !ai || ai.off ? 'AI off' : ai.resting ? 'AI resting (its limit is reached for now; buttons and commands still work)' : 'AI working';
   return flex(`Status: ${push.used}/${push.limit} LINE messages used`, bubble({
@@ -533,6 +535,8 @@ export function statusMessage({ push, ai, members, drive, channels, last = {}, w
       t(`Drive: ${drive}`, { size: 'sm', margin: 'md' }),
       t(`Channels: ${channels}`, { size: 'sm' }),
       t(`Team members seen: ${members}`, { size: 'sm' }),
+      // practice mode as the Sheet says it, and any cell that is neither clearly on nor off
+      ...practice.map((x) => t(x.on ? `${x.name}: practice mode ON (nothing is sent)` : `${x.name}: ${x.note}`, { size: 'xxs', color: x.on ? C.warn : C.bad, wrap: true })),
     ],
     web: '/help',
   }));
@@ -565,14 +569,16 @@ export function problemsMessage(items, { colors = {} } = {}) {
  */
 export function draftsMessage(drafts, { when = (x) => x } = {}) {
   if (!drafts.length) return textMsg('No drafts waiting: nothing has to be published by hand ✓');
-  const anyPrivate = drafts.some((d) => /^(self_only|private)$/i.test(String(d.privacy || '')));
+  const anyPrivate = drafts.some((d) => ['private', 'limited'].includes(audienceOf(d)));
   return flex(`${plural(drafts.length, 'draft')} to publish by hand`, bubble({
     header: plainHeader({ kicker: BRAND.kicker('drafts'), title: `${plural(drafts.length, 'draft')} to finish`, sub: anyPrivate ? 'Publish or make each one public in the app, then tap it here' : 'Publish each one in the app, then tap it here', tone: 'warn' }),
     body: drafts.slice(0, 10).map(({ video: v, platform, at, color, privacy }, i) => box('horizontal', [
       dot(colorOf(color)),
       box('vertical', [
         t(`${nameOf(v)}`, { size: 'sm', weight: 'bold', maxLines: 2 }),
-        box('horizontal', [mark(platform, '14px'), t(/^(self_only|private)$/i.test(String(privacy || ''))
+        box('horizontal', [mark(platform, '14px'), t(audienceOf({ privacy }) === 'limited'
+          ? `${v.channel} · on ${PLATFORM_NAME[platform]}, only friends or followers can see it, since ${when(at)}`
+          : audienceOf({ privacy }) === 'private'
           ? `${v.channel} · on ${PLATFORM_NAME[platform]}, only the account can see it, since ${when(at)}`
           : `${v.channel} · in the ${PLATFORM_NAME[platform]} inbox since ${when(at)}`, { size: 'xxs', color: C.muted, flex: 1 })], { spacing: 'xs', alignItems: 'center' }),
       ], { flex: 1, margin: 'md' }),

@@ -6,7 +6,7 @@
 // (src/states.js): a TikTok inbox draft is "Draft delivered", never "posted", and
 // what happened is told with the real times of the tries, not the planned time.
 
-import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot } from '../states.js';
+import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot, audienceOf } from '../states.js';
 
 const SCHEMA = {
   type: 'object',
@@ -47,7 +47,8 @@ function platformLine(l, u, timeZone) {
   const name = PLATFORM_NAME[l.platform] || l.platform;
   const when = at(u?.finished || u?.started, timeZone);
   const bits = [`${name}: ${l.label}`];
-  if (l.key === 'draft' && /^(self_only|private)$/i.test(String(u?.privacy || ''))) bits.push(`posted privately (only the account can see it)${when ? ` at ${when}` : ''}; a person must make it public in ${l.platform === 'youtube' ? 'YouTube Studio' : `the ${name} app`}; NOT public`);
+  if (l.key === 'draft' && audienceOf(u) === 'limited') bits.push(`posted for friends or followers only${when ? ` at ${when}` : ''}; a person must make it public in the ${name} app; NOT public`);
+  else if (l.key === 'draft' && audienceOf(u) === 'private') bits.push(`posted privately (only the account can see it)${when ? ` at ${when}` : ''}; a person must make it public in ${l.platform === 'youtube' ? 'YouTube Studio' : `the ${name} app`}; NOT public`);
   else if (l.key === 'draft') bits.push(`sent to the ${name} inbox${when ? ` at ${when}` : ''}; a person still has to publish it in the app; NOT confirmed public`);
   else if (l.key === 'published') {
     if (u?.published_at) bits.push(`published in the app by ${u.published_by || 'a team member'} at ${at(u.published_at, timeZone)}`);

@@ -24,6 +24,21 @@ import { randomUUID } from 'node:crypto';
 const STUCK_MS = 70 * 60_000;
 const ALERT_AGAIN_DAYS = 3;
 
+/**
+ * Did this run end in a failure a person must hear about? As before Round 2: whenever the
+ * video is not posted, except when EVERY platform of the channel has a result of this run
+ * that is posted, held (the same file was posted there before) or skipped because of a hold.
+ * A platform with no result (a run stopped part-way by an error) is a failure, as before.
+ */
+export function isFailure(r) {
+  if (r?.video?.status === 'posted') return false;
+  const results = r?.results || [];
+  const calm = (x) => x?.status === 'posted' || x?.status === 'held' || (x?.status === 'skipped' && /on hold/i.test(String(x.error || '')));
+  const wanted = r?.channel?.platformList?.length ? r.channel.platformList : results.map((x) => x.platform);
+  if (!wanted.length || !results.length) return true;
+  return !wanted.every((p) => calm(results.find((x) => x.platform === p)));
+}
+
 export class Scheduler {
   constructor({ cfg, db, line, bot, library, publisher, members, activity = quietActivity, care = null, now = () => new Date() }) {
     Object.assign(this, { cfg, db, line, bot, library, publisher, members, activity, care, now });
@@ -179,10 +194,11 @@ export class Scheduler {
 
   /** A stand-alone alert is worth a push only when something is new, or was last said 3+ days ago. */
   async worthAlerting(needs = []) {
-    // Drafts to finish and a channel hold (set by the team itself) never make a push of
-    // their own: they ride along with the morning card, and show on the web and in LINE
-    // replies. (Round 2 adds no new pushes.)
-    needs = needs.filter((a) => !['draft', 'hold'].includes(a.kind));
+    // Only what made a push before Round 2 still does (Round 2 adds no new pushes). Drafts to
+    // finish, a channel hold (set by the team itself), tries to check on a posted video and a
+    // paused channel's videos are marked `quiet`: they ride along with the morning card and
+    // show on the web and in LINE replies, but never send the summary card on their own.
+    needs = needs.filter((a) => !a.quiet && !['draft', 'hold'].includes(a.kind));
     if (!needs.length) return false;
     const said = await this.db.kvGet('alerts:said', {});
     const today = Math.floor(this.now().getTime() / 86400_000);
@@ -213,7 +229,10 @@ export class Scheduler {
       }
     }
     if (!reports.length) return { uploaded: 0 };
-    const failed = reports.some((r) => r.video.status !== 'posted');
+    // A report counts as "something failed" (sent even near the month's limit, and on its own
+    // when REPORT_MODE is failures) exactly as before Round 2: a copy held for checking, a
+    // channel put on hold during the run and practice results are not failures.
+    const failed = reports.some(isFailure);
     const group = await this.members.teamGroup().catch(() => null);
     let sent = false;
     if (group && (this.cfg.reportMode === 'all' || failed)) {

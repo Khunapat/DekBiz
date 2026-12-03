@@ -55,18 +55,39 @@ export const MEANING = {
 };
 
 /**
- * A TikTok inbox upload, or a post the platform keeps private (TikTok SELF_ONLY, YouTube
- * "private"), that a person still has to make public in the app. Sent, but not public.
+ * Who can see a post the platform has, from the privacy word on its row:
+ *   'draft'   a TikTok inbox draft (a person still has to post it in the app)
+ *   'private' only the account (TikTok SELF_ONLY, YouTube "private")
+ *   'limited' only friends or followers (TikTok MUTUAL_FOLLOW_FRIENDS, FOLLOWER_OF_CREATOR, FRIENDS)
+ *   ''        public (YouTube "unlisted" counts as public: anyone with the link)
  */
-export const isDraft = (u) => u?.status === 'posted' && /^(draft|self_only|private)$/i.test(String(u.privacy || '')) && !u.published_at;
+export function audienceOf(u) {
+  const p = String(u?.privacy || '').toLowerCase();
+  if (p === 'draft') return 'draft';
+  if (p === 'self_only' || p === 'private') return 'private';
+  if (['mutual_follow_friends', 'follower_of_creator', 'friends', 'followers'].includes(p)) return 'limited';
+  return '';
+}
+/** Sent, but not public: a person still has to publish it, or make it public, in the app. */
+export const isDraft = (u) => u?.status === 'posted' && !!audienceOf(u) && !u.published_at;
 /** Posted, but only the account can see it (not an inbox draft). */
-const isPrivate = (u) => /^(self_only|private)$/i.test(String(u?.privacy || ''));
-/** Nothing was really sent: practice mode or a dry run. */
-export const isPractice = (u) => u?.status === 'posted' && (u.privacy === 'practice' || u.error === 'dry run');
+const isPrivate = (u) => audienceOf(u) === 'private';
+/** Posted for friends or followers only. */
+const isLimited = (u) => audienceOf(u) === 'limited';
+/**
+ * Went out in practice mode: nothing was really sent, and once practice mode is off a person
+ * may send it for real. Only rows written by practice mode count, never an old dry run.
+ */
+export const isPractice = (u) => u?.status === 'posted' && u.privacy === 'practice';
+/**
+ * Nothing was really sent (practice mode, or the server's DRY_RUN). A dry-run row is never
+ * sent again by itself or by a plain Retry: only its words say "nothing sent".
+ */
+export const nothingSent = (u) => isPractice(u) || (u?.status === 'posted' && u.error === 'dry run');
 /** Really out there and public (as far as anyone can tell). */
-export const isPublished = (u) => u?.status === 'posted' && !isDraft(u) && !isPractice(u);
+export const isPublished = (u) => u?.status === 'posted' && !isDraft(u) && !nothingSent(u);
 /** The platform has the video in some form: sending it again would make a copy. */
-export const isSent = (u) => ['posted', 'sending', 'unconfirmed'].includes(u?.status) && !isPractice(u);
+export const isSent = (u) => ['posted', 'sending', 'unconfirmed'].includes(u?.status) && !nothingSent(u);
 
 /** The word for one platform's row. `uploading`: the video is being uploaded right now. */
 export function platformState(u, { uploading = false } = {}) {
@@ -76,7 +97,7 @@ export function platformState(u, { uploading = false } = {}) {
     case 'unconfirmed': case 'held': return 'checking';
     case 'failed': return 'failed';
     case 'skipped': return 'skipped';
-    case 'posted': return isPractice(u) ? 'practice' : isDraft(u) ? 'draft' : 'published';
+    case 'posted': return nothingSent(u) ? 'practice' : isDraft(u) ? 'draft' : 'published';
     default: return 'checking';
   }
 }
@@ -84,7 +105,7 @@ export function platformState(u, { uploading = false } = {}) {
 /** "Draft delivered · finish in TikTok": the label, with the platform when it says what to do. */
 export function platformLabel(u, key, p = u?.platform) {
   const name = PLATFORM_NAME[p] || p;
-  if (key === 'draft') return isPrivate(u) ? `Posted privately · make it public in ${name}` : `Draft delivered · finish in ${name}`;
+  if (key === 'draft') return isPrivate(u) ? `Posted privately · make it public in ${name}` : isLimited(u) ? `Friends/followers only · make it public in ${name}` : `Draft delivered · finish in ${name}`;
   if (key === 'checking' && u?.status === 'held') return 'Needs checking · posted before?';
   if (key === 'practice') return 'Practice · nothing sent';
   return WORDS[key]?.label || key;
@@ -95,6 +116,7 @@ export function platformTodo(u, key, account = '') {
   const name = PLATFORM_NAME[u?.platform] || u?.platform;
   const acct = account ? ` (${account})` : '';
   if (key === 'draft' && isPrivate(u)) return `Only the account can see it: make it public in ${u?.platform === 'youtube' ? 'YouTube Studio' : `the ${name} app`}${acct}, then tap "It's public now".`;
+  if (key === 'draft' && isLimited(u)) return `Only friends or followers can see it: make it public in the ${name} app${acct}, then tap "It's public now".`;
   if (key === 'draft') return `Publish it in the ${name} app${acct}, then tap "It's public now".`;
   if (key === 'checking' && u?.status === 'held') return `${String(u.error || 'The same file was posted before').replace(/\.?$/, '.')} Look at it first; "Post anyway" sends it.`;
   if (key === 'checking') return `Check the ${name} account${acct}: tap "It is there" or "Post again".`;
@@ -138,10 +160,10 @@ export function videoState(v, ups = [], { platforms = [], accounts = {}, hold = 
       // an inbox draft and a private post are both "not public yet", said as what they are
       const d = lines.filter((l) => l.key === 'draft');
       const names = d.map((l) => PLATFORM_NAME[l.platform]).join(', ');
-      const priv = d.map((l) => isPrivate(rows.get(l.platform)));
-      const out = priv.every(Boolean) ? { label: `Posted privately · make it public in ${names}`, short: 'Private' }
-        : priv.some(Boolean) ? { label: `Not public yet · finish in ${names}`, short: 'Not public' }
-          : { label: `Draft delivered · finish in ${names}`, short: 'Draft' };
+      const kinds = d.map((l) => audienceOf(rows.get(l.platform)));
+      const out = kinds.every((k) => k === 'private') ? { label: `Posted privately · make it public in ${names}`, short: 'Private' }
+        : kinds.every((k) => k === 'draft') ? { label: `Draft delivered · finish in ${names}`, short: 'Draft' }
+          : { label: `Not public yet · finish in ${names}`, short: 'Not public' };
       return { key, label: out.label, short: out.short, tone: WORDS[key].tone, lines, todo: lines.map((l) => l.todo).filter(Boolean) };
     }
     if (key === 'practice') label = 'Practice · nothing sent';
@@ -219,6 +241,31 @@ export function sigChanges(saved, v, ch) {
   const contentChanged = old.content && now.content && old.content[0] === now.content[0] && old.content !== now.content;
   if (old.file !== now.file || contentChanged) out.push('file');
   for (const k of ['title', 'caption', 'hashtags', 'ai', 'where']) if (old[k] !== undefined && old[k] !== now[k]) out.push(k);
+  return out;
+}
+/**
+ * The version a person is looking at, short enough for a LINE button (~31 characters):
+ * 4 characters per part of sigOf, then the file's content ("m"/"t" and 5 characters, or
+ * nothing while Drive has not told it yet). Carried by Approve on the card and the web.
+ */
+const VIEW_PARTS = ['file', 'title', 'caption', 'hashtags', 'ai', 'where'];
+export function viewSig(v, ch) {
+  const s = sigOf(v, ch);
+  return `${VIEW_PARTS.map((k) => s[k].slice(0, 4)).join('')}.${s.content ? s.content[0] + s.content.slice(2, 7) : ''}`;
+}
+/**
+ * What changed between the version a person saw (`seen`, a viewSig) and the video now.
+ * [] when nothing did. A token that cannot be read counts as "everything changed".
+ */
+export function viewChanges(seen, v, ch) {
+  const m = /^([A-Za-z0-9_-]{24})\.([mt][A-Za-z0-9_-]{5})?$/.exec(String(seen || ''));
+  if (!m) return ['file'];
+  const now = viewSig(v, ch);
+  const out = VIEW_PARTS.filter((k, i) => m[1].slice(i * 4, i * 4 + 4) !== now.slice(i * 4, i * 4 + 4));
+  const was = m[2] || '';
+  const is = now.split('.')[1] || '';
+  // the content counts when both sides know it the same way (learning the md5 later is not a change)
+  if (was && is && was[0] === is[0] && was !== is && !out.includes('file')) out.unshift('file');
   return out;
 }
 /** "the caption and the title" */

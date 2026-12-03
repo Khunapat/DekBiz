@@ -22,7 +22,7 @@ async function approved(w) {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   w.library.sync = async () => ({ skipped: 'test' });
   return door;
@@ -238,7 +238,7 @@ test('a Drive scan never moves the stamp of a video that started uploading meanw
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Jai', tapData('approve', { v: door.id }));
+  await w.tap('Jai', await w.approveTap(door.id));
   const stale = await w.db.all('Videos', { fresh: true }); // what the scan read before the claim
   const claim = await w.library.claim(door.id);
   assert.equal(claim.ok, true);

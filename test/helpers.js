@@ -15,6 +15,7 @@ import { Activity } from '../src/activity.js';
 import { Care } from '../src/health.js';
 import { Actions } from '../src/actions.js';
 import { makeBrand } from '../src/brand.js';
+import { viewSig } from '../src/states.js';
 
 export class FakeLineClient {
   constructor() {
@@ -186,6 +187,12 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
     async tap(who, d, params, { group = w.group } = {}) {
       await bot.handle({ type: 'postback', replyToken: 'r', source: { type: 'group', groupId: group, userId: `U${who.toLowerCase()}` }, postback: { data: d, params } });
       return client.lastReply();
+    },
+    /** The Approve button's data as a card drawn now would carry it (the version shown, Round 2). */
+    async approveTap(id) {
+      const v = await library.video(id);
+      const ch = v ? await library.channel(v.channel_id) : null;
+      return new URLSearchParams({ a: 'approve', v: id, ...(v && ch ? { s: viewSig(v, ch) } : {}) }).toString();
     },
     async channel(name) { return library.channelByName(name); },
     async video(title) { return (await library.videos()).find((v) => v.title === title || v.episode === title); },

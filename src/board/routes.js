@@ -32,7 +32,7 @@ import { makeBrand } from '../brand.js';
 import { Actions } from '../actions.js';
 import { quietActivity, KINDS, rowText } from '../activity.js';
 import { explain, noteLast, LAST_KEY } from '../health.js';
-import { videoState, postSlot, platformState, WORDS, MEANING } from '../states.js';
+import { videoState, postSlot, platformState, viewSig, WORDS, MEANING } from '../states.js';
 import { logoPath } from '../logos.js';
 import { PALETTE } from '../colors.js';
 import { DAY } from '../links.js';
@@ -142,7 +142,7 @@ export function boardRouter({
       const queued = mine.filter((v) => v.status === 'queued').length;
       out.push({
         id: c.id, name: c.name, color: c.color, platforms: c.platformList, time: c.time, active: c.isActive,
-        hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, logo: logoPath(c),
+        hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, practiceNote: c.practiceNote || '', logo: logoPath(c),
         // days of videos left in Drive at this channel's pace (the web warns at 3, more strongly at 1)
         daysLeft: Math.floor(queued / perDay),
         counts: { published: keys.filter((k) => k === 'published').length, drafts: keys.filter((k) => k === 'draft').length, checking: keys.filter((k) => k === 'checking' || k === 'failed').length },
@@ -192,7 +192,7 @@ export function boardRouter({
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
-      video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at } : {}) },
+      video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at, seen: ch ? viewSig(v, ch) : '' } : {}) },
       // "Video 3 of 12": where it sits in the channel's list
       position: { n: i + 1, of: list.length },
       channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, practice: !!ch.isPractice, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
@@ -229,10 +229,11 @@ export function boardRouter({
   }));
 
   api.get('/status', signedIn, safe('read the status', async (_req, res) => {
-    const [push, people, last] = await Promise.all([
+    const [push, people, last, chans] = await Promise.all([
       line ? line.quota().catch(() => null) : null,
       members ? members.all().catch(() => []) : [],
       library.db?.kvGet ? library.db.kvGet(LAST_KEY, {}).catch(() => ({})) : {},
+      library.channels().catch(() => []),
     ]);
     const when = (iso) => library.when?.(iso) || '';
     res.set('Cache-Control', 'no-store').json({
@@ -241,6 +242,8 @@ export function boardRouter({
       members: people.map((m) => m.name), drive: cfg.driveFolderId ? 'folder set' : 'not set',
       revision: cfg.revision || '', timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
       dryRun: !!cfg.dryRun, tiktokMode: cfg.platforms?.tiktok?.mode || '',
+      // practice mode per channel, as the Sheet says it: on, and any cell that is not clearly on or off
+      practice: chans.filter((c) => c.isPractice || c.practiceNote).map((c) => ({ name: c.name, on: !!c.isPractice, note: c.practiceNote || '' })),
     });
   }));
 
@@ -251,7 +254,8 @@ export function boardRouter({
     const b = req.body || {};
     let r;
     switch (String(b.action || '')) {
-      case 'approve': r = await A.approve(id, by, 'web'); break;
+      // the version on the page: a video changed since is not approved unseen
+      case 'approve': r = await A.approve(id, by, 'web', { seen: b.seen === undefined ? null : String(b.seen) }); break;
       case 'reject': r = await A.reject(id, by, 'web'); break;
       case 'undo': r = await A.undo(id, by, 'web'); break;
       case 'time': r = await A.setTime(id, String(b.date || ''), String(b.time || ''), by, 'web'); break;
@@ -262,12 +266,13 @@ export function boardRouter({
       case 'confirm': r = await A.confirmPosted(id, by, 'web', { checked: b.checked === undefined ? null : String(b.checked) }); break;
       case 'public': r = await A.markPublic(id, String(b.platform || ''), by, 'web', { url: String(b.url || '').slice(0, 500) }); break;
       case 'dupok': r = await A.allowDuplicate(id, String(b.platform || ''), by, 'web'); break;
+      case 'approvefile': r = await A.approveFile(id, by, 'web'); break;
       case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
       default: return res.status(400).json({ error: 'Unknown action' });
     }
     // "Post again" first asks, naming the exact account and episode: the page shows this and sends confirmed:true
     if (!r.ok && r.why === 'confirm') return res.status(409).json({ error: r.text, confirm: r.text, checked: r.checked });
-    if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text });
+    if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text, ...(r.why === 'changed' ? { changed: true } : {}) });
     // the upload runs in the background; the page shows "Posting now" and refreshes
     if (r.start) Promise.resolve(r.start()).catch((err) => console.error('web start failed', activity.clean(err?.message || err, 200)));
     if (!r.same) await notice(`${r.text} (on the web)`);

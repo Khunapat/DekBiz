@@ -22,7 +22,7 @@ import { scanLibrary, parsePost } from './drive.js';
 import { zonedClock, isDayKey, isTime, todayKey, formatDay, addDays } from './dates.js';
 import { withLock } from './lock.js';
 import { assignColors, normalizeColor, nextColor } from './colors.js';
-import { PLATFORMS, PLATFORM_NAME, sigOf, sigChanges, sayChanges, isDraft, isSent, isPractice } from './states.js';
+import { PLATFORMS, PLATFORM_NAME, sigOf, sigChanges, sayChanges, viewChanges, isDraft, isSent, isPractice } from './states.js';
 
 export { PLATFORMS, PLATFORM_NAME };
 export const DONE = new Set(['posted', 'partial', 'failed']);
@@ -35,8 +35,31 @@ export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.ac
 export const isHeld = (ch) => !!String(ch?.hold_at || '').trim();
 /** Practice mode: nothing is really sent for this channel. */
 export const isPracticeCh = (ch) => /^(yes|true|1|on)$/i.test(String(ch?.practice || '').trim());
+/**
+ * The practice cell holds something that is neither clearly on nor clearly off ("y", "ja"):
+ * it counts as OFF, and the web says so, so nobody thinks practice mode is on when it is not.
+ */
+export const practiceNoteOf = (ch) => {
+  const raw = String(ch?.practice || '').trim();
+  if (!raw || isPracticeCh(ch) || /^(no|false|0|off)$/i.test(raw)) return '';
+  return `The Sheet's practice cell says "${raw.slice(0, 20)}": treated as OFF (only "yes" turns practice mode on).`;
+};
 /** Platforms a person allowed to get a file that was posted there before. */
-export const dupOk = (v, p) => String(v?.dup_ok || '').toLowerCase().split(/[\s,]+/).includes(p);
+/**
+ * A person said "Post anyway" for platform `p`. Kept as "tiktok:<first 8 of the md5>" so it
+ * counts only for that very file: a file replaced in Drive is checked for copies again.
+ * A bare "tiktok" (the file's md5 was not known) counts for any file.
+ */
+export const dupOk = (v, p) => String(v?.dup_ok || '').toLowerCase().split(/[\s,]+/)
+  .some((x) => x === p || (x.startsWith(`${p}:`) && !!v?.md5 && String(v.md5).toLowerCase().startsWith(x.slice(p.length + 1))));
+/**
+ * Note on a video already (partly) sent whose file in Drive was replaced after the OK: it
+ * keeps its status and its upload rows; nothing more is sent until someone approves the new
+ * file ("Approve the new file", Actions.approveFile).
+ */
+export const FILE_CHANGED = 'File changed in Drive after it was approved';
+export const fileChangedNote = () => `${FILE_CHANGED}: nothing more is sent until someone approves the new file (web: "Approve the new file"), or the approved file is put back.`;
+export const isFileChanged = (v) => String(v?.note || '').startsWith(FILE_CHANGED);
 /** "Back to waiting for approval" patch, with the reason in the note. */
 const unapprove = (what, stamp) => ({ status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${what} changed after it was approved.`, updated: stamp });
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
@@ -112,7 +135,7 @@ export class Library {
     const colors = assignColors(rows);
     return rows.map((c) => ({
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
-      color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c),
+      color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c), practiceNote: practiceNoteOf(c),
     })).sort((a, b) => natural(a.name, b.name));
   }
   /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
@@ -371,13 +394,37 @@ export class Library {
     });
   }
 
-  async approve(id, by) {
+  /**
+   * `seen`: the version the person was shown (states.viewSig, carried by the button). When
+   * the video changed since (a scan rewrote the caption, a new file...), nothing is approved:
+   * { ok: false, why: 'changed', changes, video } so the person is shown the new version.
+   * `seen` null: a button without one (a card or page from before this check): nothing is
+   * approved either, { why: 'old card' }, and the person is shown the video as it is now.
+   * `seen` left out: code that approves on purpose (scripts, tests), no check.
+   */
+  async approve(id, by, { seen } = {}) {
     const { day, time } = this.clock();
     const v0 = await this.video(id);
     const ch = v0 ? await this.channel(v0.channel_id) : null;
-    return this.change(id, (v) => {
+    // The approval must know the file's content, or a file replaced in Drive under the same
+    // id would never count as a change: ask Drive when the row does not know it yet.
+    let facts = {};
+    if (v0 && !v0.md5 && v0.video_file_id && this.drive?.meta && ['proposed', 'queued'].includes(v0.status)) {
+      const meta = await this.drive.meta(v0.video_file_id).catch(() => null);
+      if (meta?.md5Checksum) facts.md5 = String(meta.md5Checksum);
+      if (meta?.modifiedTime && !v0.modified) facts.modified = String(meta.modifiedTime);
+    }
+    let changes = [];
+    const r = await this.change(id, (v) => {
       if (v.status === 'approved') return null;
       if (!['proposed', 'queued'].includes(v.status)) return v.status;
+      if (seen === null) return 'old card';
+      if (seen !== undefined && ch?.id === v.channel_id) {
+        changes = viewChanges(seen, v, ch);
+        if (changes.length) return 'changed';
+      }
+      const fill = Object.fromEntries(Object.entries(facts).filter(([k]) => !v[k]));
+      v = { ...v, ...fill };
       const plan_date = isDayKey(v.plan_date) && v.plan_date >= day ? v.plan_date : day;
       const planned = isTime(v.plan_time) ? v.plan_time : this.cfg.schedule.uploadTime;
       let plan_time = planned;
@@ -391,8 +438,9 @@ export class Library {
       }
       // what this OK is for: if any of it changes before the upload, it needs a new OK
       const approved_sig = JSON.stringify(sigOf(v, ch?.id === v.channel_id ? ch : null));
-      return { status: 'approved', plan_date, plan_time, decided_by: by, decided_at: this.stamp(), note, approved_sig };
+      return { ...fill, status: 'approved', plan_date, plan_time, decided_by: by, decided_at: this.stamp(), note, approved_sig };
     });
+    return !r.ok && r.why === 'changed' ? { ...r, changes } : r;
   }
 
   reject(id, by) {
@@ -468,9 +516,15 @@ export class Library {
     const r = await this.change(id, (v) => {
       if (v.status === 'uploading' && v.updated === stamp) return null; // our own claim already landed
       if (!['approved', 'partial', 'failed'].includes(v.status)) return v.status;
-      if (v.status === 'approved' && v.approved_sig && ch?.id === v.channel_id) {
-        changed = sigChanges(v.approved_sig, v, ch);
-        if (changed.length) return unapprove(sayChanges(changed), this.stamp());
+      // also for Retry / Post again / Post anyway / Send for real (partial, failed): what goes
+      // out to the platforms left is always the version that was approved
+      // (a Retry may follow the channel's platforms as they are now: only the content counts then)
+      // A video already partly sent keeps its status and rows: only its FILE can differ from
+      // the approval then (the row's text is the approved text: the scan leaves it alone), and
+      // a new file waits for "Approve the new file".
+      if (v.approved_sig && ch?.id === v.channel_id) {
+        changed = sigChanges(v.approved_sig, v, ch).filter((k) => v.status === 'approved' || k === 'file');
+        if (changed.length) return v.status === 'approved' ? unapprove(sayChanges(changed), this.stamp()) : { note: fileChangedNote() };
       }
       changed = [];
       this.claimedFrom.set(stamp, v.status); // what to give back if no answer ever comes
@@ -582,7 +636,7 @@ export class Library {
    * post text as they are NOW. Returns what changed since the OK ([] when nothing did, or
    * when Drive could not say: the upload then uses the approved version in the Sheet).
    */
-  async freshLook(v, ch) {
+  async freshLook(v, ch, { content = false } = {}) {
     if (!this.drive?.meta || !v.approved_sig) return [];
     const meta = await this.drive.meta(v.video_file_id);
     if (meta?.trashed) return ['file'];
@@ -596,12 +650,37 @@ export class Library {
         Object.assign(now, { title: post.title || v.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai });
       }
     }
-    return sigChanges(v.approved_sig, now, ch);
+    // `content`: a video already (partly) sent: only its FILE counts. What is sent from its
+    // row is the approved text (the scan does not rewrite it), and a Retry follows the
+    // channel's platforms as they are now.
+    return sigChanges(v.approved_sig, now, ch).filter((k) => !content || k === 'file');
+  }
+
+  /**
+   * "Approve the new file": a video already (partly) sent whose file in Drive was replaced
+   * after the OK. The new file (as Drive has it now) becomes the approved one; its text and
+   * status stay; "Post anyway" given for the old file no longer counts. Nothing is sent here.
+   */
+  async approveFile(id, by) {
+    const v0 = await this.video(id);
+    if (!v0) return { ok: false, why: 'gone' };
+    const ch = await this.channel(v0.channel_id);
+    const meta = await this.drive.meta(v0.video_file_id);
+    if (meta?.trashed) return { ok: false, why: 'file gone', video: v0 };
+    return this.change(id, (cur) => {
+      if (!['partial', 'failed', 'posted'].includes(cur.status) || !cur.approved_sig) return cur.status;
+      if (!isFileChanged(cur)) return 'not changed';
+      const now = { ...cur, md5: String(meta?.md5Checksum || ''), modified: String(meta?.modifiedTime || cur.modified || '') };
+      const old = (() => { try { return JSON.parse(cur.approved_sig); } catch { return {}; } })();
+      const sig = { ...old, file: sigOf(now, ch).file, content: sigOf(now, ch).content };
+      return { md5: now.md5, modified: now.modified, approved_sig: JSON.stringify(sig), decided_by: by, decided_at: this.stamp(), note: '', ...('dup_ok' in cur ? { dup_ok: '' } : {}) };
+    });
   }
 
   /**
    * Drive's md5 of a file ('' when Drive has none, or the file is gone for good). Kept in
-   * memory for 10 minutes (a file can be replaced in Drive). Other Drive errors throw.
+   * memory for 10 minutes, the "none" answers too (a file can be replaced in Drive). Other
+   * Drive errors throw (and are not kept).
    */
   async md5OfFile(fileId) {
     this.md5s ||= new Map();
@@ -613,7 +692,7 @@ export class Library {
     } catch (err) {
       if (!(err?.status === 404 || err?.code === 404 || err?.response?.status === 404)) throw err;
     }
-    if (md5) this.md5s.set(fileId, { md5, at: this.now().getTime() });
+    this.md5s.set(fileId, { md5, at: this.now().getTime() });
     return md5;
   }
 
@@ -631,10 +710,25 @@ export class Library {
     const sent = ups.filter((u) => u.platform === p && u.video_id !== v.id && isSent(u));
     // Rows from before md5 was written down (the scan fills it in over a few hours): ask
     // Drive about those files now, so a copy of an old post is never missed meanwhile.
-    for (const u of sent) {
-      if (u.md5 || md5Of.get(u.video_id)) continue;
-      const old = vids.find((x) => x.id === u.video_id);
-      if (old?.video_file_id) md5Of.set(u.video_id, await this.md5OfFile(old.video_file_id));
+    // Asked 8 at a time; what Drive tells is written back to the video's row (a few per
+    // call), so after the first days no one has to be asked again.
+    const ask = [...new Set(sent.filter((u) => !u.md5 && !md5Of.get(u.video_id)).map((u) => u.video_id))]
+      .map((id) => vids.find((x) => x.id === id)).filter((x) => x?.video_file_id);
+    const learned = [];
+    for (let i = 0; i < ask.length; i += 8) {
+      const part = ask.slice(i, i + 8);
+      const got = await Promise.all(part.map((x) => this.md5OfFile(x.video_file_id)));
+      part.forEach((x, j) => { md5Of.set(x.id, got[j]); if (got[j]) learned.push([x.id, x.video_file_id, got[j]]); });
+    }
+    // Each write reads the whole tab: at most 10 an hour in all (not per platform or per video),
+    // on top of the scan's own capped backfill, so the first days stay inside the Sheets quota.
+    const hour = Math.floor(this.now().getTime() / 3_600_000);
+    if (this.md5Writes?.hour !== hour) this.md5Writes = { hour, n: 0 };
+    for (const [id, fileId, m] of learned) {
+      if (this.md5Writes.n >= 10) break;
+      this.md5Writes.n += 1;
+      // only a fact, only while the row still has no md5 and the same file
+      await this.db.update('Videos', 'id', id, (cur) => (!cur.md5 && cur.video_file_id === fileId ? { md5: m } : null)).catch(() => {});
     }
     const hits = sent.filter((u) => (u.md5 ? u.md5 === md5 : md5Of.get(u.video_id) === md5));
     if (!hits.length) return null;

@@ -176,7 +176,7 @@ test('activity: approvals, time changes, settings and connects are logged with w
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
-  await w.tap('Kiak', tapData('approve', { v: door.id }));
+  await w.tap('Kiak', await w.approveTap(door.id));
   await w.actions.setTime(door.id, '2026-12-01', '15:00', 'Best', 'web');
   const ch = await w.channel('Night Tales');
   await w.actions.connected(ch.id, 'tiktok', { token: { refresh_token: 'never-in-the-log-000000' }, account: 'night.tales' }, 'Jai', 'web');
@@ -222,7 +222,7 @@ async function approvedAt13(w, title = 'The door') {
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const v = await w.video(title);
-  await w.tap('Jai', tapData('approve', { v: v.id }));
+  await w.tap('Jai', await w.approveTap(v.id));
   w.setNow(at('13:00'));
   return v;
 }
@@ -547,7 +547,8 @@ test('web: everything a LINE button does can be done on a video page, and is log
     assert.equal((await act(door.id, { action: 'now' })).status, 409, 'not approved yet');
     assert.equal((await act(door.id, { action: 'nonsense' })).status, 400);
     assert.equal((await act('nope', { action: 'approve' })).status, 404);
-    assert.match((await act(door.id, { action: 'approve' })).text, /Jai approved it/);
+    assert.equal((await act(door.id, { action: 'approve' })).status, 409, 'Round 2: an approve must say which version the page showed');
+    assert.match((await act(door.id, { action: 'approve', seen: d.video.seen })).text, /Jai approved it/);
     assert.equal((await act(door.id, { action: 'undo' })).ok, true);
     assert.equal((await w.video('The door')).status, 'proposed');
     assert.equal((await act(door.id, { action: 'reject' })).ok, true);
@@ -559,7 +560,8 @@ test('web: everything a LINE button does can be done on a video page, and is log
     const swapped = await act(door.id, { action: 'swap', other: key.id });
     assert.equal(swapped.id, key.id, 'the page moves to the video that took the slot');
     assert.equal((await w.video('The door')).status, 'queued');
-    await act(key.id, { action: 'approve' });
+    const kd = await (await t.get(`/api/board/video/${key.id}`)).json();
+    await act(key.id, { action: 'approve', seen: kd.video.seen });
     const now = await act(key.id, { action: 'now' });
     assert.equal(now.started, true);
     await new Promise((r) => setTimeout(r, 30));
