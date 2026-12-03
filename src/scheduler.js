@@ -14,7 +14,7 @@
 
 import { zonedClock } from './dates.js';
 import * as F from './flex.js';
-import { scanSentence, logResets } from './actions.js';
+import { scanSentence, logResets, logKids } from './actions.js';
 import { noteLast } from './health.js';
 import { quietActivity } from './activity.js';
 import { statusFrom, countedPlatforms } from './library.js';
@@ -101,6 +101,7 @@ export class Scheduler {
     if (!r.error) await noteLast(this.db, 'scan', this.now());
     // an approved video whose file or post text changed went back to waiting: one row each
     if (r.reset?.length) await logResets(this.activity, r.reset, { who: 'bot', chat: 'schedule' });
+    if (r.kidsSwitched?.length) await logKids(this.activity, r.kidsSwitched, { who: 'bot', chat: 'schedule' });
     if (r.error) {
       // the same error every hour would flood the log: write it once per day
       const key = `scan_error:${zonedClock(this.cfg.timeZone, this.now()).day}`;

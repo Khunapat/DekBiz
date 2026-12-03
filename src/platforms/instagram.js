@@ -8,7 +8,7 @@
 // Upload: container (resumable) -> push the bytes -> wait FINISHED -> media_publish.
 // Works in Development mode for people with a role on the Meta app.
 
-import { call, sendStream, poll, captionOf, PlatformError } from './http.js';
+import { call, sendStream, poll, captionOf, checkLength, PlatformError } from './http.js';
 import { grantedPages } from './metaPages.js';
 
 export const INSTAGRAM_SCOPES = 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement';
@@ -58,6 +58,8 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
     },
 
     async upload({ token, video, file }) {
+      // Reels via the API: 3 seconds to 15 minutes (IG User Media reference, Reel specifications)
+      checkLength(video, 900, 'Instagram Reels');
       if (!token.ig_user_id) throw new PlatformError('Instagram must be connected again (it now signs in with Facebook)', { status: 401 });
       const at = token.access_token;
       const ig = token.ig_user_id;

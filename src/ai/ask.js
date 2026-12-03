@@ -66,8 +66,8 @@ function platformLine(l, u, timeZone) {
 export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads }) {
   const lines = [`TODAY: ${today}${now ? ` (now ${now}, ${timeZone})` : ''}`];
   lines.push('STATE WORDS: ' + Object.entries(WORDS).map(([k, w]) => `"${w.label}" = ${MEANING[k]}`).join(' '));
-  lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads):');
-  lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'}`).join('\n') || '(none)');
+  lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads | audience):');
+  lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'} | ${c.isForKids ? 'made for kids (YouTube is told so)' : 'general audience'}`).join('\n') || '(none)');
   lines.push('VIDEOS planned or recent (channel | episode | title | STATE | planned | will really go out | per platform, with real times):');
   const chOf = new Map(channels.map((c) => [c.id, c]));
   const recent = videos.filter((v) => v.status !== 'queued').slice(-40);

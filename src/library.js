@@ -44,6 +44,18 @@ export const practiceNoteOf = (ch) => {
   if (!raw || isPracticeCh(ch) || /^(no|false|0|off)$/i.test(raw)) return '';
   return `The Sheet's practice cell says "${raw.slice(0, 20)}": treated as OFF (only "yes" turns practice mode on).`;
 };
+/**
+ * Made for kids: the channel's videos are for children (YouTube: selfDeclaredMadeForKids).
+ * Read the same way as practice: only a clear yes turns it on; anything unclear is OFF and
+ * the web says so (`forKidsNoteOf`).
+ */
+export const KIDS_SEEN = 'kids_seen';
+export const isForKidsCh = (ch) => /^(yes|true|1|on)$/i.test(String(ch?.for_kids || '').trim());
+export const forKidsNoteOf = (ch) => {
+  const raw = String(ch?.for_kids || '').trim();
+  if (!raw || isForKidsCh(ch) || /^(no|false|0|off)$/i.test(raw)) return '';
+  return `The Sheet's for_kids cell says "${raw.slice(0, 20)}": treated as OFF, so YouTube is told it is NOT made for kids (only "yes" turns it on).`;
+};
 /** Platforms a person allowed to get a file that was posted there before. */
 /**
  * A person said "Post anyway" for platform `p`. Kept as "tiktok:<first 8 of the md5>" so it
@@ -136,6 +148,7 @@ export class Library {
     return rows.map((c) => ({
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
       color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c), practiceNote: practiceNoteOf(c),
+      isForKids: isForKidsCh(c), forKidsNote: forKidsNoteOf(c),
     })).sort((a, b) => natural(a.name, b.name));
   }
   /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
@@ -302,6 +315,15 @@ export class Library {
       added.length = 0; added.push(...fresh);
       if (added.length) await this.db.insert('Videos', added);
     }
+    // a channel setting changed by hand in the Sheet since the OK (platforms, accounts, "Made
+    // for kids"): asked again at this hourly check, not only when the upload starts
+    const recheckErrors = [];
+    for (const ch of chNow.values()) {
+      const got = await this.recheckApprovals(ch.id, { ch, errors: recheckErrors }).catch(() => []);
+      reset.push(...got.map((x) => ({ ...x, where: 'in the Sheet' })));
+    }
+    // "Made for kids" switched by hand in the Sheet: one plain log row each (the web logs its own)
+    const kidsSwitched = await this.noteKids([...chNow.values()]).catch(() => []);
     let missing = 0;
     for (const v of have.values()) {
       if (!seen.has(v.folder_id) && OPEN.has(v.status)) {
@@ -309,24 +331,47 @@ export class Library {
         if (r?.status === 'missing') missing++;
       }
     }
-    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing, reset };
+    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing, reset, kidsSwitched, recheckErrors };
+  }
+
+  /**
+   * Which channels' "Made for kids" setting is different from the last time it was seen
+   * (Kv `kids_seen`), and remember it. A change made on the web is remembered there at once
+   * (`seenKids`), so only hand edits in the Sheet come back here. Returns [{ channel, on }].
+   */
+  async noteKids(channels) {
+    const seen = await this.db.kvGet(KIDS_SEEN, {}).catch(() => ({})) || {};
+    const switched = channels.filter((c) => (seen[c.id] || 'no') !== (c.isForKids ? 'yes' : 'no'));
+    if (switched.length) await this.seenKids(switched);
+    return switched.map((c) => ({ channel: c, on: !!c.isForKids }));
+  }
+  async seenKids(channels) {
+    await this.db.kvUpdate(KIDS_SEEN, (cur) => ({ ...(cur || {}), ...Object.fromEntries(channels.map((c) => [c.id, c.isForKids ? 'yes' : 'no'])) }), {});
   }
 
   /**
    * Approved videos of a channel whose platforms or accounts changed since the OK go back
    * to waiting for approval. Returns [{ video, changes, by }] for the log.
    */
-  async recheckApprovals(channelId) {
-    const ch = await this.channel(channelId);
+  async recheckApprovals(channelId, { ch: given = null, errors = [] } = {}) {
+    const ch = given || await this.channel(channelId);
     const out = [];
     for (const v of (await this.videos()).filter((x) => x.channel_id === channelId && x.status === 'approved' && x.approved_sig)) {
+      // judged first on the copy in hand: a write (which reads the whole tab) only when
+      // something changed; the row as it is now decides again inside change()
+      if (!sigChanges(v.approved_sig, v, ch).length) continue;
       let changed = [];
-      const r = await this.change(v.id, (cur) => {
-        if (cur.status !== 'approved' || !cur.approved_sig) return null;
-        changed = sigChanges(cur.approved_sig, cur, ch);
-        return changed.length ? unapprove(sayChanges(changed), this.stamp()) : null;
-      });
-      if (r.ok && !r.same && changed.length) out.push({ video: r.video, changes: changed, by: v.decided_by || '' });
+      try {
+        const r = await this.change(v.id, (cur) => {
+          if (cur.status !== 'approved' || !cur.approved_sig) return null;
+          changed = sigChanges(cur.approved_sig, cur, ch);
+          return changed.length ? unapprove(sayChanges(changed), this.stamp()) : null;
+        });
+        if (r.ok && !r.same && changed.length) out.push({ video: r.video, changes: changed, by: v.decided_by || '' });
+      } catch (err) {
+        // the resets already made are still returned (and logged); this one is tried again next hour
+        errors.push({ video: v, error: String(err?.message || err) });
+      }
     }
     return out;
   }

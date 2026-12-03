@@ -112,11 +112,11 @@ export function fakePlatform(id, { fail = null, configured = true } = {}) {
     configured: () => configured,
     authUrl: ({ redirectUri, state }) => `https://auth.example/${id}?redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`,
     exchange: async ({ code }) => ({ token: { refresh_token: `rt-${code}` }, account: `${id}-account` }),
-    async upload({ token, video, file }) {
+    async upload({ token, video, file, channel }) {
       if (p.fail) throw new Error(p.fail);
       let bytes = 0;
       for await (const c of await file.open()) bytes += c.length;
-      p.uploads.push({ token, video: video.id, bytes });
+      p.uploads.push({ token, video: video.id, bytes, forKids: !!channel?.isForKids });
       return { url: `https://${id}.example/${video.id}`, remoteId: `r-${video.id}`, privacy: 'public', note: '' };
     },
   };

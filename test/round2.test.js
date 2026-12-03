@@ -543,7 +543,7 @@ test('web: states, counts, days left, the message forecast, thumbnails, "It\'s p
 
 test('new Sheet columns are added at the END of each tab', async () => {
   const { SCHEMA } = await import('../src/sheets.js');
-  assert.deepEqual(SCHEMA.Channels.slice(-5), ['logo', 'logo_v', 'hold_at', 'hold_by', 'practice']);
+  assert.deepEqual(SCHEMA.Channels.slice(-6), ['logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'for_kids']);
   assert.deepEqual(SCHEMA.Videos.slice(-5), ['md5', 'modified', 'duration', 'approved_sig', 'dup_ok']);
   assert.deepEqual(SCHEMA.Uploads.slice(-3), ['md5', 'published_at', 'published_by']);
 });

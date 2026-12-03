@@ -87,7 +87,8 @@ light/dark switch.
   real accounts: posts are public" notice, platforms (folded on phones), post time,
   colour, **Pause new planning**, **Hold all uploads** (nothing at all is sent for the
   channel until released, shown loudly everywhere), **Practice mode** (built, off by
-  default: runs everything but sends nothing), connect / reconnect / disconnect accounts.
+  default: runs everything but sends nothing), **Made for kids (YouTube)** (off by default),
+  connect / reconnect / disconnect accounts.
 - **Video**: the player, "Video N of M", its length, the real post time, the post text
   (a **Post text ↓** jump on phones), each platform's status in the shared words, what is
   exactly left to do, and the actions (approve, reject, undo, change time, swap, post now,
@@ -175,8 +176,30 @@ stays neutral (dark ink on cream), so colour always means "which channel".
 
 See **[docs/platforms.md](docs/platforms.md)** for what each platform allows. In short:
 
-- **YouTube**: automatic (resumable upload, a Short when vertical and ≤ 3 min). The Google
-  OAuth app must be **In production**, or its tokens expire after 7 days.
+- **YouTube**: automatic (resumable upload, a Short when vertical and ≤ 3 min; a longer
+  video is a normal one and its link is `youtube.com/watch`). The Google OAuth app must be
+  **In production**, or its tokens expire after 7 days.
+- **Made for kids** (per channel, off unless turned on): a channel for children (for example
+  a fairy-tale cartoon channel) must be set to "Made for kids". YouTube is then told
+  `selfDeclaredMadeForKids: true` on every upload, and turns off comments and personalised
+  ads on those videos (YouTube rules and US law, COPPA). Turn it on in the channel's
+  Settings on the web, or type `yes` in the channel's `for_kids` cell in the Channels tab.
+  Only "yes", "true", "on" or "1" turn it on; anything else that is not clearly off (for
+  example "y") counts as OFF, and the channel's Settings say so. It is part of what an
+  approval covers: switching it (on the web, or in the Sheet, noticed at the next hourly
+  check) sends that channel's approved videos back for a new OK; a video already uploading
+  is left alone. TikTok, Instagram and Facebook have no such field in their APIs (checked
+  3 Dec 2026), so nothing is sent to them for it. The activity log gets one row per switch:
+  who switched it on the web, or "changed in the Sheet" at the next hourly check for a hand
+  edit. A video's page shows "YouTube: made for kids" next to Approve. After the first
+  upload of a kids channel, check in YouTube Studio that the video shows "Made for kids"
+  (one YouTube help page still says to use Studio for this; the API documents the field).
+- **Video length**: a video longer than a platform takes is refused before anything is
+  sent, with a plain reason (a clear "failed", Retry-safe): Facebook Page Reels 90 seconds,
+  Instagram Reels 15 minutes, TikTok 10 minutes or the account's own lower limit (direct
+  mode). YouTube has no limit that matters here. The length comes from Drive; a video
+  whose length Drive does not give is sent as before. So 1–3 minute episodes go to
+  YouTube, TikTok and Instagram, but NOT to Facebook Reels: leave Facebook off for such a channel.
 - **TikTok**: until TikTok audits the app, uploads go to the TikTok app's **inbox as a
   draft** (`TIKTOK_MODE=inbox`). Someone finishes the post in TikTok. After the
   audit: `TIKTOK_MODE=direct`.
@@ -360,7 +383,8 @@ end**; existing columns and rows are never reordered or cleared.
 - **Channels**: id (Drive folder id), name, platforms, time, active, youtube / tiktok / instagram /
   facebook (the connected account's *name*, never a token), updated, **color**, then (round 2)
   **logo** (Drive file id of logo.png/jpg), **logo_v** (its version), **hold_at** / **hold_by**
-  ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode)
+  ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode),
+  then **for_kids** (`yes` = made for kids: YouTube is told so)
 - **Videos**: one row per episode folder: Drive ids, channel, series, episode, title, caption,
   hashtags, ai, status, plan_date, plan_time, decided_by..., then (round 2) **md5**, **modified**,
   **duration** (the video file as Drive sees it), **approved_sig** (what was approved),

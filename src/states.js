@@ -218,7 +218,10 @@ const h = (s) => createHash('sha256').update(String(s ?? '')).digest('base64url'
 /** The parts of a video an approval is for, and how they are named when one changes. */
 export const SIG_FIELDS = {
   file: 'the video file', title: 'the title', caption: 'the caption', hashtags: 'the hashtags', ai: 'the AI label', where: 'where it goes (platforms or accounts)',
+  kids: 'the channel\'s "Made for kids" setting',
 };
+/** The channel's "Made for kids" setting as the approval fingerprint keeps it. */
+const kidsOf = (ch) => ((ch?.isForKids ?? /^(yes|true|1|on)$/i.test(String(ch?.for_kids || '').trim())) ? 'yes' : 'no');
 /**
  * A short fingerprint of each part: compared, never shown. The file counts by its Drive
  * id and, once known, its content (Drive's md5, or its modified time when there is no md5).
@@ -228,6 +231,7 @@ export function sigOf(v, ch) {
   return {
     file: h(v.video_file_id), content, title: h(v.title), caption: h(v.caption), hashtags: h(v.hashtags), ai: h(v.ai),
     where: h((ch?.platformList || []).map((p) => `${p}:${ch[p] || ''}`).join(',')),
+    kids: kidsOf(ch),
   };
 }
 /** Which parts changed since the approval `saved` (its sigOf as JSON). [] when nothing did (or nothing was saved). */
@@ -241,6 +245,8 @@ export function sigChanges(saved, v, ch) {
   const contentChanged = old.content && now.content && old.content[0] === now.content[0] && old.content !== now.content;
   if (old.file !== now.file || contentChanged) out.push('file');
   for (const k of ['title', 'caption', 'hashtags', 'ai', 'where']) if (old[k] !== undefined && old[k] !== now[k]) out.push(k);
+  // an approval from before this setting existed was made with it off
+  if ((old.kids || 'no') !== now.kids) out.push('kids');
   return out;
 }
 /**

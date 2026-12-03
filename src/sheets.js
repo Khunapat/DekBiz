@@ -28,8 +28,10 @@ export const SCHEMA = {
   // Added in round 2: logo / logo_v (the channel's logo file in Drive and a short
   // fingerprint of it), hold_at / hold_by (all uploads on hold since, by whom),
   // practice ("yes": nothing is really sent).
+  // Added later: for_kids ("yes": the channel's videos are made for children; YouTube gets
+  // selfDeclaredMadeForKids true).
   Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated', 'color',
-    'logo', 'logo_v', 'hold_at', 'hold_by', 'practice'],
+    'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'for_kids'],
   // One row per episode folder found in Drive.
   // Added in round 2: md5 / modified / duration (the video file as Drive sees it),
   // approved_sig (what an approval was for: a fingerprint, see src/states.js), dup_ok

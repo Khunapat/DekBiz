@@ -74,6 +74,13 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   tries would vanish from the lists). An Approve with no token (old card, old page) is
   refused. "Post anyway" marks are `platform:md5-start` (`library.dupOk`). Only `privacy 'practice'` rows
   can be "sent for real"; old dry-run rows are `nothingSent` but never re-sent.
+  **Made for kids** (`Channels.for_kids`, `library.isForKidsCh`, read like `practice`): YouTube
+  gets `selfDeclaredMadeForKids` from the channel the publisher read fresh (`upload({ channel })`);
+  it is part of `approved_sig` (`kids`; an approval without it counts as off), so switching it
+  resets approvals (web: `Actions.updateChannel`; Sheet: the hourly `sync` runs
+  `recheckApprovals` for every channel). Only YouTube has such a field. Platforms refuse a
+  video longer than they take BEFORE sending (`http.checkLength`: Facebook 90 s, Instagram
+  15 min, TikTok 10 min / creator_info). Tests: `test/forkids.test.js`.
   **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
   `scheduler.isFailure` decides the failure report exactly as before (a platform with no
   result of the run is a failure).
@@ -125,6 +132,9 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   Channels logo, logo_v, hold_at, hold_by, practice; Videos md5, modified, duration,
   approved_sig, dup_ok; Uploads md5, published_at, published_by. New Kv key `stats:last`.
   No new pushes. `npm run cards` draws the sample cards as a web page.
+- Branch `claude/channel-for-kids` (a pull request into `claude/dekbiz-publishing`) adds the
+  per-channel **Made for kids** setting (new column Channels `for_kids`) for the kids' cartoon
+  channel, and refuses, before sending, videos longer than a platform takes. No new pushes.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform
