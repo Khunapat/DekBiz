@@ -142,6 +142,8 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
     const platform = platforms[p];
     const ch = PLATFORMS.includes(p) ? await library.channel(c) : null;
     if (!platform || !ch) return res.status(404).send(page('Not found', '<h1>Unknown channel or platform.</h1>', { status: 'bad' }));
+    // a removed channel is never connected (an old link from before the removal)
+    if (ch.isRemoved) return res.status(409).send(page('Removed', `<h1>${esc(ch.name)} was removed.</h1><p class="muted">Nothing is connected for a removed channel. Restore it on the web (Help) first, then connect its accounts.</p>`, { status: 'bad' }));
     if (!platform.configured()) return res.status(503).send(page('Not set up', `<h1>The ${PLATFORM_NAME[p]} app is not set up yet.</h1><p class="muted">Add its keys with the setup script, then try again.</p>`, { status: 'bad' }));
     // `by` is only a label for the activity log (who started the sign-in from the web app)
     const state = links.pack({ p, c, by: who(req.query.by) }, 15 * 60_000);
@@ -150,6 +152,7 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
 
   const finish = async (p, c, { token, account }, by) => {
     const out = await A.connected(c, p, { token, account }, by || 'A team member', by ? 'web' : 'LINE link');
+    if (!out.ok) return page('Not connected', `<h1>Not connected</h1><p class="muted">${esc(out.text)}</p>`, { status: 'bad' });
     await bot.queueNotice(out.text);
     const ch = out.channel;
     return page('Connected', `<h1>✓ ${esc(PLATFORM_NAME[p])} connected</h1><p>${esc(ch?.name)} will post to <b>${esc(account)}</b>.</p>

@@ -33,6 +33,15 @@ export const platformsOf = (ch) => String(ch?.platforms || '').toLowerCase().spl
 export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.active || '').trim());
 /** All uploads of the channel are on hold (the emergency switch). */
 export const isHeld = (ch) => !!String(ch?.hold_at || '').trim();
+/**
+ * The channel was removed from the system (Channels.removed_at). It is never planned, posted
+ * or connected again until restored; its row and its videos stay as history, and its Drive
+ * folder is not added again as a new channel. Lists use liveChannels(); look-ups by id
+ * (channel()) still find it, so the bookkeeping of its old videos keeps working.
+ */
+export const isRemoved = (ch) => !!String(ch?.removed_at || '').trim();
+/** The note a removed channel's planned videos get when they go back to the queue. */
+export const REMOVED_NOTE = 'Channel removed';
 /** Practice mode: nothing is really sent for this channel. */
 export const isPracticeCh = (ch) => /^(yes|true|1|on)$/i.test(String(ch?.practice || '').trim());
 /**
@@ -122,9 +131,13 @@ export class Library {
   /** Everything the AI is told, as it is now (src/ai/ask.js). */
   async aiData() {
     // views: the Views tab (src/views.js); the AI shows them only on published platform lines
-    const [channels, videos, uploads, views] = await Promise.all([this.channels(), this.videos(), this.uploads(), this.db.all('Views').catch(() => [])]);
+    const [all, videos, uploads, views] = await Promise.all([this.channels(), this.videos(), this.uploads(), this.db.all('Views').catch(() => [])]);
     const { day, time } = this.clock();
-    return { today: day, now: time, timeZone: this.tz, channels, videos, uploads, views };
+    // a removed channel and its videos are left out: the AI never plans or reports on them
+    const gone = new Set(all.filter((c) => c.isRemoved).map((c) => c.id));
+    const vids = videos.filter((v) => !gone.has(v.channel_id));
+    const ids = new Set(vids.map((v) => v.id));
+    return { today: day, now: time, timeZone: this.tz, channels: all.filter((c) => !c.isRemoved), videos: vids, uploads: uploads.filter((u) => ids.has(u.video_id)), views: views.filter((r) => ids.has(r.video_id)) };
   }
 
   // ---- reading ---------------------------------------------------------------
@@ -136,9 +149,17 @@ export class Library {
     const colors = assignColors(rows);
     return rows.map((c) => ({
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
-      color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c), practiceNote: practiceNoteOf(c),
+      color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c), practiceNote: practiceNoteOf(c), isRemoved: isRemoved(c),
     })).sort((a, b) => natural(a.name, b.name));
   }
+  /**
+   * The channels that are in use: every one except those removed from the system. Use this
+   * for anything that lists, plans, checks or connects channels. channels() keeps every row
+   * (colours are worked out over all of them, and an old video still finds its channel).
+   */
+  async liveChannels(opts) { return (await this.channels(opts)).filter((c) => !c.isRemoved); }
+  /** Ids of the removed channels. */
+  async removedIds(opts) { return new Set((await this.channels(opts)).filter((c) => c.isRemoved).map((c) => c.id)); }
   /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
   async ensureColors() {
     const t = await this.db.table('Channels', { fresh: true });
@@ -194,6 +215,10 @@ export class Library {
     const stamp = this.stamp();
     const haveCh = new Map();
     for (const c of await this.db.all('Channels', { fresh: true })) if (!haveCh.has(c.id)) haveCh.set(c.id, c);
+    // A removed channel's folder is ignored: no new videos, no text rewrites, no rename or
+    // logo change, and its videos are never marked missing because of this skip. Its row
+    // stays, so the folder is never added again as a new channel.
+    const gone = new Set([...haveCh.values()].filter(isRemoved).map((c) => c.id));
     const newCh = channels.filter((c) => !haveCh.has(c.id));
     if (newCh.length) {
       const used = [...assignColors([...haveCh.values()].filter((c) => c.id)).values()];
@@ -208,6 +233,7 @@ export class Library {
       if (fresh.length) await this.db.insert('Channels', fresh);
     }
     for (const c of channels) {
+      if (gone.has(c.id)) continue;
       const had = haveCh.get(c.id);
       if (had && had.name !== c.name) await this.db.update('Channels', 'id', c.id, { name: c.name, updated: stamp }); // renamed in Drive
       // the channel's logo (logo.png in its folder): its file and a fingerprint, so a new logo shows at once
@@ -231,6 +257,7 @@ export class Library {
     const BACKFILL_MAX = 25;
     const onlyFacts = (v, next) => Object.entries(next).every(([k, val]) => String(v[k] ?? '') === String(val) || (['md5', 'modified', 'duration'].includes(k) && !String(v[k] ?? '')));
     for (const e of episodes) {
+      if (gone.has(e.channelId)) continue;
       seen.add(e.folderId);
       const v = have.get(e.folderId);
       const base = {
@@ -305,12 +332,13 @@ export class Library {
     }
     let missing = 0;
     for (const v of have.values()) {
+      if (gone.has(v.channel_id)) continue; // its folder was skipped on purpose, not lost
       if (!seen.has(v.folder_id) && OPEN.has(v.status)) {
         const r = await this.db.update('Videos', 'id', v.id, (cur) => (OPEN.has(cur.status) ? { status: 'missing', updated: stamp } : null));
         if (r?.status === 'missing') missing++;
       }
     }
-    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing, reset };
+    return { channels: channels.filter((c) => !gone.has(c.id)).length, newChannels: newCh.map((c) => c.name), added: added.length, missing, reset };
   }
 
   /**
@@ -342,7 +370,9 @@ export class Library {
     const { day } = this.clock();
     const stamp = this.stamp();
     let skipped = 0;
+    const gone = await this.removedIds();
     for (const v of await this.videos()) {
+      if (gone.has(v.channel_id)) continue; // a removed channel: nothing of it is planned or moved
       // Each change is decided on the row as it is NOW, so a tap a moment ago is not undone.
       if (v.status === 'proposed' && v.plan_date < day) {
         const r = await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'proposed' && cur.plan_date < day ? { status: 'queued', plan_date: '', plan_time: '', note: 'skipped: not approved', updated: stamp } : null));
@@ -355,7 +385,7 @@ export class Library {
     }
     const videos = await this.videos();
     const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
-    for (const ch of (await this.channels()).filter((c) => c.isActive)) {
+    for (const ch of (await this.liveChannels()).filter((c) => c.isActive)) {
       const mine = videos.filter((v) => v.channel_id === ch.id);
       const taken = mine.filter((v) => v.plan_date === day && v.status !== 'rejected' && v.status !== 'queued').length;
       const next = mine.filter((v) => v.status === 'queued').slice(0, Math.max(0, per - taken));
@@ -366,10 +396,11 @@ export class Library {
     return { skipped, today: await this.today() };
   }
 
-  /** Everything planned for today (any status), in channel order. */
+  /** Everything planned for today (any status), in channel order. A removed channel's videos are left out. */
   async today() {
     const { day } = this.clock();
-    return (await this.videos()).filter((v) => v.plan_date === day && v.status !== 'queued');
+    const gone = await this.removedIds();
+    return (await this.videos()).filter((v) => v.plan_date === day && v.status !== 'queued' && !gone.has(v.channel_id));
   }
 
   // ---- decisions (buttons) ---------------------------------------------------
@@ -492,10 +523,10 @@ export class Library {
     return { ok: true, video: took.video, before: cur };
   }
 
-  /** Approved videos whose time has come (date+time <= now). */
+  /** Approved videos whose time has come (date+time <= now). Never of a channel on hold or removed. */
   async due() {
     const { day, time } = this.clock();
-    const held = new Set((await this.channels()).filter((c) => c.isHeld).map((c) => c.id));
+    const held = new Set((await this.channels()).filter((c) => c.isHeld || c.isRemoved).map((c) => c.id));
     return (await this.videos()).filter((v) => v.status === 'approved' && !held.has(v.channel_id) && (v.plan_date < day || (v.plan_date === day && v.plan_time <= time)));
   }
 
@@ -513,6 +544,8 @@ export class Library {
     // goes back to waiting for approval instead.
     const v0 = await this.video(id);
     const ch = v0 ? await this.channel(v0.channel_id) : null;
+    // a removed channel's video is never taken for uploading (Post now, Retry, a run)
+    if (ch?.isRemoved) return { ok: false, why: 'removed', video: v0 };
     let changed = [];
     const r = await this.change(id, (v) => {
       if (v.status === 'uploading' && v.updated === stamp) return null; // our own claim already landed
@@ -622,6 +655,43 @@ export class Library {
       if (!next.color) delete next.color; // not a colour: keep the old one
     }
     return this.db.update('Channels', 'id', id, { ...next, updated: this.stamp() });
+  }
+  /**
+   * Mark a channel removed (when and who) and pause its planning, decided on the row as it is
+   * NOW: a channel already removed is left as it is. Returns { ok, channel } or { ok: false, why }.
+   */
+  async markRemoved(id, by) {
+    let why = 'gone';
+    const row = await this.db.update('Channels', 'id', id, (c) => {
+      if (isRemoved(c)) { why = 'removed'; return null; }
+      why = '';
+      return { removed_at: this.stamp(), removed_by: by, active: 'no', updated: this.stamp() };
+    });
+    return row && !why ? { ok: true, channel: row } : { ok: false, why: row ? why : 'gone' };
+  }
+  /** Bring a removed channel back: its removal mark is cleared; it stays paused and not connected. */
+  async unmarkRemoved(id) {
+    let why = 'gone';
+    const row = await this.db.update('Channels', 'id', id, (c) => {
+      if (!isRemoved(c)) { why = 'not removed'; return null; }
+      why = '';
+      return { removed_at: '', removed_by: '', active: 'no', updated: this.stamp() };
+    });
+    return row && !why ? { ok: true, channel: row } : { ok: false, why: row ? why : 'gone' };
+  }
+  /**
+   * A removed channel's planned videos (waiting for approval or approved, not uploading) go
+   * back to the queue, with no plan and no approval, and the note "Channel removed". Each
+   * decided on the row as it is now. Returns how many moved (no log row per video).
+   */
+  async requeueChannel(channelId) {
+    let n = 0;
+    for (const v of (await this.videos()).filter((x) => x.channel_id === channelId && ['proposed', 'approved'].includes(x.status))) {
+      const r = await this.change(v.id, (cur) => (['proposed', 'approved'].includes(cur.status) && cur.channel_id === channelId
+        ? { status: 'queued', plan_date: '', plan_time: '', approved_sig: '', decided_by: '', decided_at: '', note: REMOVED_NOTE } : null)).catch(() => null);
+      if (r?.ok && !r.same) n++;
+    }
+    return n;
   }
   async togglePlatform(id, platform) {
     if (!PLATFORMS.includes(platform)) return null;

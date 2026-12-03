@@ -109,7 +109,7 @@ export class Care {
    */
   async checkAccounts() {
     let checked = 0; let broken = 0;
-    for (const ch of (await this.library.channels()).filter((c) => c.isActive)) {
+    for (const ch of (await this.library.liveChannels()).filter((c) => c.isActive)) {
       for (const p of ch.platformList) {
         const platform = this.platforms[p];
         if (!platform?.check || !platform.configured()) continue;
@@ -135,7 +135,8 @@ export class Care {
    * kind: 'hold', 'checking', 'failed', 'draft' (the rest are account and queue notes).
    */
   async attention() {
-    const [channels, videos, allUps] = await Promise.all([this.library.channels(), this.library.videos(), this.library.uploads().catch(() => [])]);
+    // a removed channel needs nothing from anyone: it and its videos are left out
+    const [channels, videos, allUps] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.uploads().catch(() => [])]);
     const upsOf = new Map();
     for (const u of allUps) upsOf.set(u.video_id, [...(upsOf.get(u.video_id) || []), u]);
     const items = [];
@@ -197,7 +198,7 @@ export class Care {
         const rowOf = new Map((upsOf.get(v.id) || []).map((u) => [u.platform, u]));
         const calm = st.lines.filter((x) => ['checking', 'failed', 'skipped'].includes(x.key)).every((x) => {
           const u = rowOf.get(x.platform);
-          return u?.status === 'held' || (u?.status === 'skipped' && /on hold/i.test(String(u.error || '')));
+          return u?.status === 'held' || (u?.status === 'skipped' && /on hold|channel was removed/i.test(String(u.error || '')));
         });
         items.push({ key: `failed:${v.id}`, kind: check.length ? 'checking' : 'failed', ...(ch.isActive && !calm ? {} : { quiet: true }), level: 'error', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text });
       }
@@ -230,7 +231,7 @@ export class Care {
   async summary() {
     const { day } = this.library.clock();
     const yesterday = addDays(day, -1);
-    const [channels, videos, uploads] = await Promise.all([this.library.channels(), this.library.videos(), this.library.uploads()]);
+    const [channels, videos, uploads] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.uploads()]);
     const dayOf = (iso) => (iso ? this.library.dayOf(iso) : '');
     const rows = channels.map((ch) => {
       const mine = videos.filter((v) => v.channel_id === ch.id);

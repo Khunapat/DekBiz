@@ -56,6 +56,8 @@ const TREE = {
     },
   },
   'Lo-fi Loops': { 'Loop 1': ep('Rain on a tin roof', 'One hour, no ads.', 'lofi') },
+  // removed from the system on 1 Dec (Help lists it, with Restore)
+  'Old Quiz': { 'Quiz 1': ep('Guess the capital', 'Ten seconds each.', 'quiz') },
 };
 
 const at = (day, time) => `2026-${day}T${time}:00+07:00`;
@@ -95,6 +97,8 @@ const history = await w.channel('Pocket History'); const lofi = await w.channel(
 await actions.updateChannel(cats.id, { time: '18:00' }, 'Jai', 'web');
 await actions.updateChannel(history.id, { time: '20:00' }, 'Kiak', 'web');
 await actions.updateChannel(lofi.id, { active: false }, 'Jai', 'web');
+const quiz = await w.channel('Old Quiz');
+w.setNow(at('11-30', '07:20')); await actions.removeChannel(quiz.id, { confirm: 'Old Quiz' }, 'Kiak', 'web');
 await library.ensureColors();
 await w.activity.info('startup', `${w.brand.name} started (revision preview-00001). The Sheet opened fine; AI: off; Drive folder: set; web sign-in: set.`);
 
