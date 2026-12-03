@@ -149,9 +149,14 @@ then connect the accounts (`@Relay connect`, or the channel's Settings on the we
 ## Channel logos and platform marks
 
 A `logo.png` or `logo.jpg` at the top of a channel's Drive folder becomes the channel's
-logo on cards and on the web. The bot serves it as a 256×256 padded PNG at a stable
+logo on cards and on the web. The bot serves it as a 256×256 PNG at a stable
 address (`/assets/logos/<key>.png?v=<version>`, the key is a hash: the Drive folder id is
-not shown), cached, and shown on a white circle so it reads in dark mode. No logo, or a picture that
+not shown), cached, and shown on a white circle so it reads in dark mode. The picture is
+fitted for the round spots: clear margins are trimmed, a plain one-colour background is
+kept as the fill, and the visible part is centred and scaled to reach about 92% of the
+circle, so the round crop never cuts it. A busy full picture (a photo, a gradient) is
+fitted whole, corners inside the circle. Best results: a logo on a clear (transparent)
+or plain background. No logo, or a picture that
 cannot be read, shows the channel's first letter instead; a broken logo never stops a scan
 or an upload. Platform marks (YouTube, TikTok, Instagram, Facebook) sit next to the
 platform's name; they come from Simple Icons (CC0), see `public/platforms/SOURCE.md`.
@@ -449,7 +454,7 @@ saying which columns are missing, and tries again on every start.
 - `src/brand.js`: the system's name and logo, from `BOT_NAME` and `public/logo.svg`
 - `src/colors.js`: the channel palette and colour maths for cards
 - `src/states.js`: the status words, what each video/platform state is, the real post time, the approval fingerprint
-- `src/logos.js`: channel logos (square, padded PNG; served at `/assets/logos/`); `public/platforms/`: platform marks
+- `src/logos.js`: channel logos (square PNG fitted for a round spot; served at `/assets/logos/`); `public/platforms/`: platform marks
 - `src/bot.js`: group handling, commands, buttons
 - `src/actions.js`: every action a person can take (approve, retry, settings...); LINE buttons and the web both call it
 - `src/scheduler.js`: hourly tick: Drive sync, 08:00 review + daily summary, uploads and reports, daily account check and log tidy

@@ -135,6 +135,11 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Branch `claude/channel-for-kids` (a pull request into `claude/dekbiz-publishing`) adds the
   per-channel **Made for kids** setting (new column Channels `for_kids`) for the kids' cartoon
   channel, and refuses, before sending, videos longer than a platform takes. No new pushes.
+- Branch `claude/bigger-channel-logos` (merged, live) makes channel logos fill
+  their round spots: `squareLogo` (src/logos.js) trims clear margins (and a plain background),
+  and scales the visible part to reach `REACH` (0.46) of the side, never cut by the circle;
+  the web's `.clogo` has no inner padding. Change `LOGO_FIT` whenever the fitting changes
+  (it is in the address, so cached copies are replaced). Tests: `test/logos.test.js`.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

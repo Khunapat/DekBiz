@@ -127,14 +127,14 @@ a.kpi:hover{transform:translateY(-3px)}
 .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel-2);white-space:nowrap}
 .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 
-/* platform marks (always next to the platform's name) and channel logos */
+/* platform marks (always next to the platform's name) and channel logos (no inner padding: the logo PNG is already fitted for the circle, src/logos.js) */
 .pname{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .pm{width:16px;height:16px;flex:none;display:block}
 :root[data-ui="dark"] .pm{background:#fff;border-radius:4px;padding:1.5px;width:18px;height:18px}
-.clogo{width:28px;height:28px;border-radius:50%;flex:none;display:inline-grid;place-items:center;object-fit:contain;background:#fff;padding:3px;border:1px solid color-mix(in srgb,var(--on-c,#000) 25%,transparent)}
+.clogo{width:28px;height:28px;border-radius:50%;flex:none;display:inline-grid;place-items:center;object-fit:contain;background:#fff;padding:0;border:1px solid color-mix(in srgb,var(--on-c,#000) 25%,transparent)}
 .clogo.cinit{background:var(--c);color:var(--on-c);font-size:13px;font-weight:800;padding:0;border-color:color-mix(in srgb,var(--on-c) 40%,transparent)}
-.clogo.sm{width:20px;height:20px;font-size:10.5px;padding:2px}
-.clogo.lg{width:52px;height:52px;font-size:22px;padding:5px}
+.clogo.sm{width:20px;height:20px;font-size:10.5px}
+.clogo.lg{width:52px;height:52px;font-size:22px}
 .thumb{width:34px;height:34px;border-radius:10px;object-fit:cover;background:var(--panel-2);border:1px solid var(--line)}
 .loud{background:var(--blocked);color:#fff;border-radius:12px;padding:12px 16px;font-weight:700;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;text-decoration:none}
 :root[data-ui="dark"] .loud{color:#10140F}
