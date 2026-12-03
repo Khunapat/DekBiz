@@ -55,6 +55,18 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   dry run), over the row as it read it (`Library.recordOver`), so a person's "It is
   there" is never overwritten.
   Tests: `test/safety.test.js`, `test/verify.test.js`.
+  Round 2 adds (`test/round2.test.js`): a TikTok inbox **draft** (`status` posted,
+  `privacy` draft/self_only/private, no `published_at`) counts as *sent* (never sent again) but
+  never as *published*; only a person's "It's public now" (`Actions.markPublic`) makes it
+  published. **Approval belongs to a version** (`Videos.approved_sig`, `states.sigOf`): a
+  change to file/title/caption/hashtags/AI/where resets it at scan, hourly check, claim and
+  the publisher's fresh look; never touch a video already uploading. **Same md5 on the same
+  platform** in any channel is `held` (Needs checking) until "Post anyway" (`Videos.dup_ok`).
+  **Hold all uploads** (`Channels.hold_at`) stops `due()`, Post now and the publisher.
+  **Practice mode** sends nothing (`privacy 'practice'`). "Post again" on an unconfirmed
+  try needs an explicit confirm naming the account (`retry(..., { confirmed })`).
+- **One set of status words** (`src/states.js`: WORDS, videoState, platformState) for
+  cards, web, summary and AI. Never call a draft "posted"/"live" or give it a ✓.
 - **The Sheet is the database**: add columns only at the END of a tab; never reorder,
   rename or clear existing ones (`Db.init` in `src/sheets.js` does this safely).
   `Db.update` writes only the cells that change and takes a function of the row as it
@@ -91,7 +103,16 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Branch `claude/redesign-all-in-one` (a pull request into the branch above) adds: the
   name/logo setting, channel colours, the all-in-one web app (Overview, Channel, Video,
   Activity, Help), restyled cards, the activity log, and the unattended-running work
-  (never twice, retries, sign-in and low-queue warnings, daily summary).
+  (never twice, retries, sign-in and low-queue warnings, daily summary). It is merged
+  and live.
+- Branch `claude/round2-truthful-status` (a pull request into `claude/dekbiz-publishing`)
+  adds: truthful status words (drafts are not "published"), "It's public now", approvals
+  tied to a version, duplicate-file hold across folders, the real post time, AI answers
+  from the same truth, new cards and the `problems` / `drafts` commands, channel logos and
+  platform marks, Hold all uploads, Practice mode (off), and web fixes. New columns:
+  Channels logo, logo_v, hold_at, hold_by, practice; Videos md5, modified, duration,
+  approved_sig, dup_ok; Uploads md5, published_at, published_by. New Kv key `stats:last`.
+  No new pushes. `npm run cards` draws the sample cards as a web page.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

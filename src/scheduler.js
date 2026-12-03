@@ -14,7 +14,8 @@
 
 import { zonedClock } from './dates.js';
 import * as F from './flex.js';
-import { scanSentence } from './actions.js';
+import { scanSentence, logResets } from './actions.js';
+import { noteLast } from './health.js';
 import { quietActivity } from './activity.js';
 import { statusFrom, countedPlatforms } from './library.js';
 import { refused } from './line.js';
@@ -42,6 +43,7 @@ export class Scheduler {
     // a status left behind by a race (a late result, a tap at the same moment as a run) is put right
     out.reconciled = await this.reconcile().catch(() => 0);
     await this.db.kvUpdate('stats:ticks', (s) => ({ since: s?.since || now.toISOString(), n: (s?.n || 0) + 1 }), null).catch(() => {});
+    await noteLast(this.db, 'tick', now);
 
     const key = `ran:review:${day}`;
     // The morning card is made at the review hour, or at one of the next two hourly checks
@@ -81,6 +83,9 @@ export class Scheduler {
   /** Log a Drive scan only when it found something or failed (an empty scan is just counted). */
   async noteScan(r) {
     if (!r || r.skipped || r.busy) return;
+    if (!r.error) await noteLast(this.db, 'scan', this.now());
+    // an approved video whose file or post text changed went back to waiting: one row each
+    if (r.reset?.length) await logResets(this.activity, r.reset, { who: 'bot', chat: 'schedule' });
     if (r.error) {
       // the same error every hour would flood the log: write it once per day
       const key = `scan_error:${zonedClock(this.cfg.timeZone, this.now()).day}`;
@@ -100,15 +105,16 @@ export class Scheduler {
     const ticks = await this.db.kvGet('stats:ticks', null);
     await this.db.kvDel('stats:ticks').catch(() => {});
     const posted = s.channels.reduce((n, c) => n + c.posted, 0);
+    const drafts = s.channels.reduce((n, c) => n + (c.drafts || 0), 0);
     const failed = s.channels.reduce((n, c) => n + c.failed, 0);
     const needs = s.attention.filter((a) => a.level !== 'info');
-    const perChannel = s.channels.map((c) => `${c.name}: ${c.posted} posted, ${c.failed} failed, ${c.waiting} waiting${c.active ? '' : ' (paused)'}`).join('; ');
+    const perChannel = s.channels.map((c) => `${c.name}: ${c.posted} published, ${c.drafts || 0} draft${c.drafts === 1 ? '' : 's'} to finish, ${c.failed} failed or to check, ${c.waiting} waiting${c.hold ? ' (ALL UPLOADS ON HOLD)' : c.active ? '' : ' (new planning paused)'}${c.practice ? ' (practice mode)' : ''}`).join('; ');
     await this.activity.log({
       // a summary is never an error row itself: the things it lists have their own rows
       level: needs.length ? 'warning' : 'info',
       action: 'daily_summary', chat: 'schedule',
       detail: `Daily summary for ${s.yesterday}: ${ticks?.n ?? 0} hourly checks ran since the last summary. `
-        + `${posted} upload${posted === 1 ? '' : 's'} worked and ${failed} failed. ${perChannel || 'No channels yet'}. `
+        + `${posted} upload${posted === 1 ? '' : 's'} published, ${failed} failed or to check; ${drafts} draft${drafts === 1 ? '' : 's'} still to finish in the app (all days). ${perChannel || 'No channels yet'}. `
         + `${checks.checked} account sign-in${checks.checked === 1 ? '' : 's'} checked, ${checks.broken} not working. `
         + (needs.length ? `Needs attention: ${needs.map((a) => a.text).join(' ')}` : 'Nothing needs attention.'),
     });
@@ -173,6 +179,10 @@ export class Scheduler {
 
   /** A stand-alone alert is worth a push only when something is new, or was last said 3+ days ago. */
   async worthAlerting(needs = []) {
+    // Drafts to finish and a channel hold (set by the team itself) never make a push of
+    // their own: they ride along with the morning card, and show on the web and in LINE
+    // replies. (Round 2 adds no new pushes.)
+    needs = needs.filter((a) => !['draft', 'hold'].includes(a.kind));
     if (!needs.length) return false;
     const said = await this.db.kvGet('alerts:said', {});
     const today = Math.floor(this.now().getTime() / 86400_000);
@@ -228,7 +238,7 @@ export class Scheduler {
   /** Put right a status left behind by a race, with one log row per video. */
   async reconcile() {
     const moved = (await this.library.reconcile?.()) || [];
-    const word = { posted: 'posted', partial: 'posted on some platforms only', failed: 'not posted' };
+    const word = { posted: 'done on every platform', partial: 'done on some platforms only', failed: 'not posted' };
     for (const { video: v, from, to } of moved) {
       await Promise.resolve(this.activity.info('status_fixed', `"${v.title || v.episode}" was marked as ${word[from]}, but its upload rows now show more: it is now marked as ${word[to]}. (A result was written down late, or someone said "It is there" while a try was running.)`, { channel: v.channel, video: `${v.title || v.episode} (${v.id})`, chat: 'schedule' })).catch(() => {});
     }

@@ -8,7 +8,10 @@
 import { AiOff, AiResting } from './ai/index.js';
 import { ask } from './ai/ask.js';
 import * as F from './flex.js';
-import { PLATFORMS } from './library.js';
+import { PLATFORMS, PLATFORM_NAME } from './library.js';
+import { isDraft } from './states.js';
+import { logoPath } from './logos.js';
+import { noteLast, LAST_KEY } from './health.js';
 import { DAY } from './links.js';
 import { makeBrand } from './brand.js';
 import { Actions } from './actions.js';
@@ -21,6 +24,8 @@ export function command(text) {
   if ((m = /^use this group\s*(\S*)$/i.exec(s))) return { cmd: 'register', code: m[1] };
   if (/^(help|\?|menu|commands?)$/i.test(s)) return { cmd: 'help' };
   if (/^(today|plan|review)$/i.test(s)) return { cmd: 'today' };
+  if (/^(problems?|issues?|attention|todo)$/i.test(s)) return { cmd: 'problems' };
+  if (/^drafts?$/i.test(s)) return { cmd: 'drafts' };
   if (/^(queue|waiting|next)$/i.test(s)) return { cmd: 'queue' };
   if (/^channels?$/i.test(s)) return { cmd: 'channels' };
   if ((m = /^connect\b\s*(.*)$/i.exec(s))) return { cmd: 'connect', rest: m[1] };
@@ -42,8 +47,8 @@ export class Bot {
    * `runNow(videoId, by)` starts an upload in the background (self-invoked job);
    * `links` signs preview / connect URLs.
    */
-  constructor({ cfg, db, line, ai, members, library, links, runNow = async () => {}, drive = null, brand = null, activity = quietActivity, actions = null, tokens = null }) {
-    Object.assign(this, { cfg, db, line, ai, members, library, links, runNow, drive, activity });
+  constructor({ cfg, db, line, ai, members, library, links, runNow = async () => {}, drive = null, brand = null, activity = quietActivity, actions = null, tokens = null, care = null }) {
+    Object.assign(this, { cfg, db, line, ai, members, library, links, runNow, drive, activity, care });
     this.brand = brand || makeBrand(cfg);
     this.name = this.brand.name;
     this.actions = actions || new Actions({ cfg, db, library, tokens, activity, runNow, brand: this.brand });
@@ -142,8 +147,13 @@ export class Bot {
       case 'help': return this.reply(c, F.helpMessage());
       case 'today': {
         const msg = await this.todayMessage();
-        return this.reply(c, msg || F.textMsg(`Nothing planned for today. Type "@${this.name} queue" to see what's waiting.`));
+        return this.reply(c, msg || F.textMsg(`Nothing planned for today and nothing needs you. Type "@${this.name} queue" to see what's waiting.`));
       }
+      case 'problems': {
+        const items = this.care ? await this.care.attention() : [];
+        return this.reply(c, F.problemsMessage(items));
+      }
+      case 'drafts': return this.reply(c, await this.draftsMessage());
       case 'queue': return this.reply(c, await this.queueMessage());
       case 'channels': return this.reply(c, await this.channelsMessage());
       case 'connect': return this.reply(c, await this.connectMessage(cmd.rest));
@@ -153,10 +163,12 @@ export class Bot {
         return this.reply(c, F.textMsg(r.text));
       }
       case 'status': {
-        const [push, ai, members, channels] = await Promise.all([this.line.quota(), this.ai.status().catch(() => ({ label: this.ai.label })), this.members.all(), this.library.channels()]);
+        const [push, members, channels, last] = await Promise.all([this.line.quota(), this.members.all(), this.library.channels(), this.db.kvGet(LAST_KEY, {}).catch(() => ({}))]);
+        const off = /^off|none$/i.test(String(this.ai.label || ''));
         return this.reply(c, F.statusMessage({
-          push, ai: { label: ai.label, resting: await this.ai.resting().catch(() => false) }, members: members.length,
+          push, ai: { off, resting: off ? false : await this.ai.resting().catch(() => false) }, members: members.length,
           drive: this.cfg.driveFolderId ? 'folder set' : 'not set', channels: channels.map((ch) => ch.name).join(', ') || 'none yet',
+          last: last || {}, when: (iso) => this.library.when(iso) || 'not yet',
         }));
       }
       case 'board': {
@@ -173,8 +185,8 @@ export class Bot {
     if (!text) return this.reply(c, F.helpMessage());
     c.slow = true;
     try {
-      const [channels, videos, uploads] = await Promise.all([this.library.channels(), this.library.videos(), this.library.uploads()]);
-      const answer = await ask(this.ai, { botName: this.name, text, data: { today: this.library.clock().day, channels, videos, uploads } });
+      const answer = await ask(this.ai, { botName: this.name, text, data: await this.library.aiData() });
+      if (answer) await noteLast(this.db, 'ai', this.library.now());
       return this.reply(c, F.textMsg(answer || `Hmm, not sure. Try "${this.brand.cmd('help')}".`));
     } catch (err) {
       if (err instanceof AiResting || err instanceof AiOff) return this.reply(c, F.textMsg(this.ai.restingText(err)));
@@ -190,8 +202,12 @@ export class Bot {
     const platforms = ch?.platformList || [];
     const connected = new Set(PLATFORMS.filter((p) => ch?.[p]));
     const links = this.mediaLinks(v);
-    const results = withResults && ['posted', 'partial', 'failed'].includes(v.status) ? await this.library.uploads(v.id) : [];
-    return { today: this.library.clock().day, color: ch?.color || '', platforms, connected, links, results };
+    const results = withResults && ['posted', 'partial', 'failed', 'uploading'].includes(v.status) ? await this.library.uploads(v.id) : [];
+    const now = this.library.clock();
+    return {
+      today: now.day, now: { day: now.day, time: now.time }, color: ch?.color || '', logo: logoPath(ch), platforms, connected, links, results,
+      accounts: Object.fromEntries(PLATFORMS.map((p) => [p, ch?.[p] || ''])), hold: !!ch?.isHeld,
+    };
   }
 
   mediaLinks(v) {
@@ -200,12 +216,41 @@ export class Bot {
     return thumb || watch ? { thumb, watch } : null;
   }
 
+  /**
+   * The Today card, from what is true now: today's videos, plus videos from other days
+   * that still need a person (drafts to publish, uploads to check), plus channels low on videos.
+   */
   async todayMessage({ skipped = 0 } = {}) {
     const list = await this.library.today();
-    if (!list.length) return null;
+    const now = this.library.clock();
     const items = [];
     for (const video of list) items.push({ video, ...(await this.viewOf(video)) });
-    return F.reviewMessage(items, { today: this.library.clock().day, skipped });
+    const attention = this.care ? await this.care.attention().catch(() => []) : [];
+    const needIds = [...new Set(attention.filter((a) => a.videoId && ['draft', 'checking', 'failed'].includes(a.kind)).map((a) => a.videoId))].filter((id) => !list.some((v) => v.id === id));
+    const needs = [];
+    for (const id of needIds.slice(0, 6)) {
+      const video = await this.library.video(id);
+      if (video) needs.push({ video, ...(await this.viewOf(video)) });
+    }
+    const channels = await this.library.channels();
+    const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
+    const low = attention.filter((a) => /^(low|empty):/.test(a.key)).map((a) => {
+      const ch = channels.find((x) => x.id === a.channelId);
+      const waiting = Number(/only (\d+)/.exec(a.text)?.[1] || 0);
+      return { name: a.channel, color: ch?.color || '', waiting, days: Math.floor(waiting / per) };
+    });
+    if (!items.length && !needs.length) return null;
+    return F.reviewMessage(items, { today: now.day, now: { day: now.day, time: now.time }, skipped, needs, low });
+  }
+
+  /** "@<name> drafts": every inbox draft or private post still to be made public by hand. */
+  async draftsMessage() {
+    const [videos, uploads, channels] = await Promise.all([this.library.videos(), this.library.uploads(), this.library.channels()]);
+    const byId = new Map(videos.map((v) => [v.id, v]));
+    const drafts = uploads.filter(isDraft).map((u) => ({ video: byId.get(u.video_id), platform: u.platform, at: u.finished || u.started, privacy: u.privacy }))
+      .filter((d) => d.video).map((d) => ({ ...d, color: channels.find((c) => c.id === d.video.channel_id)?.color || '' }))
+      .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    return F.draftsMessage(drafts, { when: (iso) => this.library.when(iso) || 'a while' });
   }
 
   async videoReply(c, v, headline) {
@@ -230,7 +275,7 @@ export class Bot {
       connected: Object.fromEntries(PLATFORMS.map((p) => [p, channel[p] || ''])),
       queued: videos.filter((v) => v.channel_id === channel.id && v.status === 'queued').length,
     }));
-    return F.channelsMessage(list, { connectLink: (ch, p) => this.connectUrl(ch, p) });
+    return F.channelsMessage(list);
   }
 
   connectUrl(ch, p) {
@@ -282,17 +327,39 @@ export class Bot {
         if (!cur) return this.reply(c, F.textMsg('That video is gone from the list.'));
         const options = (await this.library.queueOf(cur.channel_id)).filter((v) => v.id !== cur.id);
         const ch = await this.library.channel(cur.channel_id);
-        return this.reply(c, F.swapMessage(cur, options, { color: ch?.color }));
+        return this.reply(c, F.swapMessage(cur, options, { color: ch?.color, logo: logoPath(ch) }));
       }
       case 'pick': {
         const r = await A.swap(id, p.get('o'), by, 'LINE');
         return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'now': case 'retry': case 'again': {
-        const r = a === 'now' ? await A.postNow(id, by, 'LINE') : await A.retry(id, by, 'LINE', { again: a === 'again', checked: p.has('t') ? p.get('t') : null });
+        // "Post again" asks once more, naming the account and the episode, before anything is sent
+        const r = a === 'now' ? await A.postNow(id, by, 'LINE') : await A.retry(id, by, 'LINE', { again: a === 'again', checked: p.has('t') ? p.get('t') : null, confirmed: p.get('ok') === '1' });
+        if (!r.ok && r.why === 'confirm') {
+          const ch = await this.library.channel(r.video.channel_id);
+          return this.reply(c, F.againConfirmMessage(r.video, { text: r.text, checked: r.checked, color: ch?.color, logo: logoPath(ch) }));
+        }
         if (!r.ok) return say(r);
         await say(r);
         return r.start();
+      }
+      case 'public': {
+        const r = await A.markPublic(id, p.get('p'), by, 'LINE');
+        return r.ok ? this.videoReply(c, await this.library.video(id) || r.video, r.text) : say(r);
+      }
+      case 'dupok': {
+        if (p.get('ok') !== '1') {
+          const v = await this.library.video(id);
+          const u = v ? (await this.library.uploads(id)).find((x) => x.platform === p.get('p')) : null;
+          if (!v || u?.status !== 'held') return this.reply(c, F.textMsg(`${PLATFORM_NAME[p.get('p')] || 'That platform'} is not held for this video.`));
+          const ch = await this.library.channel(v.channel_id);
+          return this.reply(c, F.dupConfirmMessage(v, { platform: p.get('p'), said: this.activity.clean(u.error || '', 300), color: ch?.color, logo: logoPath(ch) }));
+        }
+        const r = await A.allowDuplicate(id, p.get('p'), by, 'LINE');
+        if (!r.ok) return say(r);
+        await say(r);
+        return r.start?.();
       }
       case 'confirm': {
         const r = await A.confirmPosted(id, by, 'LINE', { checked: p.has('t') ? p.get('t') : null });

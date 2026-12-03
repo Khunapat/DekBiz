@@ -14,7 +14,7 @@ test('08:00: one review card to the group (one push = 3 people), only once a day
   assert.equal(out.review.sent, true);
   assert.equal(w.client.pushes.length, 1);
   assert.equal(w.client.pushes[0].to, 'Cteam');
-  assert.match(flat(w.client.pushes[0].messages), /2 videos to post today/);
+  assert.match(flat(w.client.pushes[0].messages), /Approve or reject 2 videos/);
   assert.equal(await w.db.kvGet('push:2026-12'), 3, 'a group push costs one per member');
   await w.scheduler.tick();
   assert.equal(w.client.pushes.length, 1, 'no second card');
@@ -47,7 +47,8 @@ test('approved video uploads at its time to every platform, then one report with
   }
   assert.equal((await w.video('The door')).status, 'posted');
   const report = w.client.pushes.at(-1);
-  assert.match(flat(report.messages), /Upload report: 1\/1 posted everywhere/);
+  assert.match(flat(report.messages), /Upload report: 1 published/);
+  assert.doesNotMatch(flat(report.messages), /Draft delivered/, 'a direct post is not a draft');
   assert.match(flat(report.messages), /https:\/\/youtube\.example\//);
   // the unapproved Cat Facts video was not uploaded
   assert.equal((await w.video('Ep 1')).status, 'proposed');

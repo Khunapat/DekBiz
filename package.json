@@ -16,6 +16,7 @@
     "set-webhook": "node scripts/set-webhook.js",
     "validate-cards": "node scripts/validate-cards.mjs",
     "preview": "node scripts/dev-preview.mjs",
+    "cards": "node scripts/card-preview.mjs",
     "setup": "bash scripts/setup.sh"
   },
   "dependencies": {
@@ -23,7 +24,9 @@
     "@google/genai": "^2.21.0",
     "@line/bot-sdk": "^9.5.0",
     "express": "^4.21.2",
-    "googleapis": "^144.0.0"
+    "googleapis": "^144.0.0",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   },
   "license": "MIT"
 }

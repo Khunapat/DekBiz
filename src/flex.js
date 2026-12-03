@@ -1,7 +1,13 @@
 // LINE Flex cards. Same look as the web app: cream and white, dark ink text,
 // pill buttons. The system itself has no colour; colour belongs to channels:
 // every card about a channel starts with a band in that channel's colour with
-// the channel's name on it, so one look says which channel a message is about.
+// the channel's logo (or its first letter) and name on it, so one look says which
+// channel a message is about.
+//
+// Every status is said in the shared words of src/states.js ("Draft delivered ·
+// finish in TikTok", "Published", "Needs checking", ...). A draft never gets a ✓.
+// Platforms are shown with their own mark next to the name (PNG files the bot
+// serves itself, see src/logos.js); the state is a separate word, never a recoloured mark.
 //
 // Every button is a postback, a date-time picker, a link or a typed command:
 // tapping never costs an AI call, and replies to taps never cost a push.
@@ -9,10 +15,11 @@
 // matching page.
 
 import { formatDay } from './dates.js';
-import { PLATFORMS, PLATFORM_NAME } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, WORDS, videoState, postSlot, isDraft, platformState, platformLabel } from './states.js';
 import { makeBrand } from './brand.js';
 import { textOn, normalizeColor } from './colors.js';
 import { explain } from './health.js';
+import { logoPath, platformMark, initialOf } from './logos.js';
 
 export const C = {
   bg: '#FDFCF4', panel: '#FFFFFF', panel2: '#F4F5EE', ink: '#1F2430', muted: '#5F6B5B', faint: '#8E9A8B', line: '#DFE4D8',
@@ -20,13 +27,13 @@ export const C = {
   bad: '#C8462F', badSoft: '#FBE7E2', ok: '#2F8F3A', okSoft: '#E2F3E0', warn: '#9A6614', warnSoft: '#FBF1DC',
   noColor: '#55606E', // a channel whose colour is not known yet
 };
-export const PLATFORM_ICON = { youtube: '▶', tiktok: '♪', instagram: '◎', facebook: 'f' };
 
 // ---- set once at start-up ----------------------------------------------
-// The public https base of this service (preview images LINE downloads).
+// The public https base of this service (preview images and marks LINE downloads).
 let ASSET_BASE = '';
 export function setAssetBase(base) { ASSET_BASE = String(base || '').replace(/\/$/, ''); }
 export const assetBase = () => ASSET_BASE;
+const asset = (path) => (path && /^https:\/\//.test(ASSET_BASE) ? `${ASSET_BASE}${path}` : '');
 
 let BRAND = makeBrand({});
 let WEB = () => '';
@@ -54,7 +61,6 @@ export const timePicker = (label, d, { initial, min } = {}) => ({
   type: 'datetimepicker', label: label.slice(0, 20), data: d, mode: 'datetime',
   ...(initial ? { initial } : {}), ...(min ? { min } : {}),
 });
-const timePickerTime = (label, d, initial) => ({ type: 'datetimepicker', label: label.slice(0, 20), data: d, mode: 'time', ...(initial ? { initial } : {}) });
 export const say = (label, text) => ({ type: 'message', label: label.slice(0, 20), text });
 export const link = (label, uri) => ({ type: 'uri', label: label.slice(0, 20), uri });
 export function quickReply(actions) { return { items: actions.slice(0, 13).map((action) => ({ type: 'action', action })) }; }
@@ -71,15 +77,25 @@ function pill(action, kind = 'secondary') {
     paddingTop: '10px', paddingBottom: '10px', paddingStart: '10px', paddingEnd: '10px',
   });
 }
-/** Buttons two per row; `kinds` gives each one's style (default: first dark, rest grey). */
+/**
+ * Buttons two per row; a button with a long label gets a row of its own so it is never
+ * cut off. `kinds` gives each one's style (default: first dark, rest grey).
+ */
 function buttonRows(actions, kinds = []) {
   const rows = [];
-  for (let i = 0; i < actions.length; i += 2) {
-    rows.push(box('horizontal', actions.slice(i, i + 2).map((a, j) => pill(a, kinds[i + j] || (i + j === 0 ? 'primary' : 'secondary'))), { spacing: 'sm' }));
+  const styled = actions.map((a, i) => pill(a, kinds[i] || (i === 0 ? 'primary' : 'secondary')));
+  const long = (i) => String(actions[i]?.label || '').length > 10;
+  for (let i = 0; i < actions.length;) {
+    const two = i + 1 < actions.length && !long(i) && !long(i + 1);
+    rows.push(box('horizontal', styled.slice(i, i + (two ? 2 : 1)), { spacing: 'sm' }));
+    i += two ? 2 : 1;
   }
   return rows;
 }
-/** Small status tag. */
+/** The short word on a channel band (the full state is on the card itself). */
+const BAND_WORD = { waiting: 'To approve', checking: 'Check', missing: 'Gone', queued: 'In queue' };
+const bandWord = (key, st) => st?.short || BAND_WORD[key] || WORDS[key]?.label || '';
+/** Small status tag (a word on a soft background). */
 function tag(text, kind = 'plain') {
   const [bg, color, border] = {
     ok: [C.okSoft, C.ok], bad: [C.badSoft, C.bad], warn: [C.warnSoft, C.warn], plain: [C.panel2, C.muted, C.line], ink: [C.panel2, C.ink, C.line],
@@ -90,15 +106,41 @@ function tag(text, kind = 'plain') {
   });
 }
 const tags = (items, o = {}) => box('horizontal', items.filter(Boolean), { spacing: 'xs', ...o });
+const TONE_COLOR = { ok: C.ok, bad: C.bad, warn: C.warn, ink: C.ink, plain: C.muted };
+/** The state word, with ✓ only when it is really published. */
+const stateWord = (key, label) => (key === 'published' ? `${label} ✓` : label);
 
-/** The channel band: the channel's colour, its name, and a short word on the right. */
-function band(channel, color, right = '') {
+/** A platform's own mark (brand colours, never recoloured), or nothing when the bot has no public address. */
+function mark(p, size = '16px') {
+  const url = asset(platformMark(p, { png: true }));
+  return url ? { type: 'image', url, size, aspectMode: 'fit', aspectRatio: '1:1', flex: 0, gravity: 'center' } : null;
+}
+/** "▶ YouTube" with the mark: the platform's name always stays next to it. */
+const platformName = (p, o = {}) => box('horizontal', [mark(p), t(PLATFORM_NAME[p] || p, { size: 'sm', weight: 'bold', flex: 0, gravity: 'center', wrap: false, ...o })], { spacing: 'sm', flex: 0, alignItems: 'center' });
+
+/** The channel's logo in a small round frame, or its first letter on its colour. */
+function channelBadge(name, color, logo, size = '30px') {
+  const bg = colorOf(color);
+  const url = asset(logo);
+  if (url) {
+    return box('vertical', [{ type: 'image', url, size: 'full', aspectMode: 'fit', aspectRatio: '1:1' }], {
+      width: size, height: size, cornerRadius: 'xxl', backgroundColor: '#FFFFFF', flex: 0, justifyContent: 'center',
+    });
+  }
+  return box('vertical', [t(initialOf(name), { size: 'sm', weight: 'bold', color: textOn(bg), align: 'center', gravity: 'center', wrap: false })], {
+    width: size, height: size, cornerRadius: 'xxl', backgroundColor: bg, borderColor: textOn(bg), borderWidth: 'light', flex: 0, justifyContent: 'center',
+  });
+}
+
+/** The channel band: the channel's colour, its logo, its name, and a short word on the right. */
+function band(channel, color, right = '', logo = '') {
   const bg = colorOf(color);
   const fg = textOn(bg);
   return box('horizontal', [
-    t(channel || 'Channel', { weight: 'bold', size: 'md', color: fg, flex: 1, wrap: false }),
+    channelBadge(channel, color, logo),
+    t(channel || 'Channel', { weight: 'bold', size: 'md', color: fg, flex: 1, wrap: false, gravity: 'center' }),
     right ? t(right, { size: 'xs', color: fg, flex: 0, align: 'end', gravity: 'center', wrap: false }) : null,
-  ], { backgroundColor: bg, paddingTop: '12px', paddingBottom: '12px', paddingStart: '16px', paddingEnd: '16px', spacing: 'md' });
+  ], { backgroundColor: bg, paddingTop: '10px', paddingBottom: '10px', paddingStart: '14px', paddingEnd: '16px', spacing: 'md', alignItems: 'center' });
 }
 /** Header of a card that is about the whole system, not one channel: cream, dark ink. */
 function plainHeader({ kicker, title, sub, tone = '' }) {
@@ -106,7 +148,7 @@ function plainHeader({ kicker, title, sub, tone = '' }) {
     t(kicker || BRAND.name, { size: 'xxs', weight: 'bold', color: C.muted }),
     t(title, { size: 'lg', weight: 'bold', color: C.ink, margin: 'xs' }),
     sub ? t(sub, { size: 'xs', color: C.muted, margin: 'xs' }) : null,
-  ], { backgroundColor: tone === 'warn' ? C.warnSoft : C.bg, paddingAll: '16px', paddingBottom: '12px' });
+  ], { backgroundColor: tone === 'warn' ? C.warnSoft : tone === 'bad' ? C.badSoft : C.bg, paddingAll: '16px', paddingBottom: '12px' });
 }
 /** Last row of every card: the system's name, and a link to the matching web page. */
 function webRow(path) {
@@ -132,58 +174,73 @@ function bubble({ header, image, body = [], footer = [], web = '', size = 'kilo'
 }
 const carousel = (bubbles) => (bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles.slice(0, 12) });
 function chunk(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const plainOf = (r) => r.plain || (r.status === 'posted' ? '' : explain(r.error || '', r.platform).plain);
+const nameOf = (v) => v.title || v.episode || 'Untitled';
 
 // ---- video cards ---------------------------------------------------------
-/** Status in plain words, and the tag colour. */
+/** A video's state in the shared words (kept for older callers: STATUS[v.status] = [label, tone]). */
 export const STATUS = {
-  queued: ['In the queue', 'plain'], proposed: ['Waiting for OK', 'warn'], approved: ['Approved', 'ok'], uploading: ['Posting now…', 'ink'],
-  posted: ['Posted', 'ok'], partial: ['Partly posted', 'warn'], failed: ['Not posted', 'bad'], rejected: ['Rejected', 'bad'], missing: ['Gone from Drive', 'bad'],
+  queued: [WORDS.queued.label, 'plain'], proposed: [WORDS.waiting.label, 'warn'], approved: [WORDS.scheduled.label, 'ink'], uploading: [WORDS.uploading.label, 'ink'],
+  posted: [WORDS.published.label, 'ok'], partial: ['Some platforms failed', 'warn'], failed: [WORDS.failed.label, 'bad'], rejected: ['Skipped · rejected', 'plain'], missing: [WORDS.missing.label, 'plain'],
 };
-const RESULT = { posted: ['posted ✓', 'ok'], failed: ['failed ✗', 'bad'], skipped: ['skipped', 'warn'], unconfirmed: ['not sure', 'warn'], sending: ['sending…', 'ink'] };
-const whenText = (v, today) => `${formatDay(v.plan_date, today) || '—'} ${v.plan_time || ''}`.trim();
-const plainOf = (r) => r.plain || (r.status === 'posted' ? '' : explain(r.error || '', r.platform).plain);
+/** "Goes out Today 09:00, because 01:00 had passed" for a planned video. */
+function slotLine(v, now) {
+  if (!now || !['proposed', 'approved'].includes(v.status)) return null;
+  const s = postSlot(v, now);
+  if (!s) return null;
+  return box('horizontal', [
+    t(v.status === 'proposed' ? 'If approved now' : 'Goes out', { size: 'xs', color: C.muted, flex: 0 }),
+    t(s.text, { size: 'xs', weight: 'bold', margin: 'md' }),
+  ], { margin: 'md' });
+}
+/** One row per platform: mark + name, account, and the state as a separate word. */
+function platformRows(st, { platforms, connected, accounts = {} }) {
+  if (st.lines.length) {
+    return st.lines.map((l) => box('horizontal', [
+      platformName(l.platform),
+      t(stateWord(l.key, l.label), { size: 'xxs', weight: 'bold', color: TONE_COLOR[l.tone], flex: 1, align: 'end', gravity: 'center', wrap: true }),
+    ], { margin: 'sm', alignItems: 'center', spacing: 'md', ...(l.url ? { action: link(`Open ${PLATFORM_NAME[l.platform]}`, l.url) } : {}) }));
+  }
+  if (!platforms.length) return [tags([tag('No platforms set', 'bad')], { margin: 'sm' })];
+  return platforms.map((p) => box('horizontal', [
+    platformName(p),
+    t(connected.has(p) ? (accounts[p] || 'connected') : 'not connected ⚠', { size: 'xxs', color: connected.has(p) ? C.muted : C.warn, flex: 1, align: 'end', gravity: 'center', wrap: false }),
+  ], { margin: 'sm', alignItems: 'center', spacing: 'md' }));
+}
 
 /**
- * One video. `color` is its channel's colour. `links` gives { thumb, watch }
- * (signed URLs) when the public address is known. `connected` = Set of platforms
- * with an account; `platforms` = the channel's list.
+ * One video. `color`/`logo` are its channel's. `links` gives { thumb, watch } (signed
+ * URLs) when the public address is known. `connected` = Set of platforms with an
+ * account; `platforms` = the channel's list; `results` = its upload rows (or a run's
+ * results); `now` = { day, time } for when it really goes out; `hold`: uploads on hold.
  */
-export function videoBubble(v, { today, color = '', platforms = [], connected = new Set(), links = null, results = [], buttons = true } = {}) {
-  const [label, kind] = STATUS[v.status] || [v.status, 'plain'];
-  const byP = new Map(results.map((r) => [r.platform, r]));
-  const pTags = platforms.length
-    ? platforms.map((p) => {
-      const r = byP.get(p);
-      if (r) return tag(`${PLATFORM_NAME[p]} ${(RESULT[r.status] || [r.status])[0]}`, (RESULT[r.status] || [, 'warn'])[1]);
-      return tag(`${PLATFORM_NAME[p]}${connected.has(p) ? '' : ' ⚠'}`, connected.has(p) ? 'ink' : 'warn');
-    })
-    : [tag('No platforms set', 'bad')];
-  const missing = platforms.filter((p) => !connected.has(p));
-  const problems = results.filter((r) => r.status !== 'posted');
+export function videoBubble(v, { today, now = null, color = '', logo = '', platforms = [], connected = new Set(), accounts = {}, links = null, results = [], buttons = true, hold = false } = {}) {
+  const st = videoState(v, results, { platforms, accounts, hold });
   const body = [
-    tags([tag(label, kind), v.ai === 'yes' ? tag('AI label on', 'plain') : null]),
-    t(v.title || v.episode, { weight: 'bold', size: 'md', margin: 'md' }),
+    tags([tag(st.label, st.tone), v.ai === 'yes' ? tag('AI label on', 'plain') : null]),
+    t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }),
     t(v.series ? `${v.series} · ${v.episode}` : v.episode, { size: 'xxs', color: C.muted }),
     v.caption ? t(v.caption, { size: 'xs', color: C.muted, maxLines: 3, margin: 'sm' }) : null,
     v.hashtags ? t(v.hashtags, { size: 'xxs', color: C.faint, maxLines: 2 }) : null,
-    box('horizontal', [t('Posts', { size: 'xs', color: C.muted, flex: 0 }), t(whenText(v, today), { size: 'xs', weight: 'bold', margin: 'md' })], { margin: 'md' }),
-    box('vertical', chunk(pTags, 2).map((r) => tags(r)), { spacing: 'xs', margin: 'sm' }),
-    missing.length && !results.length ? t(`Not connected yet: ${missing.map((p) => PLATFORM_NAME[p]).join(', ')}`, { size: 'xxs', color: C.warn }) : null,
-    ...problems.slice(0, 4).map((r) => t(`${PLATFORM_NAME[r.platform]}: ${plainOf(r)}`, { size: 'xxs', color: r.status === 'failed' ? C.bad : C.warn })),
-    v.decided_by && ['approved', 'rejected'].includes(v.status) ? t(`${label} by ${v.decided_by}`, { size: 'xxs', color: C.muted }) : null,
+    slotLine(v, now || (today ? { day: today, time: '00:00' } : null)),
+    hold && ['proposed', 'approved'].includes(v.status) ? t('All uploads for this channel are ON HOLD: nothing goes out until the hold is released.', { size: 'xxs', color: C.bad, weight: 'bold' }) : null,
+    box('vertical', platformRows(st, { platforms, connected, accounts }), { margin: 'md' }),
+    ...st.todo.slice(0, 4).map((x) => t(`→ ${x}`, { size: 'xxs', color: C.ink })),
+    ...results.filter((r) => ['failed'].includes(r.status)).slice(0, 2).map((r) => t(`${PLATFORM_NAME[r.platform]}: ${plainOf(r)}`, { size: 'xxs', color: C.bad })),
+    v.decided_by && ['approved', 'rejected'].includes(v.status) ? t(`${v.status === 'approved' ? 'Approved' : 'Rejected'} by ${v.decided_by}`, { size: 'xxs', color: C.muted }) : null,
     v.note ? t(v.note, { size: 'xxs', color: C.muted }) : null,
   ];
   const image = links?.thumb ? { type: 'image', url: links.thumb, size: 'full', aspectRatio: '4:3', aspectMode: 'cover', ...(links.watch ? { action: link('Watch', links.watch) } : {}) } : undefined;
   return bubble({
-    header: band(v.channel, color, label), image, body,
+    header: band(v.channel, color, bandWord(st.key, st), logo), image, body,
     footer: buttons ? videoButtons(v, { links, results }) : [], web: `/video/${v.id}`,
   });
 }
 
 function videoButtons(v, { links, results = [] }) {
   const id = v.id;
-  const name = v.title || v.episode;
+  const name = nameOf(v);
   const watch = links?.watch ? link('▶ Watch', links.watch) : null;
   const initial = v.plan_date && v.plan_time ? `${v.plan_date}T${v.plan_time}` : undefined;
   const time = timePicker('🕐 Change time', data('time', { v: id }), { initial });
@@ -198,67 +255,138 @@ function videoButtons(v, { links, results = [] }) {
     return buttonRows([time, postback('⚡ Post now', data('now', { v: id }), `Post now: ${name}`), postback('↩ Undo', data('undo', { v: id })), watch].filter(Boolean), ['secondary']);
   }
   if (v.status === 'rejected') return buttonRows([postback('↩ Undo reject', data('undo', { v: id }))], ['secondary']);
-  if (v.status === 'partial' || v.status === 'failed') return buttonRows([...retryButtons(v, results), watch].filter(Boolean), retryKinds(results));
+  if (['partial', 'failed', 'posted'].includes(v.status)) {
+    const acts = afterButtons(v, results);
+    return acts.length || watch ? buttonRows([...acts, watch].filter(Boolean).slice(0, 6), afterKinds(results)) : [];
+  }
   return watch ? buttonRows([watch], ['secondary']) : [];
 }
 
 const unsure = (results) => results.some((r) => ['unconfirmed', 'sending'].includes(r.status));
 /** Which tries the person is looking at: "tiktok@<started>,instagram@<started>". "Post again" re-sends only these. */
 export const checkedTries = (results) => results.filter((r) => ['unconfirmed', 'sending'].includes(r.status)).map((r) => `${r.platform}@${r.started || ''}`).join(',');
-const retryable = (results) => !results.length || results.some((r) => ['failed', 'skipped'].includes(r.status));
-/** Retry for what failed; for an unconfirmed platform the person first says whether the video is there. */
-function retryButtons(v, results) {
-  const name = v.title || v.episode;
+const retryable = (results) => results.some((r) => ['failed', 'skipped'].includes(r.status));
+/**
+ * Buttons after an upload: Retry for what failed; for an unconfirmed platform the person
+ * first says whether the video is there; a draft gets "It's public now"; a platform held
+ * as a possible copy gets "Post anyway".
+ */
+function afterButtons(v, results) {
+  const name = nameOf(v);
+  const drafts = results.filter(isDraft);
+  const held = results.filter((r) => r.status === 'held');
   return [
-    retryable(results) ? postback('↻ Retry', data('retry', { v: v.id }), `Retry: ${name}`) : null,
+    ...drafts.slice(0, 2).map((r) => postback(drafts.length > 1 ? `✓ ${PLATFORM_NAME[r.platform]} is public` : '✓ It\'s public now', data('public', { v: v.id, p: r.platform }), `${PLATFORM_NAME[r.platform]} is public now: ${name}`)),
+    ['partial', 'failed'].includes(v.status) && (retryable(results) || !results.length) ? postback('↻ Retry', data('retry', { v: v.id }), `Retry: ${name}`) : null,
     unsure(results) ? postback('✓ It is there', data('confirm', { v: v.id, t: checkedTries(results) }), `It is there: ${name}`) : null,
-    unsure(results) ? postback('↻ Post again', data('again', { v: v.id, t: checkedTries(results) }), `Post again: ${name}`) : null,
+    unsure(results) && v.status !== 'posted' ? postback('↻ Post again', data('again', { v: v.id, t: checkedTries(results) }), `Post again: ${name}`) : null,
+    ...held.slice(0, 1).map((r) => postback('Post anyway', data('dupok', { v: v.id, p: r.platform }), `Post anyway to ${PLATFORM_NAME[r.platform]}: ${name}`)),
   ].filter(Boolean);
 }
-const retryKinds = (results) => (retryable(results) ? ['primary'] : ['primary', 'danger']);
+const afterKinds = (results) => (results.some(isDraft) || retryable(results) ? ['primary'] : ['primary', 'danger']);
 
-/** The morning card: today's videos, one bubble each. `items`: [{ video, color, ... }] */
-export function reviewMessage(items, { today, skipped = 0 } = {}) {
-  if (!items.length) return null;
-  const n = items.length;
-  const alt = `📺 ${plural(n, 'video')} to post ${formatDay(today, today).toLowerCase()}: tap Approve or Reject`;
-  const intro = bubble({
-    header: plainHeader({ kicker: BRAND.kicker('today'), title: `${plural(n, 'video')} to post today`, sub: 'Approve, reject, change the time or swap' }),
+/** "Post again": the person says once more, for the exact account and episode, that it is not there. */
+export function againConfirmMessage(v, { text, checked, color = '', logo = '' }) {
+  return flex(`Post again? ${nameOf(v)}`, bubble({
+    header: band(v.channel, color, 'Check first', logo),
     body: [
-      ...items.map(({ video: v, color }) => box('horizontal', [
-        dot(colorOf(color)),
-        t(v.plan_time || '—', { size: 'xs', weight: 'bold', flex: 0, margin: 'md' }),
-        t(`${v.channel} · ${v.title || v.episode}`, { size: 'xs', margin: 'md', maxLines: 2 }),
-      ], { margin: 'sm', alignItems: 'center' })),
-      t('Nothing is uploaded until someone taps Approve. Unanswered videos come back tomorrow.', { size: 'xxs', color: C.muted, margin: 'lg' }),
+      t('Send it again?', { weight: 'bold', size: 'md' }),
+      t(text, { size: 'sm', margin: 'sm' }),
+      t('If you are not sure, look at the account first.', { size: 'xxs', color: C.muted, margin: 'md' }),
+    ],
+    footer: buttonRows([
+      postback('Yes, post again', data('again', { v: v.id, t: checked, ok: '1' }), `Yes, post again: ${nameOf(v)}`),
+      postback('✓ It is there', data('confirm', { v: v.id, t: checked }), `It is there: ${nameOf(v)}`),
+    ], ['danger', 'secondary']),
+    web: `/video/${v.id}`,
+  }));
+}
+/** "Post anyway" for a platform held as a possible copy. */
+export function dupConfirmMessage(v, { platform, said, color = '', logo = '' }) {
+  return flex(`Post anyway? ${nameOf(v)}`, bubble({
+    header: band(v.channel, color, 'Check first', logo),
+    body: [
+      t(`Post to ${PLATFORM_NAME[platform]} anyway?`, { weight: 'bold', size: 'md' }),
+      t(said, { size: 'sm', margin: 'sm' }),
+      t(`"${nameOf(v)}" would then be on ${PLATFORM_NAME[platform]} twice. Only if that is what you want.`, { size: 'xxs', color: C.muted, margin: 'md' }),
+    ],
+    footer: buttonRows([postback('Yes, post anyway', data('dupok', { v: v.id, p: platform, ok: '1' }), `Yes, post anyway: ${nameOf(v)}`)], ['danger']),
+    web: `/video/${v.id}`,
+  }));
+}
+
+/**
+ * The Today card (the morning card and "@<name> today"), built from what is true now.
+ * `items`: [{ video, color, logo, ... }] today's videos. `extra`: { needs: videos that need a
+ * person from other days ([{ video, ... }]), low: [{ name, color, days, waiting }] }.
+ * The first bubble is a short summary: what needs the team first, then today's videos with
+ * one line per platform, then channels running low.
+ */
+export function reviewMessage(items, { today, now = null, skipped = 0, needs = [], low = [] } = {}) {
+  const all = [...items, ...needs.filter((n) => !items.some((i) => i.video.id === n.video.id))];
+  if (!all.length) return null;
+  const stOf = (i) => videoState(i.video, i.results || [], { platforms: i.platforms || [], accounts: i.accounts || {}, hold: i.hold });
+  const withSt = all.map((i) => ({ ...i, st: stOf(i) }));
+  const waiting = withSt.filter((i) => i.st.key === 'waiting');
+  const drafts = withSt.filter((i) => i.st.lines.some((l) => l.key === 'draft'));
+  const checking = withSt.filter((i) => i.st.lines.some((l) => l.key === 'checking') || i.st.key === 'failed');
+  const ask = [
+    waiting.length ? [`Approve or reject ${plural(waiting.length, 'video')}`, C.warn] : null,
+    drafts.length ? [`Finish ${plural(drafts.length, 'draft')} in the app, then tap "It's public now"`, C.warn] : null,
+    checking.length ? [`Check ${plural(checking.length, 'upload')} that may not have gone out`, C.bad] : null,
+  ].filter(Boolean);
+  const title = ask.length ? `${plural(waiting.length + drafts.length + checking.length, 'thing')} for the team` : 'Nothing needs you';
+  const short = (st) => st.lines.map((l) => `${PLATFORM_NAME[l.platform]} ${l.key === 'published' ? '✓' : l.key === 'draft' ? 'draft' : l.key === 'checking' ? 'check' : WORDS[l.key].label.toLowerCase()}`).join(' · ');
+  const todayRows = withSt.filter((i) => items.some((x) => x.video.id === i.video.id)).map(({ video: v, color, st }) => box('vertical', [
+    box('horizontal', [
+      dot(colorOf(color)),
+      t(postSlot(v, now || { day: today, time: '00:00' })?.time || v.plan_time || '—', { size: 'xs', weight: 'bold', flex: 0, margin: 'md' }),
+      t(`${v.channel} · ${nameOf(v)}`, { size: 'xs', margin: 'md', maxLines: 2, flex: 1 }),
+    ], { alignItems: 'center' }),
+    t(`${st.label}${st.lines.length ? ` · ${short(st)}` : ''}`, { size: 'xxs', color: TONE_COLOR[st.tone], margin: 'xs', offsetStart: '22px' }),
+  ], { margin: 'sm' }));
+  const intro = bubble({
+    header: plainHeader({ kicker: BRAND.kicker('today'), title, sub: formatDay(today, today) === 'Today' ? 'What needs you first, then today\'s videos' : formatDay(today, today), tone: ask.length ? 'warn' : '' }),
+    body: [
+      ...ask.map(([text, c]) => box('horizontal', [dot(c, '8px'), t(text, { size: 'sm', weight: 'bold', margin: 'md', flex: 1 })], { margin: 'sm', alignItems: 'center' })),
+      ask.length && todayRows.length ? sep('lg') : null,
+      todayRows.length ? t('Today', { size: 'xxs', weight: 'bold', color: C.muted, margin: ask.length ? 'lg' : 'none' }) : null,
+      ...todayRows,
+      low.length ? sep('lg') : null,
+      ...low.slice(0, 3).map((c) => box('horizontal', [dot(colorOf(c.color), '8px'), t(c.waiting ? `${c.name}: about ${plural(c.days, 'day')} of videos left in Drive` : `${c.name}: no videos left in Drive`, { size: 'xs', margin: 'md', color: c.days <= 1 ? C.bad : C.warn })], { margin: 'sm', alignItems: 'center' })),
+      waiting.length ? t('Nothing is uploaded until someone taps Approve. Unanswered videos come back tomorrow.', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
       skipped ? t(`${plural(skipped, 'video')} from yesterday went back to the queue (no answer).`, { size: 'xxs', color: C.warn }) : null,
     ],
     web: '',
   });
-  return flex(alt, carousel([intro, ...items.slice(0, 11).map(({ video, ...o }) => videoBubble(video, { today, ...o }))]));
+  // the videos that need the team first, then the rest of today's
+  const rank = (i) => (i.st.key === 'waiting' ? 0 : drafts.includes(i) || checking.includes(i) ? 1 : 2);
+  const bubbles = [...withSt].sort((a, b) => rank(a) - rank(b)).slice(0, 11).map(({ video, st: _st, ...o }) => videoBubble(video, { today, now, ...o }));
+  const alt = ask.length ? `📺 ${ask.map(([x]) => x.replace(/, then.*$/, '')).join(' · ')}` : `📺 Today: ${plural(items.length, 'video')}, nothing needs you`;
+  return flex(alt, carousel([intro, ...bubbles]));
 }
 
 /** After a tap: the same video, updated, plus a short line on top. */
 export function videoMessage(v, o, headline) {
-  return flex(`${headline || ''} ${v.title || v.episode}`.trim(), videoBubble(v, o));
+  return flex(`${headline || ''} ${nameOf(v)}`.trim(), videoBubble(v, o));
 }
 
 /** Pick another episode of the same channel. */
-export function swapMessage(cur, options, { color = '' } = {}) {
+export function swapMessage(cur, options, { color = '', logo = '' } = {}) {
   if (!options.length) return textMsg(`No other ${cur.channel} videos are waiting in Drive.`);
-  return flex(`Swap ${cur.title || cur.episode} for…`, bubble({
-    header: band(cur.channel, color, 'Swap'),
+  return flex(`Swap ${nameOf(cur)} for…`, bubble({
+    header: band(cur.channel, color, 'Swap', logo),
     body: [
       t('Swap for which video?', { weight: 'bold', size: 'md' }),
-      t(`Instead of: ${cur.title || cur.episode}`, { size: 'xs', color: C.muted }),
+      t(`Instead of: ${nameOf(cur)}`, { size: 'xs', color: C.muted }),
       ...options.slice(0, 8).map((o, i) => box('horizontal', [
         box('vertical', [
-          t(o.title || o.episode, { size: 'sm', weight: 'bold', maxLines: 2 }),
+          t(nameOf(o), { size: 'sm', weight: 'bold', maxLines: 2 }),
           t([o.series, o.episode].filter(Boolean).join(' · '), { size: 'xxs', color: C.muted }),
         ], { flex: 1 }),
         t('Pick ›', { size: 'xs', weight: 'bold', flex: 0 }),
       ], {
-        action: postback('Pick', data('pick', { v: cur.id, o: o.id }), `Swap to: ${o.title || o.episode}`), paddingAll: '10px', cornerRadius: 'md',
+        action: postback('Pick', data('pick', { v: cur.id, o: o.id }), `Swap to: ${nameOf(o)}`), paddingAll: '10px', cornerRadius: 'md',
         backgroundColor: C.panel2, margin: i ? 'sm' : 'md', alignItems: 'center',
       })),
     ],
@@ -268,63 +396,75 @@ export function swapMessage(cur, options, { color = '' } = {}) {
 
 /**
  * After uploading: what went where. reports = [{ video, channel, results }].
- * A platform that failed gets a plain sentence saying why, then the platform's own words.
+ * A draft says "Draft delivered · Finish in TikTok" (no ✓); a platform that failed gets a
+ * plain sentence saying why, then the platform's own words.
  */
 export function reportMessage(reports) {
   const bubbles = reports.map(({ video: v, channel, results }) => {
-    const [label, kind] = STATUS[v.status] || [v.status, 'plain'];
+    const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
     const rows = results.flatMap((r) => {
-      const [word, k] = RESULT[r.status] || [r.status, 'warn'];
-      const why = plainOf(r);
-      const raw = r.status === 'posted' ? (r.note || '') : (r.error || '');
+      const key = platformState(r) || 'checking';
+      const priv = key === 'draft' && /^(self_only|private)$/i.test(String(r.privacy || ''));
+      const word = stateWord(key, key === 'draft' && !priv ? `Draft delivered · Finish in ${PLATFORM_NAME[r.platform]}` : platformLabel(r, key));
+      const why = key === 'published' || key === 'draft' || key === 'practice' ? '' : plainOf(r);
+      // a posted row's note is the platform's own remark ("YouTube set it to private"): shown as is
+      const raw = r.status === 'posted' ? (key === 'published' ? String(r.note || '') : '') : (r.error || '');
       return [
         box('horizontal', [
-          t(PLATFORM_NAME[r.platform], { size: 'sm', weight: 'bold', flex: 1 }),
-          t(word, { size: 'xs', weight: 'bold', flex: 0, color: k === 'ok' ? C.ok : k === 'bad' ? C.bad : C.warn, align: 'end' }),
-        ], { margin: 'md', ...(r.url ? { action: link('Open', r.url) } : {}) }),
-        r.status !== 'posted' && why ? t(why, { size: 'xs', color: C.ink }) : null,
+          platformName(r.platform),
+          t(word, { size: 'xs', weight: 'bold', flex: 1, color: TONE_COLOR[WORDS[key].tone], align: 'end', gravity: 'center' }),
+        ], { margin: 'md', alignItems: 'center', spacing: 'md', ...(r.url ? { action: link('Open', r.url) } : {}) }),
+        key === 'draft' ? t(priv
+          ? `Only the account can see it, it is not public yet. Make it public in ${r.platform === 'youtube' ? 'YouTube Studio' : `the ${PLATFORM_NAME[r.platform]} app`}, then tap "It's public now".`
+          : `It is in the ${PLATFORM_NAME[r.platform]} app as a draft, not public yet. Publish it there, then tap "It's public now".`, { size: 'xs', color: C.ink }) : null,
+        why ? t(why, { size: 'xs', color: C.ink }) : null,
         raw && raw !== why ? t(r.status === 'posted' ? raw : `${PLATFORM_NAME[r.platform]} said: ${raw}`, { size: 'xxs', color: C.muted, maxLines: 4 }) : null,
       ];
     });
-    const links = results.filter((r) => r.url).slice(0, 4).map((r) => link(`Open ${PLATFORM_NAME[r.platform]}`, r.url));
-    const retry = ['partial', 'failed'].includes(v.status) ? retryButtons(v, results) : [];
+    const links = results.filter((r) => r.url && !isDraft(r)).slice(0, 4).map((r) => link(`Open ${PLATFORM_NAME[r.platform]}`, r.url));
+    const acts = afterButtons(v, results);
     return bubble({
-      header: band(v.channel, channel?.color, label),
-      body: [tags([tag(label, kind)]), t(v.title || v.episode, { weight: 'bold', size: 'md', margin: 'md' }), ...rows],
-      footer: buttonRows([...retry, ...links].slice(0, 6), retry.length ? retryKinds(results) : links.map(() => 'secondary')),
+      header: band(v.channel, channel?.color, bandWord(st.key, st), channel?.logo ? logoPath(channel) : ''),
+      body: [tags([tag(st.label, st.tone)]), t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }), ...rows],
+      footer: buttonRows([...acts, ...links].slice(0, 6), acts.length ? afterKinds(results) : links.map(() => 'secondary')),
       web: `/video/${v.id}`,
     });
   });
-  const posted = reports.filter((r) => r.video.status === 'posted').length;
-  const alt = `📤 Upload report: ${posted}/${reports.length} posted everywhere`;
+  const keys = reports.map(({ video: v, channel, results }) => videoState(v, results, { platforms: channel?.platformList || [] }).key);
+  const n = (k) => keys.filter((x) => x === k).length;
+  const alt = `📤 Upload report: ${[n('published') ? `${n('published')} published` : '', n('draft') ? `${n('draft')} draft${n('draft') === 1 ? '' : 's'} to finish` : '', n('checking') ? `${n('checking')} to check` : '', n('failed') ? `${n('failed')} failed` : ''].filter(Boolean).join(', ') || `${reports.length} done`}`;
   return flex(alt, carousel(bubbles));
 }
 
-/** Channels: platforms (tap to switch on/off), time, connect links. */
-export function channelsMessage(list, { connectLink = null } = {}) {
+/**
+ * Channels: a summary of each (platforms with accounts, post time, colour, logo, and
+ * whether planning is paused, uploads are on hold or it is in practice mode), with one
+ * "Manage on the web" button. Switches, pausing and times are changed on the web.
+ */
+export function channelsMessage(list) {
   if (!list.length) return textMsg(`No channels yet. Make a folder per channel inside the Drive folder, then type "${BRAND.cmd('scan')}".`);
   return flex(`Channels: ${list.map((c) => c.channel.name).join(', ')}`, carousel(list.map(({ channel: ch, connected, queued }) => {
-    const rows = PLATFORMS.map((p) => {
-      const on = ch.platformList.includes(p);
-      const acct = connected[p];
-      return box('horizontal', [
-        t(`${on ? '●' : '○'} ${PLATFORM_NAME[p]}`, { size: 'sm', weight: 'bold', color: on ? C.ink : C.faint, flex: 3 }),
-        t(acct ? acct : on ? 'not connected' : 'off', { size: 'xxs', color: acct ? C.ok : on ? C.warn : C.faint, flex: 3, align: 'end', maxLines: 1 }),
-      ], { margin: 'md', action: postback(PLATFORM_NAME[p], data('plat', { c: ch.id, p }), `${on ? 'Turn off' : 'Turn on'} ${PLATFORM_NAME[p]} for ${ch.name}`) });
-    });
-    const connects = connectLink ? ch.platformList.filter((p) => !connected[p]).map((p) => link(`Connect ${PLATFORM_NAME[p]}`, connectLink(ch, p))) : [];
+    const on = ch.platformList;
+    const off = PLATFORMS.filter((p) => !on.includes(p));
+    const flags = [
+      ch.isHeld ? tag('UPLOADS ON HOLD', 'bad') : null,
+      !ch.isActive ? tag('Planning paused', 'warn') : null,
+      ch.isPractice ? tag('Practice mode', 'plain') : null,
+    ].filter(Boolean);
+    const manage = webUrl(`/channel/${ch.id}?tab=settings`);
     return bubble({
-      header: band(ch.name, ch.color, ch.isActive ? 'Channel' : 'Paused'),
+      header: band(ch.name, ch.color, ch.isHeld ? 'On hold' : ch.isActive ? 'Channel' : 'Paused', logoPath(ch)),
       body: [
-        t(`${queued} waiting in Drive · posts at ${ch.time}${ch.isActive ? '' : ' · PAUSED'}`, { size: 'xs', color: C.muted }),
-        t('Tap a platform to switch it on or off', { size: 'xxs', color: C.faint }),
-        ...rows,
+        flags.length ? tags(flags, { margin: 'none' }) : null,
+        t(`Daily at ${ch.time} · ${queued} waiting in Drive`, { size: 'xs', color: C.muted, margin: flags.length ? 'md' : 'none' }),
+        ...(on.length ? on.map((p) => box('horizontal', [
+          platformName(p),
+          t(connected[p] || 'not connected', { size: 'xxs', color: connected[p] ? C.muted : C.warn, flex: 1, align: 'end', gravity: 'center', maxLines: 1 }),
+        ], { margin: 'md', alignItems: 'center', spacing: 'md' })) : [t('No platforms chosen yet.', { size: 'sm', color: C.bad, margin: 'md' })]),
+        off.length ? t(`Not posting to: ${off.map((p) => PLATFORM_NAME[p]).join(', ')}`, { size: 'xxs', color: C.faint, margin: 'md' }) : null,
+        manage ? null : t('Change platforms, time and the rest in the web app.', { size: 'xxs', color: C.muted, margin: 'md' }),
       ],
-      footer: buttonRows([
-        ...connects,
-        timePickerTime('🕐 Post time', data('ctime', { c: ch.id }), ch.time),
-        postback(ch.isActive ? '⏸ Pause' : '▶ Resume', data('active', { c: ch.id })),
-      ].slice(0, 6), connects.map(() => 'primary').concat(['secondary', 'secondary'])),
+      footer: manage ? buttonRows([link('Manage on the web', manage)]) : [],
       web: `/channel/${ch.id}`,
     });
   })));
@@ -337,40 +477,60 @@ export function connectMessage(rows) {
     header: plainHeader({ kicker: BRAND.kicker('connect'), title: 'Connect accounts', sub: 'Opens in your browser. Links work for 30 minutes.' }),
     body: rows.slice(0, 12).map(({ channel, platform, url, ready }, i) => box('horizontal', [
       dot(colorOf(channel.color)),
+      mark(platform),
       t(`${channel.name} · ${PLATFORM_NAME[platform]}`, { size: 'sm', flex: 1, weight: 'bold', margin: 'md' }),
       t(ready ? 'Connect ›' : 'app not set up', { size: 'xs', flex: 0, color: ready ? C.ink : C.warn, weight: 'bold' }),
-    ], { margin: i ? 'sm' : undefined, paddingAll: '10px', cornerRadius: 'md', backgroundColor: C.panel2, alignItems: 'center', ...(ready ? { action: link('Connect', url) } : {}) })),
+    ], { margin: i ? 'sm' : undefined, paddingAll: '10px', cornerRadius: 'md', backgroundColor: C.panel2, alignItems: 'center', spacing: 'sm', ...(ready ? { action: link('Connect', url) } : {}) })),
     web: '',
   }));
 }
 
-/** What's waiting in Drive per channel. */
+/** The Drive folder of a channel (only the team can open it: Drive is not shared publicly). */
+export const driveFolderUrl = (id) => (id ? `https://drive.google.com/drive/folders/${encodeURIComponent(id)}` : '');
+
+/** What's waiting in Drive per channel. An empty channel gets an "Open in Drive" button. */
 export function queueMessage(list, today) {
   if (!list.length) return textMsg('Nothing found in Drive yet.');
+  const empty = list.filter((x) => !x.queued.length);
   return flex('Queue', bubble({
     header: plainHeader({ kicker: BRAND.kicker('queue'), title: 'Waiting in Drive', sub: plural(list.reduce((n, x) => n + x.queued.length, 0), 'video') }),
-    body: list.flatMap(({ channel, queued, planned }, i) => [
-      box('horizontal', [
-        dot(colorOf(channel.color)),
-        t(channel.name, { weight: 'bold', flex: 1, margin: 'md' }),
-        t(`${queued.length} waiting`, { size: 'xs', color: queued.length ? C.muted : C.bad, flex: 0 }),
-      ], { margin: i ? 'xl' : undefined, alignItems: 'center' }),
-      ...planned.map((v) => t(`• ${formatDay(v.plan_date, today)} ${v.plan_time} · ${v.title || v.episode} (${(STATUS[v.status] || [v.status])[0]})`, { size: 'xs' })),
-      ...queued.slice(0, 3).map((v) => t(`• next: ${v.title || v.episode}`, { size: 'xs', color: C.muted })),
-    ]),
+    body: [
+      ...list.flatMap(({ channel, queued, planned }, i) => [
+        box('horizontal', [
+          dot(colorOf(channel.color)),
+          t(channel.name, { weight: 'bold', flex: 1, margin: 'md' }),
+          t(`${queued.length} waiting`, { size: 'xs', color: queued.length ? C.muted : C.bad, flex: 0 }),
+        ], { margin: i ? 'xl' : undefined, alignItems: 'center' }),
+        ...planned.map((v) => t(`• ${formatDay(v.plan_date, today)} ${v.plan_time} · ${nameOf(v)} (${(STATUS[v.status] || [v.status])[0]})`, { size: 'xs' })),
+        ...queued.slice(0, 3).map((v) => t(`• next: ${nameOf(v)}`, { size: 'xs', color: C.muted })),
+        !queued.length ? t('Nothing left: add episode folders to this channel in Drive.', { size: 'xs', color: C.bad }) : null,
+      ]),
+      empty.length ? t('In Drive: <Channel> / <Series, optional> / <Episode> / video.mp4 + post.txt (Title, Caption, Hashtags, AI).', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
+    ],
+    footer: buttonRows(empty.slice(0, 4).map((x) => link(empty.length === 1 ? 'Open in Drive' : `${x.channel.name.slice(0, 11)} in Drive`, driveFolderUrl(x.channel.id))), empty.map(() => 'secondary')),
     web: '',
   }));
 }
 
-export function statusMessage({ push, ai, members, drive, channels }) {
+/**
+ * The status card, in plain words. `last`: { scan, tick, ai } ISO times of the last
+ * successful Drive check, hourly run and AI answer; `when(iso)` writes one for people.
+ */
+export function statusMessage({ push, ai, members, drive, channels, last = {}, when = (x) => x || 'not yet' }) {
   const pct = push.limit ? Math.round((push.used / push.limit) * 100) : 0;
-  return flex(`Status: ${push.used}/${push.limit} pushes`, bubble({
-    header: plainHeader({ kicker: BRAND.kicker('status'), title: 'Bot status' }),
+  const aiWord = !ai || ai.off ? 'AI off' : ai.resting ? 'AI resting (its limit is reached for now; buttons and commands still work)' : 'AI working';
+  return flex(`Status: ${push.used}/${push.limit} LINE messages used`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('status'), title: 'How things are' }),
     body: [
-      t(`LINE pushes this month: ${push.used} / ${push.limit} (${pct}%)`, { size: 'sm' }),
-      t('Daily posts stop at 90%; replies to taps are always free.', { size: 'xxs', color: C.muted }),
-      t(`AI: ${ai.label}${ai.resting ? ' (resting)' : ''}`, { size: 'sm', margin: 'md' }),
-      t(`Drive: ${drive}`, { size: 'sm' }),
+      t(`LINE messages this month: ${push.used} of ${push.limit} used (${pct}%)`, { size: 'sm', weight: 'bold' }),
+      t('At 90% the bot stops sending its own messages (the morning card, the daily summary and reports where everything worked); reports about failures still go out until 100%. Posting to the platforms carries on either way, and replies to your taps and commands are always free.', { size: 'xxs', color: C.muted }),
+      sep(),
+      t(aiWord, { size: 'sm', margin: 'md' }),
+      t(`Last Drive check: ${when(last.scan)}`, { size: 'sm' }),
+      t(`Last hourly run: ${when(last.tick)}`, { size: 'sm' }),
+      t(`Last AI answer: ${when(last.ai)}`, { size: 'sm' }),
+      sep(),
+      t(`Drive: ${drive}`, { size: 'sm', margin: 'md' }),
       t(`Channels: ${channels}`, { size: 'sm' }),
       t(`Team members seen: ${members}`, { size: 'sm' }),
     ],
@@ -378,23 +538,72 @@ export function statusMessage({ push, ai, members, drive, channels }) {
   }));
 }
 
+/** "@<name> problems": only what needs a person, most urgent first. `items` come from Care.attention(). */
+export function problemsMessage(items, { colors = {} } = {}) {
+  const list = items.filter((a) => a.level !== 'info');
+  if (!list.length) return textMsg('Nothing needs a person right now ✓');
+  return flex(`${plural(list.length, 'thing')} need${list.length === 1 ? 's' : ''} a person`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('problems'), title: `${plural(list.length, 'thing')} need${list.length === 1 ? 's' : ''} you`, sub: 'Most urgent first', tone: list.some((a) => a.level === 'error') ? 'bad' : 'warn' }),
+    body: [
+      ...list.slice(0, 10).map((a) => {
+        const url = a.videoId ? webUrl(`/video/${a.videoId}`) : a.channelId ? webUrl(`/channel/${a.channelId}`) : '';
+        return box('horizontal', [
+          dot(a.level === 'error' ? C.bad : C.warn, '8px'),
+          t(a.text, { size: 'xs', margin: 'md', flex: 1 }),
+          url ? t('›', { size: 'sm', weight: 'bold', flex: 0, color: C.muted }) : null,
+        ], { margin: 'sm', alignItems: 'flex-start', paddingTop: '2px', ...(url ? { action: link('Open', url) } : {}), ...(colors[a.channel] ? {} : {}) });
+      }),
+      list.length > 10 ? t(`…and ${list.length - 10} more on the web.`, { size: 'xxs', color: C.muted }) : null,
+    ],
+    web: '',
+  }));
+}
+
+/**
+ * "@<name> drafts": every draft or private post that still has to be made public by hand.
+ * drafts = [{ video, platform, at, color, privacy }].
+ */
+export function draftsMessage(drafts, { when = (x) => x } = {}) {
+  if (!drafts.length) return textMsg('No drafts waiting: nothing has to be published by hand ✓');
+  const anyPrivate = drafts.some((d) => /^(self_only|private)$/i.test(String(d.privacy || '')));
+  return flex(`${plural(drafts.length, 'draft')} to publish by hand`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('drafts'), title: `${plural(drafts.length, 'draft')} to finish`, sub: anyPrivate ? 'Publish or make each one public in the app, then tap it here' : 'Publish each one in the app, then tap it here', tone: 'warn' }),
+    body: drafts.slice(0, 10).map(({ video: v, platform, at, color, privacy }, i) => box('horizontal', [
+      dot(colorOf(color)),
+      box('vertical', [
+        t(`${nameOf(v)}`, { size: 'sm', weight: 'bold', maxLines: 2 }),
+        box('horizontal', [mark(platform, '14px'), t(/^(self_only|private)$/i.test(String(privacy || ''))
+          ? `${v.channel} · on ${PLATFORM_NAME[platform]}, only the account can see it, since ${when(at)}`
+          : `${v.channel} · in the ${PLATFORM_NAME[platform]} inbox since ${when(at)}`, { size: 'xxs', color: C.muted, flex: 1 })], { spacing: 'xs', alignItems: 'center' }),
+      ], { flex: 1, margin: 'md' }),
+    ], { margin: i ? 'md' : undefined, alignItems: 'center' })),
+    footer: buttonRows(drafts.slice(0, 4).map(({ video: v, platform }) => postback(`✓ ${nameOf(v)}`.slice(0, 20), data('public', { v: v.id, p: platform }), `${PLATFORM_NAME[platform]} is public now: ${nameOf(v)}`)), drafts.map(() => 'secondary')),
+    web: '',
+  }));
+}
+
 /**
  * The short daily summary. `s` comes from Care.summary():
- *   { day, yesterday, channels: [{ name, color, posted, failed, today, waiting, active }], attention: [{ level, text }] }
- * `checks` is how many hourly checks ran since the last summary.
+ *   { day, yesterday, channels: [{ name, color, posted, drafts, failed, today, waiting, active, hold }], attention: [{ level, text }] }
+ * `checks` is how many hourly checks ran since the last summary. "posted" counts only
+ * what is really published; drafts are counted on their own.
  */
 export function summaryMessage(s, { checks = null } = {}) {
   const posted = s.channels.reduce((n, c) => n + c.posted, 0);
+  const drafts = s.channels.reduce((n, c) => n + (c.drafts || 0), 0);
   const failed = s.channels.reduce((n, c) => n + c.failed, 0);
   const needs = s.attention.filter((a) => a.level !== 'info');
-  const title = needs.length ? `${plural(needs.length, 'thing')} need${needs.length === 1 ? 's' : ''} attention` : 'All running fine';
-  const rows = s.channels.filter((c) => c.active || c.posted || c.failed).slice(0, 8).map((c) => box('horizontal', [
+  const held = s.channels.filter((c) => c.hold);
+  const title = held.length ? `${held.map((c) => c.name).join(', ')}: uploads ON HOLD` : needs.length ? `${plural(needs.length, 'thing')} need${needs.length === 1 ? 's' : ''} attention` : 'All running fine';
+  const rows = s.channels.filter((c) => c.active || c.posted || c.failed || c.drafts || c.hold).slice(0, 8).map((c) => box('horizontal', [
     dot(colorOf(c.color)),
     t(c.name, { size: 'xs', weight: 'bold', flex: 1, margin: 'md', wrap: false }),
-    t(`${c.posted} posted${c.failed ? ` · ${c.failed} failed` : ''} · ${c.waiting} waiting`, { size: 'xxs', color: c.failed ? C.bad : C.muted, flex: 0, align: 'end' }),
+    t(c.hold ? 'ON HOLD' : `${c.posted} published${c.drafts ? ` · ${c.drafts} draft${c.drafts === 1 ? '' : 's'}` : ''}${c.failed ? ` · ${c.failed} failed` : ''} · ${c.waiting} waiting`, { size: 'xxs', color: c.hold || c.failed ? C.bad : C.muted, flex: 0, align: 'end', weight: c.hold ? 'bold' : 'regular' }),
   ], { margin: 'sm', alignItems: 'center' }));
-  return flex(`🗒 Daily summary: ${posted} posted, ${failed} failed yesterday. ${title}.`, bubble({
-    header: plainHeader({ kicker: BRAND.kicker('daily summary'), title, sub: `Yesterday: ${posted} posted${failed ? `, ${failed} failed` : ''}${checks === null ? '' : ` · ${plural(checks, 'hourly check')} ran`}`, tone: needs.length ? 'warn' : '' }),
+  // published / failed: yesterday. Drafts: every one still to finish, whatever its day.
+  const yest = `Yesterday: ${posted} published${failed ? `, ${failed} failed` : ''}${drafts ? ` · ${drafts} draft${drafts === 1 ? '' : 's'} still to finish` : ''}`;
+  return flex(`🗒 Daily summary: ${posted} published, ${failed} failed yesterday${drafts ? `; ${drafts} draft${drafts === 1 ? '' : 's'} still to finish` : ''}. ${title}.`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('daily summary'), title, sub: `${yest}${checks === null ? '' : ` · ${plural(checks, 'hourly check')} ran`}`, tone: held.length ? 'bad' : needs.length ? 'warn' : '' }),
     body: [
       ...rows,
       needs.length ? sep('lg') : null,
@@ -408,14 +617,17 @@ export function summaryMessage(s, { checks = null } = {}) {
   }));
 }
 
-export function infoMessage({ title, sub, lines = [], steps = [], buttons = [], tone = '', web = '' }) {
+export function infoMessage({ title, sub, lines = [], steps = [], buttons = [], tone = '', web = '', kicker = '' }) {
   return flex(`${title}${sub ? ' · ' + sub : ''}`, bubble({
-    header: plainHeader({ title, sub, tone }),
+    header: plainHeader({ title, sub, tone, kicker }),
     body: [
       ...lines.map((l) => t(l, { size: 'sm' })),
       ...steps.map((st, i) => box('horizontal', [
         t(String(i + 1), { size: 'xs', weight: 'bold', color: C.muted, flex: 0 }),
-        t(st.text, { size: 'sm', margin: 'md', flex: 1, weight: st.cmd ? 'bold' : 'regular' }),
+        box('vertical', [
+          t(st.text, { size: 'sm', weight: st.cmd ? 'bold' : 'regular' }),
+          st.hint ? t(st.hint, { size: 'xxs', color: C.muted }) : null,
+        ], { flex: 1, margin: 'md' }),
       ], { margin: 'sm', paddingAll: '8px', cornerRadius: 'md', ...(st.cmd ? { action: say(st.text.slice(0, 20), st.cmd), backgroundColor: C.panel2 } : {}) })),
     ],
     footer: buttons.length ? buttonRows(buttons.slice(0, 4)) : [],
@@ -426,16 +638,18 @@ export function infoMessage({ title, sub, lines = [], steps = [], buttons = [], 
 export function helpMessage() {
   const b = BRAND.at;
   return infoMessage({
-    title: `Talk to ${b} like this`, sub: 'Normal chat is ignored; tap buttons any time',
+    title: `Talk to ${b} like this`, sub: 'Tap a command below. Normal chat is ignored.',
     steps: [
-      { text: `${b} today`, cmd: `${b} today` },
-      { text: `${b} queue`, cmd: `${b} queue` },
-      { text: `${b} channels`, cmd: `${b} channels` },
-      { text: `${b} connect`, cmd: `${b} connect` },
-      { text: `${b} scan (re-read Drive)`, cmd: `${b} scan` },
-      { text: `${b} status`, cmd: `${b} status` },
-      { text: `${b} board (the web app)`, cmd: `${b} board` },
-      { text: `${b} <any question>` },
+      { text: `${b} today`, cmd: `${b} today`, hint: 'what needs you, then today\'s videos' },
+      { text: `${b} problems`, cmd: `${b} problems`, hint: 'only what needs a person' },
+      { text: `${b} drafts`, cmd: `${b} drafts`, hint: 'drafts still to publish by hand' },
+      { text: `${b} queue`, cmd: `${b} queue`, hint: 'what is waiting in Drive' },
+      { text: `${b} channels`, cmd: `${b} channels`, hint: 'platforms, accounts, time' },
+      { text: `${b} connect`, cmd: `${b} connect`, hint: 'sign-in links for accounts' },
+      { text: `${b} scan`, cmd: `${b} scan`, hint: 're-read Drive now' },
+      { text: `${b} status`, cmd: `${b} status`, hint: 'LINE messages left, AI, last checks' },
+      { text: `${b} board`, cmd: `${b} board`, hint: 'the web app' },
+      { text: `${b} <any question>`, hint: 'asks the AI about your videos' },
     ],
     web: '/help',
   });

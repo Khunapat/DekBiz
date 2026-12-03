@@ -8,8 +8,9 @@
 //   POST /api/board/logout
 //   GET  /api/board/state              every channel, video and upload, plus what needs attention
 //   GET  /api/board/video/:id          one video: text, per-platform results, signed media links
-//   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm, ... }
-//   POST /api/board/channel            { id, platforms?, time?, active?, color? }
+//   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm|public|dupok, ... }
+//                                      "again" without confirmed:true answers 409 { confirm: text, checked }
+//   POST /api/board/channel            { id, platforms?, time?, active?, color?, hold?, practice? }
 //   POST /api/board/channel/:id/connect     { platform } -> { url } (a 30-minute sign-in link)
 //   POST /api/board/channel/:id/disconnect  { platform }
 //   POST /api/board/scan               re-read Drive now
@@ -30,7 +31,9 @@ import { PLATFORMS, PLATFORM_NAME } from '../library.js';
 import { makeBrand } from '../brand.js';
 import { Actions } from '../actions.js';
 import { quietActivity, KINDS, rowText } from '../activity.js';
-import { explain } from '../health.js';
+import { explain, noteLast, LAST_KEY } from '../health.js';
+import { videoState, postSlot, platformState, WORDS, MEANING } from '../states.js';
+import { logoPath } from '../logos.js';
 import { PALETTE } from '../colors.js';
 import { DAY } from '../links.js';
 import { ask } from '../ai/ask.js';
@@ -96,18 +99,38 @@ export function boardRouter({
   const uploadOut = (u) => ({
     video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: tidy(u.error), started: u.started || '', finished: u.finished || '', by: u.by || '',
     plain: u.status === 'posted' ? '' : explain(u.error || '', u.platform).plain,
+    // the shared state word (src/states.js): a TikTok inbox draft is "draft", never "published"
+    state: platformState(u) || '', privacy: u.privacy || '', published_at: u.published_at || '', published_by: u.published_by || '',
   });
+  /** The video's state in the shared words, with one line per platform and what is left to do. */
+  const stateOut = (v, ups, ch) => {
+    const st = videoState(v, ups, { platforms: ch?.platformList || [], accounts: ch || {}, hold: ch?.isHeld });
+    return { key: st.key, label: st.label, tone: st.tone, todo: st.todo || '', lines: st.lines.map((l) => ({ platform: l.platform, key: l.key, label: l.label, tone: l.tone, todo: l.todo || '' })) };
+  };
+  const perDay = Math.max(1, cfg.schedule?.perChannelPerDay || 1);
+  /** This month's LINE messages: used so far, the month's likely total at this pace, and what is left. */
+  const pushForecast = (q, day) => {
+    if (!q || !q.limit) return null;
+    const [y, m, d] = String(day).split('-').map(Number);
+    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const expected = Math.round(((q.used || 0) / Math.max(1, d)) * days);
+    return { used: q.used || 0, limit: q.limit, expected, left: Math.max(0, q.limit - (q.used || 0)), stopAt: Math.floor(q.limit * 0.9) };
+  };
   /** Text a platform or an error left on a row: cleaned again on the way out, whatever wrote it. */
   const tidy = (s, max = 300) => (s ? activity.clean(s, max) : '');
   const videoOut = (v) => ({
     id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
     plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: tidy(v.note, 200), ai: v.ai, updated: v.updated,
+    duration: Number(v.duration) || 0,
   });
 
   api.get('/state', signedIn, safe('read the data', async (req, res) => {
-    const [channels, videos, uploads] = await Promise.all([library.channels(), library.videos(), library.uploads()]);
+    const [channels, videos, uploads, quota] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null]);
     const { day, time } = library.clock();
     const attention = care ? await care.attention() : [];
+    const upsOf = new Map();
+    for (const u of uploads) upsOf.set(u.video_id, [...(upsOf.get(u.video_id) || []), u]);
+    const chOf = new Map(channels.map((c) => [c.id, c]));
     const out = [];
     for (const c of channels) {
       const mine = videos.filter((v) => v.channel_id === c.id);
@@ -115,11 +138,17 @@ export function boardRouter({
         .sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`));
       const done = mine.filter((v) => ['posted', 'partial', 'failed'].includes(v.status)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
       const accounts = care ? await care.accountsOf(c) : Object.fromEntries(PLATFORMS.map((p) => [p, { state: c[p] ? 'ok' : 'none', text: c[p] ? 'working' : 'not connected', account: c[p] || '', on: c.platformList.includes(p) }]));
+      const keys = done.map((v) => stateOut(v, upsOf.get(v.id) || [], c).key);
+      const queued = mine.filter((v) => v.status === 'queued').length;
       out.push({
         id: c.id, name: c.name, color: c.color, platforms: c.platformList, time: c.time, active: c.isActive,
+        hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, logo: logoPath(c),
+        // days of videos left in Drive at this channel's pace (the web warns at 3, more strongly at 1)
+        daysLeft: Math.floor(queued / perDay),
+        counts: { published: keys.filter((k) => k === 'published').length, drafts: keys.filter((k) => k === 'draft').length, checking: keys.filter((k) => k === 'checking' || k === 'failed').length },
         connected: Object.fromEntries(PLATFORMS.map((p) => [p, c[p] || ''])),
         accounts,
-        queued: mine.filter((v) => v.status === 'queued').length,
+        queued,
         waitingOk: mine.filter((v) => v.status === 'proposed').length,
         next: planned[0] ? { id: planned[0].id, title: planned[0].title || planned[0].episode, date: planned[0].plan_date, time: planned[0].plan_time, status: planned[0].status } : null,
         last: done[0] ? { id: done[0].id, title: done[0].title || done[0].episode, status: done[0].status, at: done[0].updated } : null,
@@ -129,9 +158,17 @@ export function boardRouter({
     res.set('Cache-Control', 'no-store').json({
       me: req.member, name: B.name, today: day, time, timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
       channels: out,
-      videos: videos.map(videoOut),
+      videos: videos.map((v) => {
+        const ch = chOf.get(v.channel_id);
+        const o = { ...videoOut(v), state: stateOut(v, upsOf.get(v.id) || [], ch), slot: postSlot(v, { day, time }) };
+        // past posts show a small picture (a signed link that lasts a day)
+        if (links && ['posted', 'partial', 'failed'].includes(v.status)) o.thumb = links.url(`/media/thumb/${v.id}`, DAY);
+        return o;
+      }),
       uploads: uploads.slice(-400).map(uploadOut),
       attention,
+      words: Object.fromEntries(Object.entries(WORDS).map(([k, w]) => [k, { label: w.label, tone: w.tone, meaning: MEANING[k] || '' }])),
+      push: pushForecast(quota, day),
     });
   }));
 
@@ -142,17 +179,23 @@ export function boardRouter({
     const ch = await library.channel(v.channel_id);
     // Someone with only a signed link gets what is needed to watch this one video:
     // no account names, no error text, no notes, no names of people.
-    const ups = (await library.uploads(v.id)).map(uploadOut).map((u) => (viewer ? u : { video_id: u.video_id, platform: u.platform, status: u.status, url: u.status === 'posted' ? u.url : '' }));
+    const raw = await library.uploads(v.id);
+    const ups = raw.map(uploadOut).map((u) => (viewer ? u : { video_id: u.video_id, platform: u.platform, status: u.status, state: u.state, url: u.status === 'posted' ? u.url : '' }));
     const base = viewer ? videoOut(v) : { ...videoOut(v), note: '', decided_by: '' };
+    const { day, time } = library.clock();
     // previous / next: the channel's videos in the order they are posted
     const list = (await library.videos()).filter((x) => x.channel_id === v.channel_id);
     const i = list.findIndex((x) => x.id === v.id);
+    const st = stateOut(v, raw, ch);
+    if (!viewer) st.lines = st.lines.map((l) => ({ ...l, todo: '' }));
     const brief = (x) => (x ? { id: x.id, title: x.title || x.episode } : null);
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
-      video: { ...base, caption: v.caption, hashtags: v.hashtags, ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at } : {}) },
-      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at } : {}) },
+      // "Video 3 of 12": where it sits in the channel's list
+      position: { n: i + 1, of: list.length },
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, practice: !!ch.isPractice, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -186,12 +229,15 @@ export function boardRouter({
   }));
 
   api.get('/status', signedIn, safe('read the status', async (_req, res) => {
-    const [push, people] = await Promise.all([
+    const [push, people, last] = await Promise.all([
       line ? line.quota().catch(() => null) : null,
       members ? members.all().catch(() => []) : [],
+      library.db?.kvGet ? library.db.kvGet(LAST_KEY, {}).catch(() => ({})) : {},
     ]);
+    const when = (iso) => library.when?.(iso) || '';
     res.set('Cache-Control', 'no-store').json({
       push, ai: ai ? { label: ai.label, resting: await ai.resting().catch(() => false) } : null,
+      last: { scan: when(last?.scan), tick: when(last?.tick), ai: when(last?.ai) },
       members: people.map((m) => m.name), drive: cfg.driveFolderId ? 'folder set' : 'not set',
       revision: cfg.revision || '', timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
       dryRun: !!cfg.dryRun, tiktokMode: cfg.platforms?.tiktok?.mode || '',
@@ -212,11 +258,15 @@ export function boardRouter({
       case 'swap': r = await A.swap(id, String(b.other || ''), by, 'web'); break;
       case 'now': r = await A.postNow(id, by, 'web'); break;
       case 'retry': r = await A.retry(id, by, 'web'); break;
-      case 'again': r = await A.retry(id, by, 'web', { again: true, checked: b.checked === undefined ? null : String(b.checked) }); break;
+      case 'again': r = await A.retry(id, by, 'web', { again: true, checked: b.checked === undefined ? null : String(b.checked), confirmed: b.confirmed === true }); break;
       case 'confirm': r = await A.confirmPosted(id, by, 'web', { checked: b.checked === undefined ? null : String(b.checked) }); break;
+      case 'public': r = await A.markPublic(id, String(b.platform || ''), by, 'web', { url: String(b.url || '').slice(0, 500) }); break;
+      case 'dupok': r = await A.allowDuplicate(id, String(b.platform || ''), by, 'web'); break;
       case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
       default: return res.status(400).json({ error: 'Unknown action' });
     }
+    // "Post again" first asks, naming the exact account and episode: the page shows this and sends confirmed:true
+    if (!r.ok && r.why === 'confirm') return res.status(409).json({ error: r.text, confirm: r.text, checked: r.checked });
     if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text });
     // the upload runs in the background; the page shows "Posting now" and refreshes
     if (r.start) Promise.resolve(r.start()).catch((err) => console.error('web start failed', activity.clean(err?.message || err, 200)));
@@ -225,8 +275,11 @@ export function boardRouter({
   }));
 
   api.post('/channel', signedIn, safe('save the channel', async (req, res) => {
-    const { id, platforms, time, active, color } = req.body || {};
-    const r = await A.updateChannel(String(id || ''), { platforms, time, active, color }, req.member.name, 'web');
+    const { id, platforms, time, active, color, hold, practice } = req.body || {};
+    const patch = { platforms, time, active, color };
+    if (typeof hold === 'boolean') patch.hold = hold;
+    if (typeof practice === 'boolean') patch.practice = practice;
+    const r = await A.updateChannel(String(id || ''), patch, req.member.name, 'web');
     if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
     if (r.changed.length) {
       await notice(`🛠 ${req.member.name} changed ${r.text} (on the web)`);
@@ -262,8 +315,8 @@ export function boardRouter({
     if (!text) return res.status(400).json({ error: 'Type a question first.' });
     if (!ai) return res.status(503).json({ error: 'The AI is not set up.' });
     try {
-      const [channels, videos, uploads] = await Promise.all([library.channels(), library.videos(), library.uploads()]);
-      const answer = await ask(ai, { botName: B.name, text, data: { today: library.clock().day, channels, videos, uploads } });
+      const answer = await ask(ai, { botName: B.name, text, data: await library.aiData() });
+      if (answer && library.db) await noteLast(library.db, 'ai', library.now?.() || new Date());
       res.json({ answer: answer || `Hmm, not sure.` });
     } catch (err) {
       if (err instanceof AiResting || err instanceof AiOff) return res.json({ answer: ai.restingText(err) });

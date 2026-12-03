@@ -8,13 +8,25 @@
 // Add ?out=1 to any address once to see what a person who is not signed in gets.
 
 import express from 'express';
+import { PNG } from 'pngjs';
 import { makeWorld } from '../test/helpers.js';
 import { webRoutes } from '../src/routes.js';
 import { boardRouter, makeShell } from '../src/board/routes.js';
 
+/** A made-up channel logo (a pale moon on night blue), as logo.png in the channel's Drive folder. */
+function moonLogo() {
+  const n = 160; const png = new PNG({ width: n, height: n });
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4; const d = Math.hypot(x - 80, y - 80); const cut = Math.hypot(x - 104, y - 62);
+    const moon = d < 52 && cut > 44;
+    Object.assign(png.data, { [i]: moon ? 250 : 22, [i + 1]: moon ? 236 : 38, [i + 2]: moon ? 190 : 74, [i + 3]: d < 78 ? 255 : 0 });
+  }
+  return PNG.sync.write(png);
+}
 const ep = (title, caption, tags = 'shorts, story') => ({ 'video.mp4': 4000, 'post.txt': `Title: ${title}\nCaption: ${caption}\nHashtags: ${tags}\nAI: yes` });
 const TREE = {
   'Night Tales': {
+    'logo.png': moonLogo(),
     'Season 1': {
       'Episode 1': ep('The door', 'She waited.\nEvery night.', 'story, #horror'),
       'Episode 2': ep('The key', 'It was never lost.'),
@@ -50,6 +62,12 @@ const at = (day, time) => `2026-${day}T${time}:00+07:00`;
 const w = await makeWorld({ now: at('11-30', '07:10'), tree: TREE, env: { BOT_NAME: process.env.BOT_NAME || '', LIFF_ID: '', K_REVISION: 'preview-00001' } });
 const { library, scheduler, actions, care, tokens, platforms } = w;
 w.client.lineQuota = { limit: 300, used: 41 };
+// TikTok is in inbox mode (as it is live until TikTok's audit): every TikTok upload is a DRAFT someone finishes in the app
+const tiktokInbox = platforms.tiktok.upload;
+platforms.tiktok.upload = async (a) => ({ ...(await tiktokInbox(a)), url: '', privacy: 'draft', note: 'In the TikTok app inbox: open TikTok and post it' });
+// "The stairs" is the same video file as "The door" (copied into another folder): held as a possible copy
+w.drive.md5[w.drive.idOf('Night Tales', 'Season 1', 'Episode 3', 'video.mp4')] = (await w.drive.meta(w.drive.idOf('Night Tales', 'Season 1', 'Episode 1', 'video.mp4'))).md5Checksum;
+w.drive.duration[w.drive.idOf('Night Tales', 'Season 1', 'Episode 4', 'video.mp4')] = 58;
 // a poster for the video player (the fake Drive has no real pictures)
 w.drive.thumbnail = async () => ({ type: 'image/svg+xml', body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 480"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#2b3340"/><stop offset="1" stop-color="#11151b"/></linearGradient></defs><rect width="270" height="480" fill="url(#g)"/><circle cx="135" cy="240" r="34" fill="none" stroke="#fdfcf4" stroke-width="3" opacity=".8"/><path d="M125 222v36l30-18z" fill="#fdfcf4" opacity=".8"/></svg>') });
 
@@ -75,12 +93,17 @@ async function day(d, { approve = () => 'Jai', before = async () => {} } = {}) {
 await day('11-30');
 await day('12-01', { approve: (v) => (v.channel === 'Pocket History' ? 'Best' : 'Kiak') });
 // 2 Dec: TikTok's sign-in for Cat Facts stops working; Instagram is slow for Pocket History
+// someone published the first TikTok draft in the app and said so
+const door = (await library.videos()).find((v) => v.title === 'The door');
+if (door) { w.setNow(at('12-01', '21:05')); await actions.markPublic(door.id, 'tiktok', 'Best', 'LINE', { url: 'https://www.tiktok.com/@nighttales/video/1' }); }
 const tiktokUpload = platforms.tiktok.upload;
 await day('12-02', { before: async () => {
   platforms.tiktok.upload = async (a) => { if (a.video.channel === 'Cat Facts') throw Object.assign(new Error('access_token_invalid'), { status: 401 }); return tiktokUpload(a); };
 } });
 platforms.tiktok.upload = tiktokUpload;
 await care.markBroken('tiktok', cats, 'TikTok says the sign-in is no longer valid.');
+// Cat Facts: someone pressed the emergency "Hold all uploads"
+w.setNow(at('12-02', '21:30')); await actions.updateChannel(cats.id, { hold: true }, 'Jai', 'web');
 await tokens.set(`instagram:${history.id}`, { access_token: 'x', expires_at: new Date(at('12-08', '09:00')).getTime() });
 const slow = (await library.videos()).find((v) => v.channel === 'Pocket History' && v.status === 'posted' && v.plan_date === '2026-12-02');
 if (slow) {

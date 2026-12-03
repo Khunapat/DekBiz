@@ -7,6 +7,7 @@
 //           video.mp4
 //           post.txt              Title / Caption / Hashtags / AI (or a Google Doc)
 //           thumbnail.jpg         optional
+//       logo.png                  optional: the channel's logo (logo.jpg works too)
 //
 // Folders whose names start with "_" (like _Posted, _Old) are skipped.
 // The bot only reads Drive; what was posted is kept in the Sheet.
@@ -19,6 +20,9 @@ const MAX_DEPTH = 5;
 
 export const isVideo = (f) => /^video\//.test(f.mimeType || '') || /\.(mp4|mov|m4v|webm)$/i.test(f.name || '');
 export const isImage = (f) => /^image\/(jpeg|png)$/.test(f.mimeType || '') || /\.(jpe?g|png)$/i.test(f.name || '');
+/** The channel's logo: logo.png or logo.jpg right inside the channel's folder. */
+export const isLogo = (f) => /^logo\.(png|jpe?g)$/i.test(String(f.name || '').trim()) && (!f.mimeType || /^image\/(png|jpeg)$/.test(f.mimeType) || /^application\/octet-stream$/.test(f.mimeType));
+const fileFacts = (f) => ({ md5: f.md5Checksum || '', modified: f.modifiedTime || '', duration: Number(f.videoMediaMetadata?.durationMillis) ? Math.round(Number(f.videoMediaMetadata.durationMillis) / 1000) : 0 });
 export const isText = (f) => f.mimeType === GDOC || /^text\/plain$/.test(f.mimeType || '') || /\.txt$/i.test(f.name || '');
 
 /** Read the episode's text file. Labels are case-insensitive; Caption may run over many lines. */
@@ -38,15 +42,24 @@ export function parsePost(text) {
   return out;
 }
 
-/** Walk the tree under the root. `source.children(id)` -> [{ id, name, mimeType, size }]. */
+/**
+ * Walk the tree under the root. `source.children(id)` -> [{ id, name, mimeType, size,
+ * md5Checksum?, modifiedTime?, videoMediaMetadata? }]. A channel gets `logo` when its
+ * folder holds logo.png (or logo.jpg).
+ */
 export async function scanLibrary(source, rootId) {
   const channels = [];
   const episodes = [];
   const top = (await source.children(rootId)).filter((f) => f.mimeType === FOLDER && !f.name.startsWith('_'));
   for (const ch of top) {
-    channels.push({ id: ch.id, name: ch.name.trim() });
+    const channel = { id: ch.id, name: ch.name.trim(), logo: null };
+    channels.push(channel);
     const walk = async (folder, path, depth) => {
       const kids = await source.children(folder.id);
+      if (depth === 0) {
+        const logo = kids.filter(isLogo).sort((a, b) => (/\.png$/i.test(b.name) ? 1 : 0) - (/\.png$/i.test(a.name) ? 1 : 0))[0];
+        if (logo) channel.logo = { id: logo.id, name: logo.name, mimeType: logo.mimeType || '', md5: logo.md5Checksum || '', modified: logo.modifiedTime || '', size: Number(logo.size || 0) };
+      }
       const video = kids.filter(isVideo).sort((a, b) => Number(b.size || 0) - Number(a.size || 0))[0];
       if (video && depth > 0) {
         const text = kids.find((f) => isText(f) && /post|caption|info|text/i.test(f.name)) || kids.find(isText);
@@ -55,7 +68,7 @@ export async function scanLibrary(source, rootId) {
           folderId: folder.id, channelId: ch.id, channel: ch.name.trim(),
           series: path.slice(0, -1).join(' / '), episode: path.at(-1) || folder.name,
           sort: path.join('/'),
-          video: { id: video.id, name: video.name, size: Number(video.size || 0), mimeType: video.mimeType },
+          video: { id: video.id, name: video.name, size: Number(video.size || 0), mimeType: video.mimeType, ...fileFacts(video) },
           text: text ? { id: text.id, mimeType: text.mimeType } : null,
           thumb: thumb ? { id: thumb.id, mimeType: thumb.mimeType } : null,
         });
@@ -87,13 +100,19 @@ export class GoogleDrive {
     do {
       const r = await this.api.files.list({
         q: `'${folderId}' in parents and trashed = false`,
-        fields: 'nextPageToken, files(id, name, mimeType, size)', pageSize: 1000, pageToken,
+        fields: 'nextPageToken, files(id, name, mimeType, size, md5Checksum, modifiedTime, videoMediaMetadata(durationMillis))', pageSize: 1000, pageToken,
         supportsAllDrives: true, includeItemsFromAllDrives: true,
       });
       out.push(...(r.data.files || []));
       pageToken = r.data.nextPageToken;
     } while (pageToken);
     return out;
+  }
+
+  /** What Drive says about one file now: { id, name, mimeType, md5Checksum, modifiedTime, trashed }. */
+  async meta(fileId) {
+    const r = await this.api.files.get({ fileId, fields: 'id, name, mimeType, md5Checksum, modifiedTime, trashed', supportsAllDrives: true });
+    return r.data || {};
   }
 
   async readText(file) {
@@ -121,6 +140,19 @@ export class GoogleDrive {
     const res = await client.request({ url: link.replace(/=s\d+$/, '=s720'), responseType: 'arraybuffer' });
     return { body: Buffer.from(res.data), type: res.headers?.['content-type'] || 'image/jpeg' };
   }
+}
+
+/** A whole small file (a logo) as a Buffer; refuses anything over `max` bytes. */
+export async function readSmall(drive, fileId, max = 5 * 1024 * 1024) {
+  const { stream } = await drive.stream(fileId);
+  const chunks = [];
+  let n = 0;
+  for await (const c of stream) {
+    n += c.length;
+    if (n > max) { stream.destroy?.(); throw new Error(`the file is larger than ${Math.round(max / 1048576)} MB`); }
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** Read the whole file into memory: only for chunks (TikTok) and small files. */

@@ -9,21 +9,36 @@
 //   rejected   a team member tapped Reject (never proposed again unless Undo)
 //   missing    the folder is no longer in Drive
 // A proposed video nobody approved goes back to queued the next morning.
+// What people READ is worked out from these and the upload rows in src/states.js
+// (Waiting for approval, Scheduled, Draft delivered, Published, Needs checking, ...).
+//
+// An approval belongs to one version of the video: the file, title, caption, hashtags,
+// AI label and where it goes (Videos.approved_sig). If any of these change before the
+// upload starts, the video goes back to "waiting for approval" (scan, recheckApprovals,
+// claim and Publisher's last look at Drive all check this).
 
 import { randomBytes } from 'node:crypto';
 import { scanLibrary, parsePost } from './drive.js';
-import { zonedClock, isDayKey, isTime, todayKey } from './dates.js';
+import { zonedClock, isDayKey, isTime, todayKey, formatDay, addDays } from './dates.js';
 import { withLock } from './lock.js';
 import { assignColors, normalizeColor, nextColor } from './colors.js';
+import { PLATFORMS, PLATFORM_NAME, sigOf, sigChanges, sayChanges, isDraft, isSent, isPractice } from './states.js';
 
-export const PLATFORMS = ['youtube', 'tiktok', 'instagram', 'facebook'];
-export const PLATFORM_NAME = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
+export { PLATFORMS, PLATFORM_NAME };
 export const DONE = new Set(['posted', 'partial', 'failed']);
 const OPEN = new Set(['queued', 'proposed', 'approved']);
 
 export const newId = () => randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').toLowerCase();
 export const platformsOf = (ch) => String(ch?.platforms || '').toLowerCase().split(/[\s,]+/).filter((p) => PLATFORMS.includes(p));
 export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.active || '').trim());
+/** All uploads of the channel are on hold (the emergency switch). */
+export const isHeld = (ch) => !!String(ch?.hold_at || '').trim();
+/** Practice mode: nothing is really sent for this channel. */
+export const isPracticeCh = (ch) => /^(yes|true|1|on)$/i.test(String(ch?.practice || '').trim());
+/** Platforms a person allowed to get a file that was posted there before. */
+export const dupOk = (v, p) => String(v?.dup_ok || '').toLowerCase().split(/[\s,]+/).includes(p);
+/** "Back to waiting for approval" patch, with the reason in the note. */
+const unapprove = (what, stamp) => ({ status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${what} changed after it was approved.`, updated: stamp });
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 /** Rows in Sheet order, keeping only the first one for each value of `key` (rows without a value are all kept). */
 const firstOf = (rows, key) => { const seen = new Set(); return rows.filter((r) => { if (!r[key]) return true; if (seen.has(r[key])) return false; seen.add(r[key]); return true; }); };
@@ -75,16 +90,29 @@ export class Library {
   }
   /** The team's local day ('YYYY-MM-DD') of a UTC time stamp. */
   dayOf(iso) { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : todayKey(this.tz, d); }
+  /** "Today 09:00", "Yesterday 21:14", "Tue 1 Dec 08:00" for a UTC time stamp ('' when there is none). */
+  when(iso) {
+    const d = new Date(iso || '');
+    if (!iso || Number.isNaN(d.getTime())) return '';
+    return `${formatDay(todayKey(this.tz, d), this.clock().day)} ${zonedClock(this.tz, d).time}`;
+  }
+  /** Everything the AI is told, as it is now (src/ai/ask.js). */
+  async aiData() {
+    const [channels, videos, uploads] = await Promise.all([this.channels(), this.videos(), this.uploads()]);
+    const { day, time } = this.clock();
+    return { today: day, now: time, timeZone: this.tz, channels, videos, uploads };
+  }
 
   // ---- reading ---------------------------------------------------------------
-  async channels() {
-    const rows = firstOf((await this.db.all('Channels')).filter((c) => c.id), 'id');
+  /** `fresh`: read the Sheet now, not the copy of the last few seconds (hold / practice right before a send). */
+  async channels({ fresh = false } = {}) {
+    const rows = firstOf((await this.db.all('Channels', fresh ? { fresh: true } : undefined)).filter((c) => c.id), 'id');
     // A channel with no colour in the Sheet yet still shows one (the next free palette
     // colour, in Sheet order); ensureColors() writes it down so it never changes.
     const colors = assignColors(rows);
     return rows.map((c) => ({
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
-      color: colors.get(c.id),
+      color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c),
     })).sort((a, b) => natural(a.name, b.name));
   }
   /** Write a colour into the Sheet for every channel that has none. Returns how many were written. */
@@ -101,7 +129,7 @@ export class Library {
     }
     return n;
   }
-  async channel(id) { return (await this.channels()).find((c) => c.id === id) || null; }
+  async channel(id, opts) { return (await this.channels(opts)).find((c) => c.id === id) || null; }
   async channelByName(name) {
     const n = String(name || '').trim().toLowerCase();
     return (await this.channels()).find((c) => c.name.toLowerCase() === n) || null;
@@ -158,12 +186,26 @@ export class Library {
     for (const c of channels) {
       const had = haveCh.get(c.id);
       if (had && had.name !== c.name) await this.db.update('Channels', 'id', c.id, { name: c.name, updated: stamp }); // renamed in Drive
+      // the channel's logo (logo.png in its folder): its file and a fingerprint, so a new logo shows at once
+      const logo = c.logo ? c.logo.id : '';
+      const logoV = c.logo ? (c.logo.md5 || c.logo.modified || String(c.logo.size || '')).replace(/[^\w-]/g, '').slice(-12) : '';
+      if (had ? String(had.logo || '') !== logo || String(had.logo_v || '') !== logoV : logo) {
+        await this.db.update('Channels', 'id', c.id, { logo, logo_v: logoV }).catch(() => null); // a logo never stops a scan
+      }
     }
+    const chNow = new Map((await this.channels()).map((c) => [c.id, c]));
 
     const have = new Map();
     for (const v of await this.db.all('Videos', { fresh: true })) if (!have.has(v.folder_id)) have.set(v.folder_id, v);
     const seen = new Set();
     const added = [];
+    const reset = [];
+    // Writing down the new file facts (md5 / modified / duration) on rows from before they
+    // existed is spread over a few hourly scans: each write reads the whole tab, and the
+    // first scan after an update would otherwise make one per video (Sheets quota).
+    let backfills = 0;
+    const BACKFILL_MAX = 25;
+    const onlyFacts = (v, next) => Object.entries(next).every(([k, val]) => String(v[k] ?? '') === String(val) || (['md5', 'modified', 'duration'].includes(k) && !String(v[k] ?? '')));
     for (const e of episodes) {
       seen.add(e.folderId);
       const v = have.get(e.folderId);
@@ -171,22 +213,62 @@ export class Library {
         video_file_id: e.video.id, thumb_file_id: e.thumb?.id || '', text_file_id: e.text?.id || '',
         channel_id: e.channelId, channel: e.channel, series: e.series, episode: e.episode, sort: e.sort,
         file_name: e.video.name, size: String(e.video.size || ''),
+        md5: e.video.md5 || '', modified: e.video.modified || '', duration: e.video.duration ? String(e.video.duration) : '',
       };
-      if (v && !OPEN.has(v.status) && v.status !== 'missing') continue; // posted / rejected: leave as is
-      const post = e.text ? parsePost(await this.drive.readText(e.text).catch(() => '')) : parsePost('');
-      const text = { title: post.title || e.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai };
+      if (v && !OPEN.has(v.status) && v.status !== 'missing') {
+        // posted / rejected: left as is, except that the file's fingerprint is written down
+        // once (older rows have none), so a later copy of the same file is recognised
+        if (!v.md5 && base.md5 && v.video_file_id === base.video_file_id && backfills++ < BACKFILL_MAX) {
+          await this.db.update('Videos', 'id', v.id, (cur) => (!cur.md5 && cur.video_file_id === base.video_file_id ? { md5: base.md5, modified: base.modified, duration: base.duration } : null));
+        }
+        continue;
+      }
+      // post.txt could not be read this time (Drive busy, a Doc export timing out): the
+      // text the row already has stays, and nothing about the approval is decided on it.
+      let textOk = true;
+      let post = parsePost('');
+      if (e.text) {
+        try { post = parsePost(await this.drive.readText(e.text)); } catch { textOk = false; }
+      }
+      const text = textOk || !v
+        ? { title: post.title || e.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai }
+        : { title: v.title, caption: v.caption, hashtags: v.hashtags, ai: v.ai };
       if (!v) {
         added.push({ id: newId(), folder_id: e.folderId, ...base, ...text, status: 'queued', found_at: stamp, updated: stamp });
       } else {
         const next = { ...base, ...text, ...(v.status === 'missing' ? { status: 'queued' } : {}) };
-        if (Object.entries(next).some(([k, val]) => String(v[k] ?? '') !== String(val))) {
+        const legacy = textOk && v.status === 'approved' && !v.approved_sig; // approved before approvals had a fingerprint
+        const differs = Object.entries(next).some(([k, val]) => String(v[k] ?? '') !== String(val));
+        if (differs && !legacy && v.status !== 'missing' && onlyFacts(v, next) && backfills++ >= BACKFILL_MAX) continue; // next hour
+        if (legacy || differs) {
           // Decided on the row as it is NOW: a video someone started posting since the
           // scan began is left alone. Only a change of status moves `updated` (an
           // upload run uses it to know the video is still its own).
-          await this.db.update('Videos', 'id', v.id, (cur) => {
+          let changed = [];
+          const after = await this.db.update('Videos', 'id', v.id, (cur) => {
             if (!OPEN.has(cur.status) && cur.status !== 'missing') return null;
-            return cur.status === 'missing' ? { ...next, status: 'queued', updated: stamp } : { ...base, ...text };
+            if (cur.status === 'missing') return { ...next, status: 'queued', updated: stamp };
+            if (!textOk) {
+              // text unknown this time: only the file facts are written; a changed FILE
+              // still sends an approved video back (the text is compared as it was)
+              const mergedFile = { ...cur, ...base };
+              if (cur.status === 'approved' && cur.approved_sig) {
+                changed = sigChanges(cur.approved_sig, mergedFile, chNow.get(cur.channel_id)).filter((k) => k === 'file' || k === 'where');
+                if (changed.length) return { ...base, ...unapprove(sayChanges(changed), stamp) };
+              }
+              return { ...base };
+            }
+            const merged = { ...cur, ...base, ...text };
+            if (cur.status === 'approved') {
+              const ch = chNow.get(cur.channel_id);
+              // an approval from before fingerprints: it covers the video as it is now
+              if (!cur.approved_sig) return { ...base, ...text, approved_sig: JSON.stringify(sigOf(merged, ch)) };
+              changed = sigChanges(cur.approved_sig, merged, ch);
+              if (changed.length) return { ...base, ...text, ...unapprove(sayChanges(changed), stamp) };
+            }
+            return { ...base, ...text };
           });
+          if (changed.length && after?.status === 'proposed') reset.push({ video: after, changes: changed, by: v.decided_by || '' });
         }
       }
     }
@@ -204,7 +286,26 @@ export class Library {
         if (r?.status === 'missing') missing++;
       }
     }
-    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing };
+    return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing, reset };
+  }
+
+  /**
+   * Approved videos of a channel whose platforms or accounts changed since the OK go back
+   * to waiting for approval. Returns [{ video, changes, by }] for the log.
+   */
+  async recheckApprovals(channelId) {
+    const ch = await this.channel(channelId);
+    const out = [];
+    for (const v of (await this.videos()).filter((x) => x.channel_id === channelId && x.status === 'approved' && x.approved_sig)) {
+      let changed = [];
+      const r = await this.change(v.id, (cur) => {
+        if (cur.status !== 'approved' || !cur.approved_sig) return null;
+        changed = sigChanges(cur.approved_sig, cur, ch);
+        return changed.length ? unapprove(sayChanges(changed), this.stamp()) : null;
+      });
+      if (r.ok && !r.same && changed.length) out.push({ video: r.video, changes: changed, by: v.decided_by || '' });
+    }
+    return out;
   }
 
   // ---- the daily plan --------------------------------------------------------
@@ -270,15 +371,27 @@ export class Library {
     });
   }
 
-  approve(id, by) {
+  async approve(id, by) {
     const { day, time } = this.clock();
+    const v0 = await this.video(id);
+    const ch = v0 ? await this.channel(v0.channel_id) : null;
     return this.change(id, (v) => {
       if (v.status === 'approved') return null;
       if (!['proposed', 'queued'].includes(v.status)) return v.status;
       const plan_date = isDayKey(v.plan_date) && v.plan_date >= day ? v.plan_date : day;
-      let plan_time = isTime(v.plan_time) ? v.plan_time : this.cfg.schedule.uploadTime;
-      if (plan_date === day && plan_time < time) plan_time = nextHour(time); // the planned time has passed
-      return { status: 'approved', plan_date, plan_time, decided_by: by, decided_at: this.stamp(), note: '' };
+      const planned = isTime(v.plan_time) ? v.plan_time : this.cfg.schedule.uploadTime;
+      let plan_time = planned;
+      let note = '';
+      if (plan_date === day && plan_time < time) { // the planned time has passed: the next hourly check
+        const h = Number(time.slice(0, 2)) + 1;
+        // After 23:00 the next check is midnight: the day stays today (23:59) so tomorrow's
+        // own video still gets planned; due() picks it up at 00:00 (plan_date < day).
+        plan_time = h >= 24 ? '23:59' : `${String(h).padStart(2, '0')}:00`;
+        note = `Goes out at ${h >= 24 ? 'the midnight check' : plan_time} because ${planned} had passed when it was approved.`;
+      }
+      // what this OK is for: if any of it changes before the upload, it needs a new OK
+      const approved_sig = JSON.stringify(sigOf(v, ch?.id === v.channel_id ? ch : null));
+      return { status: 'approved', plan_date, plan_time, decided_by: by, decided_at: this.stamp(), note, approved_sig };
     });
   }
 
@@ -295,8 +408,9 @@ export class Library {
     const { day } = this.clock();
     return this.change(id, (v) => {
       if (!['rejected', 'approved'].includes(v.status)) return v.status;
-      if (v.plan_date && v.plan_date >= day) return { status: 'proposed', decided_by: by, decided_at: this.stamp() };
-      return { status: 'queued', plan_date: '', plan_time: '', decided_by: by, decided_at: this.stamp() };
+      const late = String(v.note || '').startsWith('Goes out ') ? { note: '' } : {}; // the approval's "goes out at" note no longer holds
+      if (v.plan_date && v.plan_date >= day) return { status: 'proposed', decided_by: by, decided_at: this.stamp(), ...late };
+      return { status: 'queued', plan_date: '', plan_time: '', decided_by: by, decided_at: this.stamp(), ...late };
     });
   }
 
@@ -306,7 +420,7 @@ export class Library {
       if (!['proposed', 'approved'].includes(v.status)) return v.status;
       if (!isDayKey(date) || !isTime(time)) return 'bad time';
       if (date < day || (date === day && time < nowTime)) return 'past';
-      return { plan_date: date, plan_time: time };
+      return { plan_date: date, plan_time: time, ...(String(v.note || '').startsWith('Goes out ') ? { note: '' } : {}) };
     });
   }
 
@@ -332,7 +446,8 @@ export class Library {
   /** Approved videos whose time has come (date+time <= now). */
   async due() {
     const { day, time } = this.clock();
-    return (await this.videos()).filter((v) => v.status === 'approved' && (v.plan_date < day || (v.plan_date === day && v.plan_time <= time)));
+    const held = new Set((await this.channels()).filter((c) => c.isHeld).map((c) => c.id));
+    return (await this.videos()).filter((v) => v.status === 'approved' && !held.has(v.channel_id) && (v.plan_date < day || (v.plan_date === day && v.plan_time <= time)));
   }
 
   /**
@@ -345,13 +460,24 @@ export class Library {
   async claim(id, { stamp = this.uniqueStamp() } = {}) {
     // `stamp` is fixed by the caller, so a claim tried again after a lost answer
     // recognises its own earlier write instead of finding the video "uploading".
+    // An approval whose video (or where it goes) changed since is not used: the video
+    // goes back to waiting for approval instead.
+    const v0 = await this.video(id);
+    const ch = v0 ? await this.channel(v0.channel_id) : null;
+    let changed = [];
     const r = await this.change(id, (v) => {
       if (v.status === 'uploading' && v.updated === stamp) return null; // our own claim already landed
       if (!['approved', 'partial', 'failed'].includes(v.status)) return v.status;
+      if (v.status === 'approved' && v.approved_sig && ch?.id === v.channel_id) {
+        changed = sigChanges(v.approved_sig, v, ch);
+        if (changed.length) return unapprove(sayChanges(changed), this.stamp());
+      }
+      changed = [];
       this.claimedFrom.set(stamp, v.status); // what to give back if no answer ever comes
       return { status: 'uploading', updated: stamp };
     });
     if (!r.ok) return r;
+    if (changed.length) return { ok: false, why: 'changed', changes: changed, video: r.video };
     if (r.same && r.video?.updated !== stamp) return { ok: false, why: r.video?.status || 'uploading', video: r.video };
     const pause = this.cfg.claimPauseMs ?? 0;
     if (pause > 0) {
@@ -451,6 +577,87 @@ export class Library {
     });
   }
 
+  /**
+   * One last look at Drive before the first upload of an approval: the video file and its
+   * post text as they are NOW. Returns what changed since the OK ([] when nothing did, or
+   * when Drive could not say: the upload then uses the approved version in the Sheet).
+   */
+  async freshLook(v, ch) {
+    if (!this.drive?.meta || !v.approved_sig) return [];
+    const meta = await this.drive.meta(v.video_file_id);
+    if (meta?.trashed) return ['file'];
+    const now = { ...v, md5: meta?.md5Checksum || v.md5, modified: meta?.modifiedTime || v.modified };
+    if (v.text_file_id) {
+      const tm = await this.drive.meta(v.text_file_id).catch(() => null);
+      // text that cannot be read right now is compared as the last scan saw it; the file still counts
+      const txt = tm ? await this.drive.readText({ id: v.text_file_id, mimeType: tm.mimeType }).then(String, () => null) : null;
+      if (txt !== null) {
+        const post = parsePost(txt);
+        Object.assign(now, { title: post.title || v.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai });
+      }
+    }
+    return sigChanges(v.approved_sig, now, ch);
+  }
+
+  /**
+   * Drive's md5 of a file ('' when Drive has none, or the file is gone for good). Kept in
+   * memory for 10 minutes (a file can be replaced in Drive). Other Drive errors throw.
+   */
+  async md5OfFile(fileId) {
+    this.md5s ||= new Map();
+    const hit = this.md5s.get(fileId);
+    if (hit && this.now().getTime() - hit.at < 10 * 60_000) return hit.md5;
+    let md5 = '';
+    try {
+      md5 = String((await this.drive.meta(fileId))?.md5Checksum || '');
+    } catch (err) {
+      if (!(err?.status === 404 || err?.code === 404 || err?.response?.status === 404)) throw err;
+    }
+    if (md5) this.md5s.set(fileId, { md5, at: this.now().getTime() });
+    return md5;
+  }
+
+  /**
+   * Was this very file (same Drive md5) already sent to platform `p` for ANOTHER video,
+   * in any channel? Returns { upload, video } for the earliest such post, or null.
+   */
+  async duplicateOf(v, p) {
+    // the file's md5 as Drive gives it now when the row has none yet (a Drive error throws:
+    // then nothing is sent and Retry is safe)
+    const md5 = String(v?.md5 || '') || (v?.video_file_id ? await this.md5OfFile(v.video_file_id) : '');
+    if (!md5) return null;
+    const [vids, ups] = await Promise.all([this.db.all('Videos', { fresh: true }), this.uploads(null, { fresh: true })]);
+    const md5Of = new Map(vids.filter((x) => x.id).map((x) => [x.id, x.md5 || '']));
+    const sent = ups.filter((u) => u.platform === p && u.video_id !== v.id && isSent(u));
+    // Rows from before md5 was written down (the scan fills it in over a few hours): ask
+    // Drive about those files now, so a copy of an old post is never missed meanwhile.
+    for (const u of sent) {
+      if (u.md5 || md5Of.get(u.video_id)) continue;
+      const old = vids.find((x) => x.id === u.video_id);
+      if (old?.video_file_id) md5Of.set(u.video_id, await this.md5OfFile(old.video_file_id));
+    }
+    const hits = sent.filter((u) => (u.md5 ? u.md5 === md5 : md5Of.get(u.video_id) === md5));
+    if (!hits.length) return null;
+    hits.sort((a, b) => String(a.finished || a.started).localeCompare(String(b.finished || b.started)));
+    return { upload: hits[0], video: vids.find((x) => x.id === hits[0].video_id) || null };
+  }
+
+  /**
+   * A person published a draft (TikTok inbox) in the app: its row says who and when, and
+   * the public link if they pasted one. Only for a draft. Returns { ok, row } or { ok: false, why }.
+   */
+  async markPublic(id, platform, by, url = '') {
+    let why = 'none';
+    const row = await this.db.updateWhere('Uploads', (u) => u.video_id === id && u.platform === platform, (cur) => {
+      if (cur.status !== 'posted') { why = cur.status; return null; }
+      if (!isDraft(cur)) { why = cur.published_at ? 'already' : 'not a draft'; return null; }
+      why = '';
+      return { published_at: this.stamp(), published_by: by, ...(url ? { url } : {}) };
+    });
+    if (!row) return { ok: false, why: 'none' };
+    return why ? { ok: false, why, row } : { ok: true, row };
+  }
+
   // ---- upload results --------------------------------------------------------
   /**
    * A person says the video IS on the platform: mark that very try (`u`, as they were
@@ -462,7 +669,16 @@ export class Library {
     await this.db.updateWhere('Uploads', (x) => x.video_id === u.video_id && x.platform === u.platform, (cur) => {
       if (cur.started !== String(u.started || '') || !['sending', 'unconfirmed'].includes(cur.status)) return null;
       ok = true;
-      return { status: 'posted', error: `confirmed by ${by}`, finished: this.stamp() };
+      // What the person found is what TikTok makes of an upload: in inbox mode a draft to
+      // finish in the app, in direct mode before the audit a private post. Never "public".
+      const tk = this.cfg?.platforms?.tiktok || {};
+      // TikTok direct before the audit can only post privately; a person's "it is there" does
+      // not say more, so it is taken as private (one "It's public now" tap if it is public).
+      // YouTube: what the bot asked for (YOUTUBE_PRIVACY), so a private upload stays private.
+      const yt = this.cfg?.platforms?.youtube || {};
+      const privacy = cur.platform === 'tiktok' ? (tk.mode === 'direct' ? 'SELF_ONLY' : 'draft')
+        : cur.platform === 'youtube' && yt.privacy && yt.privacy !== 'public' ? String(yt.privacy) : '';
+      return { status: 'posted', error: `confirmed by ${by}`, finished: this.stamp(), privacy };
     });
     return ok;
   }
@@ -480,7 +696,8 @@ export class Library {
       // A person already said "It is there" for this very try: their answer stays, but
       // the link the platform gave is still worth keeping on the row.
       const confirmed = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(row.started || '') && u.status === 'posted' && !u.url && !u.remote_id;
-      await this.db.updateWhere('Uploads', confirmed, { url: row.url || '', remote_id: row.remote_id || '' });
+      // the platform's own word on privacy is more exact than the person's guess
+      await this.db.updateWhere('Uploads', confirmed, { url: row.url || '', remote_id: row.remote_id || '', ...(row.privacy && row.privacy !== 'practice' ? { privacy: row.privacy } : {}) });
     }
     if (!orAdd) return false;
     // the platform has no row at all yet (its first "sending" write never landed): add one
@@ -502,7 +719,8 @@ export class Library {
       await this.db.insert('Uploads', row);
       return true;
     }
-    const still = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(prev.started || '') && u.status !== 'posted';
+    // a practice result may be written over again (nothing was really sent then)
+    const still = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(prev.started || '') && (u.status !== 'posted' || isPractice(u));
     return !!(await this.db.updateWhere('Uploads', still, row));
   }
 
@@ -530,9 +748,4 @@ export class Library {
     const hit = await this.db.updateWhere('Uploads', (u) => u.video_id === row.video_id && u.platform === row.platform, row);
     return hit || this.db.insert('Uploads', row);
   }
-}
-
-function nextHour(time) {
-  const h = Number(time.slice(0, 2)) + 1;
-  return h > 23 ? '23:59' : `${String(h).padStart(2, '0')}:00`;
 }

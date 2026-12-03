@@ -1,6 +1,12 @@
 // "@<name> <question>": a short English answer. Facts about the team's channels
 // and videos come only from the data below; general answers are labelled.
 // Commands and buttons never come here (no AI for those).
+//
+// The data is the truth as the bot knows it, in the same words people see
+// (src/states.js): a TikTok inbox draft is "Draft delivered", never "posted", and
+// what happened is told with the real times of the tries, not the planned time.
+
+import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot } from '../states.js';
 
 const SCHEMA = {
   type: 'object',
@@ -13,27 +19,72 @@ export function systemPrompt(botName) {
   return [
     `You are ${botName}, the LINE helper of a small team that publishes AI-made short videos to YouTube, TikTok, Instagram and Facebook.`,
     'You live in the team\'s LINE group. Reply in short, casual, plain English (Thai only if the sender wrote Thai). Max 6 lines. No emoji spam.',
-    'What you do: every morning you post today\'s videos from Google Drive for review; after someone taps Approve, you upload them at the planned time and report back.',
+    'What you do: every morning you post today\'s videos from Google Drive for review; after someone taps Approve, you upload them at their time and report back.',
     'Rules:',
     '- Facts about THIS team (channels, videos, schedule, what was posted, links, numbers): answer ONLY from DATA. Never invent them. If they are not there, say so.',
+    '- Use the state words from DATA exactly as they are. "Draft delivered" means the video is NOT public: it sits in the app (TikTok inbox) until a person publishes it. Never call a draft live, posted or public.',
+    '- "Posted privately" means only the account can see it: NOT public until a person makes it public in the app.',
+    '- When a channel is ALL ON HOLD, nothing of it goes out, approved or not, until the hold is released. Say so; never promise its planned time.',
+    '- "Needs checking" means nobody knows yet whether it arrived. Say that; do not guess.',
+    '- Say WHEN things happened with the real times in DATA ("sent ... at", "published ... at"), never the planned time. The planned time is only a plan.',
+    '- You only know what the bot recorded; you cannot look at the platforms. When something is not confirmed, say so plainly, for example: "Sent to the TikTok inbox at 00:16; someone still has to publish it there. I can\'t confirm it is public."',
     '- General questions (ideas, captions, hooks, growth tips, how a platform works): answer briefly and end with "(general advice, not our data)".',
-    '- You cannot approve, reject or upload from a chat message: point to the buttons on the card or the commands (today, queue, channels, connect, scan, status, help).',
+    '- You cannot approve, reject or upload from a chat message: point to the buttons on the card or the commands (today, problems, drafts, queue, channels, connect, scan, status, help).',
     '- Follow platform rules: AI-made videos must be disclosed; never suggest fake engagement, reposting others\' content, or misleading claims.',
     '- Never show emails, phone numbers, tokens or keys.',
   ].join('\n');
 }
 
-export function dataBlock({ today, channels, videos, uploads }) {
-  const lines = [`TODAY: ${today}`, 'CHANNELS (name | platforms | post time | active):'];
-  lines.push(channels.map((c) => `${c.name} | ${c.platformList.join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'yes' : 'paused'}`).join('\n') || '(none)');
-  lines.push('VIDEOS planned or recent (channel | episode | title | status | date time):');
+/** "3 Dec 00:16" in the team's time zone. */
+function at(iso, timeZone) {
+  const d = new Date(iso || '');
+  if (!iso || Number.isNaN(d.getTime())) return '';
+  try { return d.toLocaleString('en-GB', { timeZone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return iso; }
+}
+
+/** What happened on one platform, in one line: the state word, then the real times. */
+function platformLine(l, u, timeZone) {
+  const name = PLATFORM_NAME[l.platform] || l.platform;
+  const when = at(u?.finished || u?.started, timeZone);
+  const bits = [`${name}: ${l.label}`];
+  if (l.key === 'draft' && /^(self_only|private)$/i.test(String(u?.privacy || ''))) bits.push(`posted privately (only the account can see it)${when ? ` at ${when}` : ''}; a person must make it public in ${l.platform === 'youtube' ? 'YouTube Studio' : `the ${name} app`}; NOT public`);
+  else if (l.key === 'draft') bits.push(`sent to the ${name} inbox${when ? ` at ${when}` : ''}; a person still has to publish it in the app; NOT confirmed public`);
+  else if (l.key === 'published') {
+    if (u?.published_at) bits.push(`published in the app by ${u.published_by || 'a team member'} at ${at(u.published_at, timeZone)}`);
+    else if (/^confirmed by /.test(String(u?.error || ''))) bits.push(`${u.error}${when ? ` at ${when}` : ''}`);
+    else bits.push(`posted${when ? ` at ${when}` : ''}`);
+  } else if (l.key === 'checking') bits.push(`try started ${at(u?.started, timeZone) || 'at an unknown time'}; not known whether it arrived${u?.status === 'held' ? ` (held: ${String(u.error || '').slice(0, 160)})` : ''}`);
+  else if (l.key === 'failed') bits.push(`failed${when ? ` at ${when}` : ''}${u?.error ? `: ${String(u.error).slice(0, 120)}` : ''}`);
+  else if (l.key === 'uploading') bits.push(`being sent now${u?.started ? ` (started ${at(u.started, timeZone)})` : ''}`);
+  else if (l.key === 'practice') bits.push('practice mode: nothing was sent');
+  else if (u?.error) bits.push(String(u.error).slice(0, 120));
+  if (u?.url) bits.push(`link ${u.url}`);
+  return bits.join('; ');
+}
+
+export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads }) {
+  const lines = [`TODAY: ${today}${now ? ` (now ${now}, ${timeZone})` : ''}`];
+  lines.push('STATE WORDS: ' + Object.entries(WORDS).map(([k, w]) => `"${w.label}" = ${MEANING[k]}`).join(' '));
+  lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads):');
+  lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'}`).join('\n') || '(none)');
+  lines.push('VIDEOS planned or recent (channel | episode | title | STATE | planned | will really go out | per platform, with real times):');
+  const chOf = new Map(channels.map((c) => [c.id, c]));
   const recent = videos.filter((v) => v.status !== 'queued').slice(-40);
-  lines.push(recent.map((v) => `${v.channel} | ${[v.series, v.episode].filter(Boolean).join(' / ')} | ${v.title} | ${v.status} | ${v.plan_date} ${v.plan_time}`).join('\n') || '(none)');
+  const clock = { day: today, time: now || '00:00' };
+  lines.push(recent.map((v) => {
+    const ch = chOf.get(v.channel_id);
+    const ups = uploads.filter((u) => u.video_id === v.id);
+    const st = videoState(v, ups, { platforms: ch?.platformList || [], accounts: ch || {}, hold: ch?.isHeld });
+    const slot = postSlot(v, clock);
+    const goes = ch?.isHeld && ['proposed', 'approved'].includes(v.status)
+      ? `not while ALL uploads are on hold (planned ${slot ? slot.text : `${v.plan_date || '-'} ${v.plan_time || ''}`.trim()})`
+      : slot ? slot.text : '-';
+    const per = st.lines.map((l) => platformLine(l, ups.find((u) => u.platform === l.platform), timeZone)).join(' / ');
+    return `${v.channel} | ${[v.series, v.episode].filter(Boolean).join(' / ')} | ${v.title} | ${st.label} | ${v.plan_date || '-'} ${v.plan_time || ''} | ${goes} | ${per || '-'}`;
+  }).join('\n') || '(none)');
   const waiting = {};
   for (const v of videos) if (v.status === 'queued') waiting[v.channel] = (waiting[v.channel] || 0) + 1;
   lines.push(`WAITING IN DRIVE: ${Object.entries(waiting).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
-  lines.push('UPLOADS (video id | platform | status | url):');
-  lines.push(uploads.slice(-30).map((u) => `${u.video_id} | ${u.platform} | ${u.status} | ${u.url}`).join('\n') || '(none)');
   return lines.join('\n');
 }
 
