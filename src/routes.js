@@ -76,6 +76,14 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
     <p><a class="btn primary" href="/board">Open the web app</a></p>`)));
   r.get('/privacy', (_req, res) => res.send(page('Privacy', PRIVACY(B.name))));
   r.get('/terms', (_req, res) => res.send(page('Terms', TERMS(B.name))));
+  // Express 4 does not catch an error thrown inside an async route: it would stop the
+  // whole bot (and any upload it is doing). Every async page goes through this.
+  const guard = (fn) => async (req, res, next) => {
+    try { await fn(req, res, next); } catch (err) {
+      console.error('page failed', req.path.split('/').slice(0, 3).join('/'), activity.clean?.(err?.message || err, 200) ?? '');
+      if (!res.headersSent) res.status(503).send(page('Try again', '<h1>Something went wrong for a moment.</h1><p class="muted">Try again in a minute.</p>', { status: 'bad' }));
+    }
+  };
   const ready = async (_req, res, next) => { try { await init(); next(); } catch { res.status(503).send(page('Not ready', '<h1>The bot is starting, try again in a moment.</h1>')); } };
   const signed = (req, res, next) => (links.check(req.path, req.query) ? next() : res.status(403).send(page('Link expired', `<h1>This link has expired.</h1><p class="muted">Get a new one from the ${esc(B.name)} card in LINE, or open the web app.</p>`, { status: 'bad' })));
 
@@ -92,19 +100,19 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
       const img = await drive.thumbnail(v.video_file_id);
       if (!img) return res.status(404).end();
       res.set('Content-Type', img.type).set('Cache-Control', 'public, max-age=86400').send(img.body);
-    } catch (err) { console.warn('thumb failed', err?.message || err); res.status(502).end(); }
+    } catch (err) { console.warn('thumb failed', activity.clean(err?.message || err, 200)); res.status(502).end(); }
   });
 
   // The old "watch" link from LINE cards. It used to be a page on its own with no way
   // out; now it opens the web app on that video's page. The signature in the link lets
   // the page show this one video even before the person has signed in.
-  r.get('/media/watch/:id', signed, ready, async (req, res) => {
+  r.get('/media/watch/:id', signed, ready, guard(async (req, res) => {
     const v = await library.video(req.params.id);
     if (!v) return res.status(404).send(page('Not found', '<h1>This video is no longer in the list.</h1><p class="muted">It may have been removed from Drive.</p>', { status: 'bad' }));
     if (!shell) return res.redirect(`/board/video/${encodeURIComponent(v.id)}`);
     const q = new URLSearchParams({ e: String(req.query.e || ''), s: String(req.query.s || '') }).toString();
     res.set('Cache-Control', 'no-store').type('html').send(shell({ preview: { id: v.id, q } }));
-  });
+  }));
 
   r.get('/media/file/:id', signed, ready, async (req, res) => {
     try {
@@ -117,7 +125,7 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
       res.set('Accept-Ranges', 'bytes').set('Cache-Control', 'private, max-age=3600');
       req.on('close', () => stream.destroy?.());
       stream.pipe(res);
-    } catch (err) { console.warn('video stream failed', err?.message || err); res.status(502).end(); }
+    } catch (err) { console.warn('video stream failed', activity.clean(err?.message || err, 200)); res.status(502).end(); }
   });
 
   // ---- connecting accounts -----------------------------------------------
@@ -125,7 +133,7 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
   const redirectUri = (p) => `${base()}/oauth/${p}`;
   const who = (v) => String(v || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40);
 
-  r.get('/connect/:p/:c', signed, ready, async (req, res) => {
+  r.get('/connect/:p/:c', signed, ready, guard(async (req, res) => {
     const { p, c } = req.params;
     const platform = platforms[p];
     const ch = PLATFORMS.includes(p) ? await library.channel(c) : null;
@@ -134,7 +142,7 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
     // `by` is only a label for the activity log (who started the sign-in from the web app)
     const state = links.pack({ p, c, by: who(req.query.by) }, 15 * 60_000);
     res.redirect(platform.authUrl({ redirectUri: redirectUri(p), state }));
-  });
+  }));
 
   const finish = async (p, c, { token, account }, by) => {
     const out = await A.connected(c, p, { token, account }, by || 'A team member', by ? 'web' : 'LINE link');
@@ -146,10 +154,10 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
   };
   const failed = async (p, c, reason) => {
     const ch = c ? await library.channel(c).catch(() => null) : null;
-    await activity.warn('connect_failed', `Connecting a ${PLATFORM_NAME[p] || p} account${ch ? ` to ${ch.name}` : ''} did not work: ${reason}`, { channel: ch?.name || '', platform: PLATFORM_NAME[p] || '', chat: 'web' });
+    await Promise.resolve(activity.warn('connect_failed', `Connecting a ${PLATFORM_NAME[p] || p} account${ch ? ` to ${ch.name}` : ''} did not work: ${reason}`, { channel: ch?.name || '', platform: PLATFORM_NAME[p] || '', chat: 'web' })).catch(() => {});
   };
 
-  r.get('/oauth/:p', ready, async (req, res) => {
+  r.get('/oauth/:p', ready, guard(async (req, res) => {
     const st = links.unpack(req.query.state);
     const { p } = req.params;
     if (!st || st.p !== p) return res.status(403).send(page('Expired', `<h1>This sign-in took too long or the link is wrong.</h1><p class="muted">${again}</p>`, { status: 'bad' }));
@@ -173,16 +181,16 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
       await failed(p, st.c, reason);
       res.status(400).send(page('Not connected', `<h1>${esc(PLATFORM_NAME[p])} did not connect</h1><p class="muted">${esc(reason)}</p><p class="muted">${again}</p>`, { status: 'bad' }));
     }
-  });
+  }));
 
-  r.get('/oauth-pick/:n/:i', ready, async (req, res) => {
+  r.get('/oauth-pick/:n/:i', ready, guard(async (req, res) => {
     const pick = picks.get(req.params.n);
     picks.delete(req.params.n);
     for (const [k, v] of picks) if (v.until < Date.now()) picks.delete(k);
     const choice = pick && pick.until > Date.now() ? pick.choices[Number(req.params.i)] : null;
     if (!choice) return res.status(403).send(page('Expired', `<h1>Expired.</h1><p class="muted">${again}</p>`, { status: 'bad' }));
     res.send(await finish(pick.p, pick.c, choice, pick.by));
-  });
+  }));
 
   return r;
 }

@@ -133,6 +133,16 @@ export class Care {
     const nowMs = this.now().getTime();
     const keepMs = (this.cfg.care.failedAlertDays ?? 14) * 86400_000;
     const dismissed = await this.db.kvGet(DISMISSED, {}).catch(() => ({})) || {};
+    // When did each video last fail? (the newest failed or unclear try) A dismissed
+    // reminder comes back only after a failure newer than the dismissal.
+    const lastBad = new Map();
+    if (Object.keys(dismissed).length) {
+      for (const u of await this.library.uploads().catch(() => [])) {
+        if (!['failed', 'unconfirmed', 'sending'].includes(u.status)) continue;
+        const t = Date.parse(u.finished || u.started || '') || 0;
+        if (t > (lastBad.get(u.video_id) || 0)) lastBad.set(u.video_id, t);
+      }
+    }
     for (const ch of channels) {
       if (!ch.isActive) continue;
       if (!ch.platformList.length) {
@@ -159,7 +169,7 @@ export class Care {
       for (const v of videos.filter((x) => x.channel_id === ch.id && ['partial', 'failed'].includes(x.status))) {
         const at = Date.parse(v.updated || '') || 0;
         if (nowMs - at > keepMs) continue;
-        if (dismissed[v.id] && Date.parse(dismissed[v.id]) >= at) continue;
+        if (dismissed[v.id] && Date.parse(dismissed[v.id]) >= (lastBad.get(v.id) || at)) continue;
         items.push({ key: `failed:${v.id}`, level: 'error', channel: ch.name, channelId: ch.id, videoId: v.id, platform: '', text: `${ch.name}: "${v.title || v.episode}" did not post everywhere. Open it to retry.` });
       }
     }

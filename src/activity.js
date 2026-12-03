@@ -21,7 +21,7 @@ export const LEVELS = ['info', 'warning', 'error'];
 
 /** Groups of actions for the "kind" filter on the web's Activity page. */
 export const KINDS = {
-  uploads: { label: 'Uploads', actions: ['upload', 'upload_retry', 'upload_stuck', 'retry', 'post_again', 'confirm_posted', 'post_now'] },
+  uploads: { label: 'Uploads', actions: ['upload', 'upload_retry', 'upload_stuck', 'status_fixed', 'retry', 'post_again', 'confirm_posted', 'post_now'] },
   decisions: { label: 'Approvals', actions: ['review_sent', 'approve', 'reject', 'undo', 'time', 'swap', 'dismiss'] },
   accounts: { label: 'Accounts', actions: ['connect', 'connect_failed', 'disconnect', 'sign_in_problem', 'sign_in_ok'] },
   settings: { label: 'Settings', actions: ['settings', 'register_group'] },

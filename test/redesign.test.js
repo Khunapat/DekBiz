@@ -280,7 +280,11 @@ test('never twice: a cut-off upload is not sent again until a person has looked'
   assert.equal(w.platforms.youtube.uploads.length, 1, 'YouTube was posted once and stays that way');
   assert.equal((await w.video('The door')).status, 'partial');
   // "It is there": marked posted without sending anything
+  const tt = (await w.library.uploads(door.id, { fresh: true })).find((u) => u.platform === 'tiktok');
+  assert.ok(postbacks(card).some((d) => d.startsWith('a=confirm') && d.includes(encodeURIComponent(`tiktok@${tt.started}`)) || d.includes(`tiktok@${tt.started}`)), 'the button says which try was checked');
   await w.tap('Kiak', tapData('confirm', { v: door.id }));
+  assert.equal((await w.video('The door')).status, 'partial', 'an old button without the checked try is refused');
+  await w.tap('Kiak', tapData('confirm', { v: door.id, t: `tiktok@${tt.started}` }));
   assert.equal(calls, 1);
   assert.equal((await w.video('The door')).status, 'posted');
   assert.match((await w.log()).at(-1).detail, /Kiak checked TikTok and confirmed/);
@@ -298,11 +302,15 @@ test('never twice: "Post again" is the only way to re-send, and a crash in the m
   assert.equal((await w.video('The door')).status, 'failed', 'the stuck upload is released');
   await w.tap('Jai', tapData('retry', { v: door.id }));
   assert.equal(w.platforms.youtube.uploads.length, 0, 'not sent again by itself');
-  assert.equal((await w.library.uploads(door.id))[0].status, 'unconfirmed');
+  const shown = (await w.library.uploads(door.id))[0];
+  assert.equal(shown.status, 'unconfirmed');
+  // a button from a card made before "Post again" carried the checked try: refused
   await w.tap('Jai', tapData('again', { v: door.id }));
+  assert.equal(w.platforms.youtube.uploads.length, 0);
+  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}` }));
   assert.equal(w.platforms.youtube.uploads.length, 1);
   assert.equal((await w.video('The door')).status, 'posted');
-  await w.tap('Jai', tapData('again', { v: door.id }));
+  await w.tap('Jai', tapData('again', { v: door.id, t: `youtube@${shown.started}` }));
   await w.tap('Jai', tapData('retry', { v: door.id }));
   assert.equal(w.platforms.youtube.uploads.length, 1, 'a posted video cannot be sent again');
   assert.ok((await w.log()).some((r) => r.action === 'post_again' && r.who === 'Jai'));
@@ -570,12 +578,14 @@ test('web: retry, "It is there" and "Post again" on a video page', async () => {
     w.platforms.youtube.fail = 'The video is too long';
     const door = await approvedAt13(w);
     await w.scheduler.tick();
-    const act = async (action) => { const r = await t.post(`/api/board/video/${door.id}/act`, { action }); const j = await r.json(); await new Promise((x) => setTimeout(x, 30)); return j; };
+    const act = async (action, more = {}) => { const r = await t.post(`/api/board/video/${door.id}/act`, { action, ...more }); const j = await r.json(); await new Promise((x) => setTimeout(x, 30)); return j; };
     w.platforms.youtube.fail = null;
     await act('retry');
     assert.equal(w.platforms.youtube.uploads.length, 1);
     assert.equal((await w.video('The door')).status, 'partial', 'TikTok still needs a person');
-    assert.match((await act('confirm')).text, /Jai confirmed it is on TikTok/);
+    const tt = (await w.library.uploads(door.id, { fresh: true })).find((u) => u.platform === 'tiktok');
+    assert.match((await act('confirm')).error, /Reload the page/, 'a page that does not say what it showed is refused');
+    assert.match((await act('confirm', { checked: `tiktok@${tt.started}` })).text, /Jai confirmed it is on TikTok/);
     assert.equal((await w.video('The door')).status, 'posted');
     assert.equal((await t.post(`/api/board/video/${door.id}/act`, { action: 'retry' })).status, 409, 'nothing left to retry');
   } finally { t.close(); }

@@ -203,14 +203,16 @@ function videoButtons(v, { links, results = [] }) {
 }
 
 const unsure = (results) => results.some((r) => ['unconfirmed', 'sending'].includes(r.status));
+/** Which tries the person is looking at: "tiktok@<started>,instagram@<started>". "Post again" re-sends only these. */
+export const checkedTries = (results) => results.filter((r) => ['unconfirmed', 'sending'].includes(r.status)).map((r) => `${r.platform}@${r.started || ''}`).join(',');
 const retryable = (results) => !results.length || results.some((r) => ['failed', 'skipped'].includes(r.status));
 /** Retry for what failed; for an unconfirmed platform the person first says whether the video is there. */
 function retryButtons(v, results) {
   const name = v.title || v.episode;
   return [
     retryable(results) ? postback('↻ Retry', data('retry', { v: v.id }), `Retry: ${name}`) : null,
-    unsure(results) ? postback('✓ It is there', data('confirm', { v: v.id }), `It is there: ${name}`) : null,
-    unsure(results) ? postback('↻ Post again', data('again', { v: v.id }), `Post again: ${name}`) : null,
+    unsure(results) ? postback('✓ It is there', data('confirm', { v: v.id, t: checkedTries(results) }), `It is there: ${name}`) : null,
+    unsure(results) ? postback('↻ Post again', data('again', { v: v.id, t: checkedTries(results) }), `Post again: ${name}`) : null,
   ].filter(Boolean);
 }
 const retryKinds = (results) => (retryable(results) ? ['primary'] : ['primary', 'danger']);

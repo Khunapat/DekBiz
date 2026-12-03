@@ -289,13 +289,13 @@ export class Bot {
         return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'now': case 'retry': case 'again': {
-        const r = a === 'now' ? await A.postNow(id, by, 'LINE') : await A.retry(id, by, 'LINE', { again: a === 'again' });
+        const r = a === 'now' ? await A.postNow(id, by, 'LINE') : await A.retry(id, by, 'LINE', { again: a === 'again', checked: p.has('t') ? p.get('t') : null });
         if (!r.ok) return say(r);
         await say(r);
         return r.start();
       }
       case 'confirm': {
-        const r = await A.confirmPosted(id, by, 'LINE');
+        const r = await A.confirmPosted(id, by, 'LINE', { checked: p.has('t') ? p.get('t') : null });
         return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
       }
       case 'plat': {
@@ -317,9 +317,9 @@ export class Bot {
   // ---- small notices that ride on the next free reply ----------------------
   async queueNotice(text) { await this.db.kvUpdate('group_notices', (l) => [...(l || []), text].slice(-10), []); }
   async takeNotices() {
-    const list = await this.db.kvGet('group_notices', []);
-    if (!list?.length) return '';
-    await this.db.kvDel('group_notices');
-    return list.join('\n');
+    // read and cleared in one step, under the same lock as queueNotice: a notice added at that moment is never lost
+    let list = [];
+    await this.db.kvUpdate('group_notices', (l) => { list = l || []; return list.length ? null : undefined; }, []);
+    return list.length ? list.join('\n') : '';
   }
 }

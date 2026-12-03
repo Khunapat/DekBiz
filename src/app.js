@@ -52,7 +52,7 @@ export function makeApp({ cfg, init, bot, scheduler, aiLabel = () => '', web = n
       for (const e of list) {
         try { await bot.handle(e); } catch (err) {
           console.error('event failed', e.type, said(err));
-          await activity.error('webhook_error', `A LINE ${e.type === 'postback' ? 'button tap' : e.type === 'message' ? 'message' : `"${e.type}" event`} could not be handled: ${err?.message || err}${e.type === 'postback' ? ` (button: ${String(e.postback?.data || '').slice(0, 80)})` : ''}. The person may have seen no reply.`, { chat: 'LINE' });
+          await Promise.resolve(activity.error('webhook_error', `A LINE ${e.type === 'postback' ? 'button tap' : e.type === 'message' ? 'message' : `"${e.type}" event`} could not be handled: ${err?.message || err}${e.type === 'postback' ? ` (button: ${String(e.postback?.data || '').slice(0, 80)})` : ''}. The person may have seen no reply.`, { chat: 'LINE' })).catch(() => {});
         }
       }
     }));
@@ -67,7 +67,7 @@ export function makeApp({ cfg, init, bot, scheduler, aiLabel = () => '', web = n
       res.json(await scheduler.tick({ force: req.query.force === 'review' ? 'review' : null }));
     } catch (err) {
       console.error('cron failed', said(err));
-      await activity.error('cron_error', `The hourly check stopped with an error: ${err?.message || err}. Nothing was posted in this run; the next hourly check will try again.`, { chat: 'schedule' });
+      await Promise.resolve(activity.error('cron_error', `The hourly check stopped with an error: ${err?.message || err}. Nothing was posted in this run; the next hourly check will try again.`, { chat: 'schedule' })).catch(() => {});
       res.status(500).json({ error: String(err?.message || err) });
     }
   });
@@ -85,14 +85,14 @@ export function makeApp({ cfg, init, bot, scheduler, aiLabel = () => '', web = n
       res.end(JSON.stringify(out));
     } catch (err) {
       console.error('job failed', said(err));
-      await activity.error('error', `An upload job stopped with an error: ${err?.message || err}`, { chat: 'button' });
+      await Promise.resolve(activity.error('error', `An upload job stopped with an error: ${err?.message || err}`, { chat: 'button' })).catch(() => {});
       if (!res.headersSent) res.status(500);
       res.end(JSON.stringify({ error: String(err?.message || err) }));
     }
   });
 
   app.use((err, _req, res, _next) => {
-    console.error('request failed', describe(err));
+    console.error('request failed', said(err));
     res.status(err?.name === 'SignatureValidationFailed' ? 401 : 500).end();
   });
   return app;

@@ -45,6 +45,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const usedCells = (row = []) => { let n = row.length; while (n > 0 && String(row[n - 1] ?? '').trim() === '') n--; return n; };
 const sameCells = (a = [], b = []) => { const n = Math.max(usedCells(a), usedCells(b)); for (let i = 0; i < n; i++) if (String(a[i] ?? '') !== String(b[i] ?? '')) return false; return true; };
 
+/** Google said the bot may not change the Sheet (shared as Viewer, or not at all). */
+const noPermission = (err) => Number(err?.code ?? err?.status) === 403 || /permission|PERMISSION_DENIED|does not have|forbidden/i.test(String(err?.message || err));
 const colName = (n) => { let s = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
 
 /** Google Sheets API backend (uses the Cloud Run service account, no key file). */
@@ -82,6 +84,16 @@ export class GoogleSheetsBackend {
     await this.api.spreadsheets.values.update({
       spreadsheetId: this.id, range: `'${tab}'!${colName(startIndex)}${rowNumber}:${colName(startIndex + values.length - 1)}${rowNumber}`,
       valueInputOption: 'RAW', requestBody: { values: [values] },
+    });
+  }
+  /** Write several separate pieces of one row in ONE call: runs = [{ start, values }]. Cells between them are not touched. */
+  async setRuns(tab, rowNumber, runs) {
+    await this.api.spreadsheets.values.batchUpdate({
+      spreadsheetId: this.id,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: runs.map((r) => ({ range: `'${tab}'!${colName(r.start)}${rowNumber}:${colName(r.start + r.values.length - 1)}${rowNumber}`, values: [r.values] })),
+      },
     });
   }
   /** Make the tab's grid at least `count` columns wide (a write outside the grid fails). */
@@ -133,6 +145,13 @@ export class MemoryBackend {
     const row = rows[n - 1]; while (row.length < start) row.push('');
     values.forEach((v, i) => { row[start + i] = v; });
   }
+  async setRuns(t, n, runs) {
+    for (const r of runs) this.fits(t, r.start + r.values.length);
+    this.calls++;
+    const rows = this.tabs[t]; while (rows.length < n) rows.push([]);
+    const row = rows[n - 1];
+    for (const r of runs) { while (row.length < r.start) row.push(''); r.values.forEach((v, i) => { row[r.start + i] = v; }); }
+  }
   async ensureColumns(t, count) { this.calls++; if (this.grid[t] !== undefined && this.grid[t] < count) this.grid[t] = count; }
   async appendRows(t, rows) { this.calls++; this.tabs[t].push(...rows.map((r) => [...r])); }
   async clearRow(t, n) { this.calls++; if (this.tabs[t][n - 1]) this.tabs[t][n - 1] = []; }
@@ -149,6 +168,7 @@ export class Db {
     this.cache = new Map(); // tab -> { at, header, rows }
     this.headers = new Map(); // tab -> { at, header }   (for appending without reading the tab)
     this.locks = new Map();
+    this.gen = new Map(); // tab -> how many writes this copy made (a read older than a write is not cached)
   }
 
   /**
@@ -159,25 +179,49 @@ export class Db {
    * in columns without a name. The grid is made wider first when it is too narrow.
    *
    * One tab that cannot be changed does not stop the others, or the bot: the
-   * problems are returned ([{ tab, missing, error }]) for the caller to report.
-   * Only a Sheet that cannot be opened at all throws.
+   * problems are returned ([{ tab, missing, error }]; `missing` is empty when the
+   * tab could not even be read) for the caller to report.
+   * It throws, as before, when the Sheet cannot be used at all: it cannot be
+   * opened, the bot may not change it (shared as Viewer), or no tab worked.
    */
   async init(schema = SCHEMA) {
     const have = new Set(await this.b.listTabs());
     const problems = [];
     for (const [tab, cols] of Object.entries(schema)) {
-      let missing = cols;
+      let missing = null; // null: the tab could not be read, so nobody knows what is missing
       try {
-        if (!have.has(tab)) await this.b.addTab(tab);
+        if (!have.has(tab)) { missing = cols; await this.b.addTab(tab); }
         const values = have.has(tab) ? await this.b.getValues(tab) : [];
         const header = (values[0] || []).map((h) => String(h).trim());
         missing = cols.filter((c) => !header.includes(c));
         if (missing.length) await this.addColumns(tab, missing, values);
       } catch (err) {
-        problems.push({ tab, missing, error: String(err?.message || err) });
+        const error = String(err?.message || err);
+        if (noPermission(err)) {
+          throw Object.assign(new Error(`The bot may not change the Sheet (tab ${tab}): ${error}. Share the Sheet with the bot's service account as Editor.`), { cause: err });
+        }
+        problems.push({ tab, missing: missing || [], error });
       }
-      this.cache.delete(tab);
+      this.forget(tab);
       this.headers.delete(tab);
+    }
+    if (problems.length && problems.length === Object.keys(schema).length) {
+      throw new Error(`No tab of the Sheet could be prepared: ${problems[0].error}`);
+    }
+    // A Sheet that needed no change could still be shared as Viewer: write one cell
+    // with the value it already has (the Kv tab's first column name) to find out now,
+    // not at the first upload.
+    if (schema.Kv && !problems.some((p) => p.tab === 'Kv') && this.b.setCells) {
+      try {
+        const first = ((await this.b.getHeader?.('Kv')) || [])[0];
+        if (String(first ?? '').trim() === 'key') await this.b.setCells('Kv', 1, 0, [String(first)]);
+      } catch (err) {
+        const error = String(err?.message || err);
+        if (noPermission(err)) {
+          throw Object.assign(new Error(`The bot may not change the Sheet: ${error}. Share the Sheet with the bot's service account as Editor.`), { cause: err });
+        }
+        problems.push({ tab: 'Kv', missing: [], error });
+      }
     }
     return problems;
   }
@@ -188,13 +232,20 @@ export class Db {
     const start = rows.reduce((n, row) => Math.max(n, usedCells(row)), 0);
     if (this.b.ensureColumns) await this.b.ensureColumns(tab, start + names.length);
     await this.b.setCells(tab, 1, start, names);
-    this.cache.delete(tab);
+    this.forget(tab);
     this.headers.delete(tab);
+  }
+
+  /** After a write: drop the cached copy, and make any read already on its way not cache what it gets. */
+  forget(tab) {
+    this.gen.set(tab, (this.gen.get(tab) || 0) + 1);
+    this.cache.delete(tab);
   }
 
   async table(tab, { fresh = false } = {}) {
     const hit = this.cache.get(tab);
     if (!fresh && hit && this.clock() - hit.at < this.ttlMs) return hit;
+    const gen = this.gen.get(tab) || 0;
     const values = await this.b.getValues(tab);
     const header = (values[0] || []).map((h) => String(h).trim());
     const rows = [];
@@ -202,19 +253,23 @@ export class Db {
       const v = values[i] || [];
       if (!v.some((x) => String(x ?? '').trim() !== '')) continue;
       const obj = {};
-      header.forEach((h, j) => { if (h && !(h in obj)) obj[h] = v[j] === undefined || v[j] === null ? '' : String(v[j]); });
+      header.forEach((h, j) => { if (h && !Object.hasOwn(obj, h)) obj[h] = v[j] === undefined || v[j] === null ? '' : String(v[j]); });
       rows.push({ obj, row: i + 1, raw: v });
     }
     const t = { at: this.clock(), header, rows };
-    this.cache.set(tab, t);
+    // A write by this copy that landed while this read was on its way makes it old
+    // news: it is used for this caller, but not kept for others.
+    if ((this.gen.get(tab) || 0) === gen) this.cache.set(tab, t);
     this.headers.set(tab, { at: t.at, header });
     return t;
   }
 
-  /** The tab's column names, without reading its rows (kept for a few minutes). */
+  /**
+   * The tab's column names, read now (only the first row, however long the tab is).
+   * Never kept: someone may have inserted a column a moment ago, and a row written
+   * under an old list of names would land in the wrong columns.
+   */
   async headerOf(tab) {
-    const hit = this.headers.get(tab);
-    if (hit && this.clock() - hit.at < this.headerTtlMs) return hit.header;
     const raw = this.b.getHeader ? await this.b.getHeader(tab) : (await this.b.getValues(tab))[0] || [];
     const header = raw.map((h) => String(h).trim());
     this.headers.set(tab, { at: this.clock(), header });
@@ -223,39 +278,76 @@ export class Db {
 
   async all(tab, opts) { return (await this.table(tab, opts)).rows.map((r) => ({ ...r.obj })); }
 
-  /**
-   * One Sheet row for `obj`. A cell under a column with no name is not the bot's:
-   * it keeps what the Sheet had there (`raw`), so rewriting a row never wipes it.
-   */
-  toRow(header, obj, raw = []) {
+  /** One new Sheet row for `obj`. Columns without a name, and a second column with the same name, stay empty. */
+  toRow(header, obj) {
     const seen = new Set();
-    return header.map((h, j) => {
-      if (!h || seen.has(h)) return raw[j] === undefined || raw[j] === null ? '' : String(raw[j]);
+    return header.map((h) => {
+      if (!h || seen.has(h)) return '';
       seen.add(h);
       return obj[h] === undefined || obj[h] === null ? '' : String(obj[h]);
     });
   }
 
-  /** Add rows at the end. Does not read the tab (only its column names, now and then). */
+  /**
+   * Write only the cells of row `hit` whose value changes from `hit.obj` to `next`.
+   * Every other cell (columns people added, formulas, numbers and dates as the
+   * Sheet keeps them, a second column with the same name) is never written, and a
+   * write that lands at the same moment as someone else's on another cell of the
+   * row does not undo theirs. Returns how many cells were written.
+   */
+  async writeChanged(tab, header, hit, next) {
+    const seen = new Set();
+    const cells = [];
+    header.forEach((h, j) => {
+      if (!h || seen.has(h)) return;
+      seen.add(h);
+      if (!Object.hasOwn(next, h)) return;
+      const val = next[h] === undefined || next[h] === null ? '' : String(next[h]);
+      if (val !== String(hit.obj[h] ?? '')) cells.push([j, val]);
+    });
+    if (!cells.length) return 0;
+    const runs = [];
+    for (const [j, val] of cells) {
+      const last = runs[runs.length - 1];
+      if (last && last.start + last.values.length === j) last.values.push(val); else runs.push({ start: j, values: [val] });
+    }
+    if (this.b.setRuns) await this.b.setRuns(tab, hit.row, runs);
+    else for (const r of runs) await this.b.setCells(tab, hit.row, r.start, r.values);
+    return cells.length;
+  }
+
+  /** Add rows at the end. Does not read the tab's rows (only its column names). */
   async insert(tab, objs) {
     const list = Array.isArray(objs) ? objs : [objs];
     return withLock(this.locks, tab, async () => {
       const header = await this.headerOf(tab);
       await this.b.appendRows(tab, list.map((o) => this.toRow(header, o)));
-      this.cache.delete(tab);
+      this.forget(tab);
       return list;
     });
   }
 
-  /** Merge `patch` into the row whose `key` column equals `value`. Returns the new row or null. */
+  /**
+   * Merge `patch` into the row whose `key` column equals `value`, as the row is
+   * NOW (read fresh). `patch` may be a function of that row (it may be async, but
+   * must not use this tab itself); when it returns null nothing is written.
+   * Only the cells that change are written. Returns the new row, or null when
+   * there is no such row.
+   */
   async update(tab, key, value, patch) {
+    return this.updateWhere(tab, (o) => o[key] === String(value), patch);
+  }
+
+  /** Like update(), for the first row where `match(obj)` is true (read fresh, under the tab's lock). Never adds a row. */
+  async updateWhere(tab, match, patch) {
     return withLock(this.locks, tab, async () => {
       const { header, rows } = await this.table(tab, { fresh: true });
-      const hit = rows.find((r) => r.obj[key] === String(value));
+      const hit = rows.find((r) => match(r.obj));
       if (!hit) return null;
-      const next = { ...hit.obj, ...(typeof patch === 'function' ? patch(hit.obj) : patch) };
-      await this.b.setRow(tab, hit.row, this.toRow(header, next, hit.raw));
-      this.cache.delete(tab);
+      const p = typeof patch === 'function' ? await patch({ ...hit.obj }) : patch;
+      if (p === null || p === undefined) return { ...hit.obj };
+      const next = { ...hit.obj, ...p };
+      if (await this.writeChanged(tab, header, hit, next)) this.forget(tab);
       return next;
     });
   }
@@ -265,7 +357,7 @@ export class Db {
       const { rows } = await this.table(tab, { fresh: true });
       const hits = rows.filter((r) => r.obj[key] === String(value));
       for (const h of hits.reverse()) await this.b.clearRow(tab, h.row);
-      this.cache.delete(tab);
+      this.forget(tab);
       return hits.length;
     });
   }
@@ -278,10 +370,10 @@ export class Db {
     return withLock(this.locks, tab, async () => {
       const { header, rows } = await this.table(tab, { fresh: true });
       const hits = rows.filter((r) => match(r.obj));
-      for (let i = 0; i < Math.min(hits.length, objs.length); i++) await this.b.setRow(tab, hits[i].row, this.toRow(header, objs[i], hits[i].raw));
+      for (let i = 0; i < Math.min(hits.length, objs.length); i++) await this.writeChanged(tab, header, hits[i], objs[i]);
       for (const h of hits.slice(objs.length).reverse()) await this.b.clearRow(tab, h.row);
       if (objs.length > hits.length) await this.b.appendRows(tab, objs.slice(hits.length).map((o) => this.toRow(header, o)));
-      this.cache.delete(tab);
+      this.forget(tab);
       return objs.length;
     });
   }
@@ -302,7 +394,7 @@ export class Db {
   /** Read-modify-write one key under a lock. */
   async kvUpdate(key, fn, fallback = null) {
     return withLock(this.locks, 'kv:' + key, async () => {
-      const cur = await this.kvGet(key, fallback);
+      const cur = await this.kvGet(key, fallback, { fresh: true });
       const next = await fn(cur);
       if (next === undefined) return cur;
       if (next === null) { await this.kvDel(key); return null; }
@@ -314,23 +406,37 @@ export class Db {
    * A lock that also holds between two running copies of the bot: a Kv row
    * "lock:<name>" saying who holds it and until when. The Sheet has no "write only
    * if nobody else did", so: write our name, wait `pauseMs`, read again, and go on
-   * only if our name is still there. A holder that died is ignored after `ttlMs`.
+   * only if our name is still there (checked twice, `pauseMs` apart, so a slow
+   * write from the other copy is still seen). A holder that died is ignored after
+   * `ttlMs`; a lock left behind by THIS copy (its give-back failed) is taken again
+   * at once, since inside one copy the callers already wait for each other.
+   * This is a strong guard, not a perfect one: the Sheet cannot promise it.
    * Returns a function that gives the lock back, or null when someone else holds it.
    */
   async lease(name, { ttlMs = 10 * 60_000, pauseMs = 0 } = {}) {
     const key = `lock:${name}`;
-    const me = randomBytes(6).toString('hex');
+    this.instance ||= randomBytes(4).toString('hex');
+    const me = `${this.instance}:${randomBytes(4).toString('hex')}`;
     const cur = await this.kvGet(key, null, { fresh: true });
-    if (cur?.owner && Number(cur.until) > this.clock()) return null; // someone else holds it
-    await this.kvSet(key, { owner: me, until: this.clock() + ttlMs });
-    if (pauseMs > 0) await this.wait(pauseMs);
-    const again = await this.kvGet(key, null, { fresh: true });
-    if (again?.owner !== me) return null;
-    // Given back by emptying the row, not deleting it: one Kv row per lock, reused every time.
-    return async () => {
+    const mine = String(cur?.owner || '').startsWith(`${this.instance}:`);
+    if (cur?.owner && !mine && Number(cur.until) > this.clock()) return null; // someone else holds it
+    const giveBack = async () => {
       const last = await this.kvGet(key, null, { fresh: true });
       if (last?.owner === me) await this.kvSet(key, { owner: '', until: 0 });
     };
+    try {
+      await this.kvSet(key, { owner: me, until: this.clock() + ttlMs });
+      for (let n = 0; n < (pauseMs > 0 ? 2 : 1); n++) {
+        if (pauseMs > 0) await this.wait(pauseMs);
+        const again = await this.kvGet(key, null, { fresh: true });
+        if (again?.owner !== me) return null;
+      }
+    } catch (err) {
+      await giveBack().catch(() => {});
+      throw err;
+    }
+    // Given back by emptying the row, not deleting it: one Kv row per lock, reused every time.
+    return giveBack;
   }
 
   /**
@@ -361,14 +467,31 @@ export class Db {
           old.push(r);
         }
         if (!old.length) return 0;
+        // Every cell of the old rows goes across, also from columns without a name (or
+        // with a name used twice): those get an archive column named after where they
+        // sat, e.g. "Log column K".
+        const width = old.reduce((n, r) => Math.max(n, usedCells(r.raw)), header.length);
+        const named = new Map(); // archive column name -> column in `tab`
+        for (let j = 0; j < width; j++) { const h = header[j] || ''; if (h && !named.has(h)) named.set(h, j); }
+        for (let j = 0; j < width; j++) {
+          const h = header[j] || '';
+          if (named.get(h) === j || !old.some((r) => String(r.raw[j] ?? '').trim() !== '')) continue;
+          // a made-up name that no real column uses (people may have named one like this)
+          let name = `${tab} column ${colName(j)}`;
+          for (let n = 2; named.has(name); n++) name = `${tab} column ${colName(j)} (${n})`;
+          named.set(name, j);
+        }
         let target = (await this.table(archiveTab, { fresh: true })).header;
-        const extra = [...new Set(header.filter((h) => h && !target.includes(h)))];
+        const extra = [...named.keys()].filter((h) => !target.includes(h));
         if (extra.length) {
           await this.addColumns(archiveTab, extra);
           target = (await this.table(archiveTab, { fresh: true })).header;
         }
-        await this.b.appendRows(archiveTab, old.map((r) => this.toRow(target, r.obj)));
-        this.cache.delete(archiveTab);
+        const cell = (r, h) => { const j = named.get(h); const v = j === undefined ? '' : r.raw[j]; return v === undefined || v === null ? '' : String(v); };
+        const seen = new Set();
+        const pick = target.map((h) => { if (!h || seen.has(h)) return null; seen.add(h); return h; });
+        await this.b.appendRows(archiveTab, old.map((r) => pick.map((h) => (h ? cell(r, h) : ''))));
+        this.forget(archiveTab);
         const now = await this.table(tab, { fresh: true });
         const still = new Map(now.rows.map((r) => [r.row, r.raw]));
         if (!old.every((r) => still.has(r.row) && sameCells(still.get(r.row), r.raw))) {
@@ -378,7 +501,7 @@ export class Db {
         const last = old[old.length - 1].row;
         if (this.b.deleteRows && last - first + 1 === old.length) await this.b.deleteRows(tab, first, last);
         else for (const r of [...old].reverse()) await this.b.clearRow(tab, r.row);
-        this.cache.delete(tab);
+        this.forget(tab);
         return old.length;
       });
     } finally {

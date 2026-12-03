@@ -67,10 +67,16 @@ export function makeInstagram({ cfg, fetch = globalThis.fetch, send = sendStream
       };
       // Preferred: Instagram fetches the video from the bot's signed link (video_url).
       // Without a public link: resumable upload of the bytes to rupload.facebook.com.
+      // Instagram turning the container down (a 4xx, e.g. a bad caption or an expired
+      // sign-in) means nothing was created, so nothing can be published: a clear
+      // failure, safe to retry. Any other trouble here stays "may have arrived".
       const { data: box } = await call(fetch, `${G}/${ig}/media`, {
         method: 'POST', form: file.url ? { ...base, video_url: file.url } : { ...base, upload_type: 'resumable' },
+      }).catch((err) => {
+        if (err instanceof PlatformError && err.status >= 400 && err.status < 500 && err.status !== 429) err.definite = true;
+        throw err;
       });
-      if (!box.id) throw new PlatformError('Instagram did not start the upload');
+      if (!box.id) throw new PlatformError('Instagram did not start the upload', { definite: true });
       if (!file.url) {
         const uploadUrl = box.uri || `https://rupload.facebook.com/ig-api-upload/${V}/${box.id}`;
         const body = await file.open();

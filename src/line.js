@@ -11,7 +11,13 @@
 //              pace (more than 90% × day/days-in-month used), so the budget
 //              lasts to the end of the month
 
+import { randomUUID } from 'node:crypto';
 import { messagingApi } from '@line/bot-sdk';
+
+/** The HTTP status LINE answered with, or 0 when there was no answer (timeout, network). */
+export const lineStatus = (err) => Number(err?.status ?? err?.statusCode ?? err?.originalError?.response?.status) || 0;
+/** LINE itself turned the message down (a 4xx other than "too many" and "already sent"): sending the same again cannot work. */
+export const refused = (err) => { const s = lineStatus(err); return s >= 400 && s < 500 && s !== 409 && s !== 429; };
 
 const LINE_COUNT_TTL_MS = 10 * 60_000;
 
@@ -90,8 +96,11 @@ export class Line {
   /**
    * Push with budget control (see the top of this file). Returns true when sent.
    * `essential` may use the last 10%; `low` also waits when the month is ahead of pace.
+   * `retryKey`: the same key on a second try of the same push makes LINE deliver it
+   * at most once (LINE answers 409 when the first try had already arrived; that
+   * counts as sent). A fresh key is made when none is given.
    */
-  async push(to, messages, { essential = false, low = false, kind = 'push' } = {}) {
+  async push(to, messages, { essential = false, low = false, kind = 'push', retryKey = randomUUID() } = {}) {
     const list = (Array.isArray(messages) ? messages : [messages]).filter(Boolean).slice(0, 5);
     if (!to || !list.length) return false;
     const cost = await this.recipients(to);
@@ -106,8 +115,13 @@ export class Line {
       await this.db.log('bot', 'LINE', 'push_skipped', `A LINE message (${kind}) was not sent to save the month's allowance: ${used} of ${limit} messages are used${why === 'limit' ? ' and this one would go over the limit' : why === '90%' ? ' and only urgent messages may use the last 10%' : ' and the month is ahead of its pace'}.`);
       return false;
     }
-    await this.client.pushMessage({ to, messages: list });
-    await this.db.kvUpdate(key, (n) => (Number(n) || 0) + cost, 0);
+    try {
+      await this.client.pushMessage({ to, messages: list }, retryKey);
+    } catch (err) {
+      if (lineStatus(err) !== 409) throw err; // 409: this very push had already arrived (counted below, once)
+    }
+    // The message is out: a counter that cannot be written must not make it look unsent.
+    await this.db.kvUpdate(key, (n) => (Number(n) || 0) + cost, 0).catch((err) => console.warn('push counter not updated', err?.message || err));
     if (this.lineCount?.month === key) this.lineCount.used += cost;
     return true;
   }

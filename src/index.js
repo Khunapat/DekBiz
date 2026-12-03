@@ -56,9 +56,10 @@ let ready = null;
 let greeted = false;
 function init() {
   ready ||= db.init().then(async (problems) => {
-    if (greeted) return;
+    await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems, again: greeted });
     greeted = true;
-    await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems });
+    // Part of the Sheet could not be prepared: try again in 10 minutes (next request after that).
+    if (problems.length) setTimeout(() => { ready = null; }, 10 * 60_000).unref?.();
   }).catch((err) => { ready = null; throw err; });
   return ready;
 }
@@ -72,4 +73,7 @@ const board = boardRouter({
   onNotice: (text) => bot.queueNotice(text),
 });
 const app = makeApp({ cfg, init, bot, scheduler, aiLabel: () => ai.label, web, board, activity });
+// A stray error must never stop the bot: an upload may be running in this copy. It is
+// written to Cloud Logging (cleaned of secrets) and the bot carries on.
+process.on('unhandledRejection', (err) => console.error('unhandled error (the bot carries on)', activity.clean(err?.stack || err?.message || err, 600)));
 app.listen(cfg.port, () => console.log(`${brand.name} listening on ${cfg.port} (${ai.label})`));

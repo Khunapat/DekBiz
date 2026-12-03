@@ -94,7 +94,7 @@ export function boardRouter({
 
   // ---- reading ---------------------------------------------------------------
   const uploadOut = (u) => ({
-    video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: tidy(u.error), finished: u.finished || '', by: u.by || '',
+    video_id: u.video_id, platform: u.platform, status: u.status, url: u.url || '', error: tidy(u.error), started: u.started || '', finished: u.finished || '', by: u.by || '',
     plain: u.status === 'posted' ? '' : explain(u.error || '', u.platform).plain,
   });
   /** Text a platform or an error left on a row: cleaned again on the way out, whatever wrote it. */
@@ -212,14 +212,14 @@ export function boardRouter({
       case 'swap': r = await A.swap(id, String(b.other || ''), by, 'web'); break;
       case 'now': r = await A.postNow(id, by, 'web'); break;
       case 'retry': r = await A.retry(id, by, 'web'); break;
-      case 'again': r = await A.retry(id, by, 'web', { again: true }); break;
-      case 'confirm': r = await A.confirmPosted(id, by, 'web'); break;
+      case 'again': r = await A.retry(id, by, 'web', { again: true, checked: b.checked === undefined ? null : String(b.checked) }); break;
+      case 'confirm': r = await A.confirmPosted(id, by, 'web', { checked: b.checked === undefined ? null : String(b.checked) }); break;
       case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
       default: return res.status(400).json({ error: 'Unknown action' });
     }
     if (!r.ok) return res.status(r.why === 'gone' ? 404 : 409).json({ error: r.text });
     // the upload runs in the background; the page shows "Posting now" and refreshes
-    if (r.start) Promise.resolve(r.start()).catch((err) => console.error('web start failed', err?.message || err));
+    if (r.start) Promise.resolve(r.start()).catch((err) => console.error('web start failed', activity.clean(err?.message || err, 200)));
     if (!r.same) await notice(`${r.text} (on the web)`);
     res.json({ ok: true, text: r.text, id: r.video?.id || id, started: !!r.start });
   }));

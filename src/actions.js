@@ -101,16 +101,39 @@ export class Actions {
     return { ok: true, video: v, start: () => this.runNow(id, by), text: `⚡ Posting "${title(v)}" now (${by}). I'll report back here when it's done.` };
   }
 
-  /** Try the platforms that did not work again. `again`: also re-send the ones whose last try is unconfirmed. */
-  async retry(id, by, via = 'LINE', { again = false } = {}) {
+  /**
+   * Try the platforms that did not work again. `again`: also re-send the ones whose last
+   * try is unconfirmed, but only the tries the person was shown (`checked`:
+   * "tiktok@<started>,..." from the card or the page). A try made after that is never
+   * re-sent unchecked: the person is asked to look again.
+   */
+  async retry(id, by, via = 'LINE', { again = false, checked = null } = {}) {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
     if (!['partial', 'failed'].includes(v.status)) return this.no({ why: v.status, video: v });
-    const ups = await this.library.uploads(id);
-    const unsure = ups.filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => u.platform);
-    const force = again ? unsure : [];
+    const ups = await this.library.uploads(id, { fresh: true });
+    const unsure = ups.filter((u) => ['sending', 'unconfirmed'].includes(u.status));
+    let force = [];
     if (again) {
-      await this.activity.warn('post_again', `${by} asked to send "${title(v)}" again to ${force.map((p) => PLATFORM_NAME[p]).join(', ') || 'no platform'}, after checking that the earlier try did not arrive.`, this.about(v, by, via));
+      if (checked === null) {
+        return { ok: false, why: 'old button', video: v, text: via === 'LINE' ? 'This button is from a card made before an update, so it cannot tell which try you checked. Open the video in the web app and tap "Post again" there.' : 'Reload the page, then tap "Post again" again.' };
+      }
+      const seen = new Set(String(checked).split(',').map((s) => s.trim()).filter(Boolean));
+      const still = unsure.filter((u) => seen.has(`${u.platform}@${u.started || ''}`));
+      if (!still.length) {
+        // Say what really happened to the tries this person looked at.
+        const shown = [...seen].map((s) => s.split('@')[0]).filter((p) => PLATFORMS.includes(p));
+        const now = (p) => ups.find((u) => u.platform === p);
+        const confirmed = shown.filter((p) => now(p)?.status === 'posted');
+        const failed = ups.filter((u) => ['failed', 'skipped'].includes(u.status)).map((u) => PLATFORM_NAME[u.platform]);
+        const parts = [];
+        if (confirmed.length) parts.push(`${confirmed.map((p) => PLATFORM_NAME[p]).join(', ')} ${confirmed.length === 1 ? 'is' : 'are'} already marked as posted`);
+        if (shown.some((p) => !confirmed.includes(p))) parts.push('another try was made after the one you checked, so check the account again first');
+        if (failed.length) parts.push(`"Retry" sends it to ${failed.join(', ')}`);
+        return { ok: false, why: 'newer try', video: v, text: `Nothing was sent: ${parts.join('; ') || 'nothing is waiting to be sent again'}.` };
+      }
+      force = still.map((u) => `${u.platform}@${u.started || ''}`);
+      await this.activity.warn('post_again', `${by} asked to send "${title(v)}" again to ${still.map((u) => PLATFORM_NAME[u.platform]).join(', ')}, after checking that the earlier try did not arrive.`, this.about(v, by, via));
     } else {
       await this.activity.info('retry', `${by} asked to try "${title(v)}" again on the platforms that failed.`, this.about(v, by, via));
     }
@@ -124,20 +147,52 @@ export class Actions {
    * A person looked at the account and the video IS there: mark the unconfirmed
    * platforms as posted. Only when no upload of this video is running: a run that
    * is still sending writes its own results, and nothing may change under it.
+   * Also for a video already marked posted whose row for a platform still says
+   * "sending" (the bot could not write that result down at the time).
+   * `checked`: the tries the person was shown ("tiktok@<started>,..." from the card or
+   * the page), like "Post again": a newer try nobody looked at is never marked. null
+   * means an old button that does not say (refused); left out (code, tests) means all.
    */
-  async confirmPosted(id, by, via = 'LINE') {
+  async confirmPosted(id, by, via = 'LINE', { checked } = {}) {
+    if (checked === null) {
+      const v0 = await this.library.video(id);
+      return { ok: false, why: 'old button', video: v0, text: via === 'LINE' ? 'This button is from a card made before an update, so it cannot tell which try you checked. Open the video in the web app and tap "It is there" there.' : 'Reload the page, then tap "It is there" again.' };
+    }
     const v = (await this.library.db.all('Videos', { fresh: true })).find((x) => x.id === id);
     if (!v) return this.no({ why: 'gone' });
-    if (!['partial', 'failed'].includes(v.status)) return this.no({ why: v.status, video: v });
-    const unsure = (await this.library.uploads(id, { fresh: true })).filter((u) => ['sending', 'unconfirmed'].includes(u.status));
-    if (!unsure.length) return { ok: false, why: v.status, video: v, text: 'Nothing is waiting to be confirmed for this video.' };
-    for (const u of unsure) {
-      await this.library.recordUpload({ video_id: id, platform: u.platform, status: 'posted', error: `confirmed by ${by}`, finished: this.library.stamp() });
+    if (!['partial', 'failed', 'posted'].includes(v.status)) return this.no({ why: v.status, video: v });
+    const ups = await this.library.uploads(id, { fresh: true });
+    const waiting = ups.filter((u) => ['sending', 'unconfirmed'].includes(u.status));
+    if (!waiting.length) return { ok: false, why: v.status, video: v, text: 'Nothing is waiting to be confirmed for this video.' };
+    const seen = checked === undefined ? null : new Set(String(checked).split(',').map((s) => s.trim()).filter(Boolean));
+    const unsure = seen ? waiting.filter((u) => seen.has(`${u.platform}@${u.started || ''}`)) : waiting;
+    if (!unsure.length) {
+      const shown = [...seen].map((s) => s.split('@')[0]).filter((p) => PLATFORMS.includes(p));
+      const posted = shown.filter((p) => ups.find((u) => u.platform === p)?.status === 'posted');
+      if (posted.length && posted.length === shown.length) return { ok: true, same: true, video: v, text: `It is already marked as posted on ${posted.map((p) => PLATFORM_NAME[p]).join(', ')}.` };
+      return { ok: false, why: 'newer try', video: v, text: 'Nothing was marked: another try was made after the one you checked. Look at the account again, then use the newest card or the video\'s page.' };
     }
-    const names = unsure.map((u) => PLATFORM_NAME[u.platform]).join(', ');
-    const done = await this.library.settle(id);
-    await this.activity.info('confirm_posted', `${by} checked ${names} and confirmed that "${title(v)}" is there. Marked as posted; it will not be sent again.`, this.about(v, by, via));
-    return { ok: true, video: done.video || v, text: `✓ ${by} confirmed it is on ${names}.` };
+    // Looked at again AFTER the rows: a run that started meanwhile may already be
+    // sending one of them, and only that run may answer for it.
+    const again = (await this.library.db.all('Videos', { fresh: true })).find((x) => x.id === id);
+    if (!again || !['partial', 'failed', 'posted'].includes(again.status)) return this.no({ why: again?.status || 'gone', video: again || v });
+    // Each row is marked only if it is still the try that was read just now: a "Post
+    // again" that started a new try a moment ago is left alone (its own result counts).
+    const done = [];
+    for (const u of unsure) if (await this.library.confirmTry(u, by)) done.push(u);
+    if (!done.length) {
+      // Say what happened to those rows meanwhile.
+      const now = await this.library.uploads(id, { fresh: true });
+      const posted = unsure.filter((u) => now.find((x) => x.platform === u.platform)?.status === 'posted');
+      if (posted.length === unsure.length) return { ok: true, same: true, video: v, text: `It is already marked as posted on ${posted.map((u) => PLATFORM_NAME[u.platform]).join(', ')}.` };
+      return { ok: false, why: 'changed', video: v, text: 'A new try started a moment ago, so nothing was marked. Its result will show on the video; if it then says "not posted" although you saw it on the account, tell the team before anyone taps Retry.' };
+    }
+    const names = done.map((u) => PLATFORM_NAME[u.platform]).join(', ');
+    // The answer is saved: say so in the log first; the video's own status follows (and
+    // if the Sheet will not take that now, the hourly check puts it right).
+    await Promise.resolve(this.activity.info('confirm_posted', `${by} checked ${names} and confirmed that "${title(v)}" is there. Marked as posted; it will not be sent again.`, this.about(v, by, via))).catch(() => {});
+    const settled = await this.library.settle(id).catch(() => ({}));
+    return { ok: true, video: settled.video || v, text: `✓ ${by} confirmed it is on ${names}.` };
   }
 
   /** Stop reminding about a video that did not post everywhere (it stays as it is; a new failure reminds again). */
@@ -145,7 +200,9 @@ export class Actions {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });
     if (!['partial', 'failed'].includes(v.status)) return this.no({ why: v.status, video: v });
-    await this.db.kvUpdate(DISMISSED, (m) => ({ ...(m || {}), [v.id]: this.library.stamp() }), {});
+    // Only videos that can still be listed are kept in this one Kv cell, so it never grows without end.
+    const open = new Set((await this.library.videos()).filter((x) => ['partial', 'failed'].includes(x.status)).map((x) => x.id));
+    await this.db.kvUpdate(DISMISSED, (m) => ({ ...Object.fromEntries(Object.entries(m || {}).filter(([k]) => open.has(k))), [v.id]: this.library.stamp() }), {});
     await this.activity.info('dismiss', `${by} dismissed the reminder about "${title(v)}" (${v.status === 'partial' ? 'posted on some platforms only' : 'not posted'}). It is no longer listed under "needs attention"; nothing else changed.`, this.about(v, by, via));
     return { ok: true, video: v, text: `Reminder dismissed for "${title(v)}" (${by}).` };
   }
@@ -186,6 +243,10 @@ export class Actions {
     if (patch.color !== undefined) {
       const color = normalizeColor(patch.color);
       if (!color) return { ok: false, status: 400, text: 'Colour must look like #2F6A9E' };
+      // The Sheet may not have its colour column yet (it could not be added at start-up): say so, never "done".
+      if (!(await this.db.headerOf('Channels')).includes('color')) {
+        return { ok: false, status: 409, text: 'The colour cannot be saved yet: the Channels tab of the Sheet has no "color" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
+      }
       next.color = color;
       if (color !== cur.color) said.push(`colour: ${color} (was ${cur.color})`);
     }

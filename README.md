@@ -21,7 +21,8 @@ it never uploads anything without an Approve.
 1. **Every hour**: Relay re-reads the Drive folder and finds new episodes (no pushes).
 2. **08:00** (`REVIEW_HOUR`): each active channel gets its next episode (`PER_CHANNEL_PER_DAY`,
    default 1). One card per video goes to the group, with the channel's colour band, a
-   preview image, title, caption, hashtags, platforms and time. Buttons:
+   preview image, title, caption, hashtags, platforms and time (if the Sheet could not be
+   reached at 08:00, the 09:00 or 10:00 check makes it instead; never twice a day). Buttons:
    - **Approve**: anyone in the group can approve; one tap is enough.
    - **Reject**: it won't be posted (Undo is possible).
    - **Change time**: date and time picker. Times are rounded up to the hour,
@@ -166,7 +167,27 @@ request limit, and uploads run inside an open request so the CPU stays on.
   again, so two runs (or a run and a person's tap) cannot both send it. **It is there**
   is refused while an upload is running. A platform that already has the video is
   skipped on every retry, and a video the platform accepted stays `posted` with its link
-  even if writing that to the Sheet fails at first (the write is tried again).
+  even if writing that to the Sheet fails at first (the write is tried again; if the
+  Sheet still refuses, the bot keeps the result in memory and writes it at its next
+  hourly check, as long as that copy of the bot is still running. If it was stopped
+  meanwhile, the row still says `sending`, so a person is asked to check: safe, and the
+  link is in the log row and on the report card).
+  **Post again** only re-sends the try the person checked (a double tap, or a newer try
+  since, sends nothing more), and never a platform the bot is still sending right now.
+  A video cut off part-way (the server restarted) is sorted out after 70 minutes from
+  its upload rows: posted, posted on some platforms only, or not posted. A run writes
+  its result over its own `sending` row, or, when nothing was sent (skipped, dry run),
+  over the row as it read it just before: a person's **It is there** said meanwhile
+  always stays. **It is there**, like **Post again**, only counts for the tries the
+  person was shown (an older card's button asks them to look again). Every hourly check also moves a video
+  marked "not posted" or "posted on some platforms only" up to what its upload rows now
+  say (never down), with one log row saying why, so a late result or a tap at the same
+  moment as a run is not lost. If a person said **It is there** before the run's own
+  answer came back, their answer stays and the platform's link is still added to the row.
+- **The Sheet is written cell by cell.** A change writes only the cells it changes, so
+  formulas, numbers, dates and columns people added are never rewritten, and two writes
+  to the same row at the same moment do not undo each other. Every change to a video is
+  decided on its row as it is at that moment, not on a copy from a few seconds before.
 - **Passing failures are retried.** When a platform is busy or unreachable *and nothing
   was sent yet*, the bot waits (`UPLOAD_RETRY_WAIT` seconds, then three times longer)
   and tries again, up to `UPLOAD_RETRIES` more times. If it still fails, the report card
@@ -180,7 +201,11 @@ request limit, and uploads run inside an open request so the CPU stays on.
   (default 14), not for ever; **Stop reminding** on the video's page removes one sooner
   (it comes back if the video fails again).
 - **One Drive scan at a time**, also across two running copies of the bot (a lock row in
-  the Kv tab), and a Drive folder that already has a row is never added again.
+  the Kv tab), and a Drive folder that already has a row is never added again. Should a
+  folder ever have two rows, the one furthest along (posted beats queued) is the only one
+  used. The Sheet cannot promise a perfect lock between two copies; this guard is strong,
+  not perfect (a write slower than `CLAIM_PAUSE_MS` twice over can let both copies in;
+  the Drive-ID check and the rule above are the back-ups).
 - **One short daily summary** card: what was posted yesterday, what is planned today,
   and what needs attention. It costs no extra push on days with a review card. On a
   day without one it is pushed alone only when something *new* needs attention, or the

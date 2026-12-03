@@ -834,6 +834,8 @@ document.addEventListener('click', async (e) => {
   if (a === 'vid') {
     if (el.dataset.a === 'time') return timeDialog();
     if (el.dataset.a === 'swap') return swapDialog();
+    // "Post again" and "It is there" carry the tries shown on this page: a newer try since then is never re-sent or marked unchecked.
+    if (el.dataset.a === 'again' || el.dataset.a === 'confirm') return busy(el, () => act(el.dataset.a, { checked: [...latestUploads(D.uploads).values()].filter((u) => ['sending', 'unconfirmed'].includes(u.status)).map((u) => `${u.platform}@${u.started || ''}`).join(',') }));
     return busy(el, () => act(el.dataset.a));
   }
   if (a === 'connect') return busy(el, async () => { const r = route(); const out = await api(`channel/${encodeURIComponent(r.id)}/connect`, { platform: el.dataset.p }); openOutside(out.url); toast(`Sign in to ${P[el.dataset.p]} in the page that opened. This page updates when it is done.`); fastUntil = Date.now() + 5 * 60_000; });

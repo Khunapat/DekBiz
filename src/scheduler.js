@@ -16,6 +16,9 @@ import { zonedClock } from './dates.js';
 import * as F from './flex.js';
 import { scanSentence } from './actions.js';
 import { quietActivity } from './activity.js';
+import { statusFrom, countedPlatforms } from './library.js';
+import { refused } from './line.js';
+import { randomUUID } from 'node:crypto';
 
 const STUCK_MS = 70 * 60_000;
 const ALERT_AGAIN_DAYS = 3;
@@ -30,13 +33,28 @@ export class Scheduler {
     const { hour, day } = zonedClock(this.cfg.timeZone, now);
     const out = { hour };
     out.drive = await this.library.sync().catch((err) => ({ error: String(err?.message || err) }));
-    await this.noteScan(out.drive);
+    await this.noteScan(out.drive).catch(() => {});
     await this.library.ensureColors().catch(() => 0);
-    out.unstuck = await this.unstick();
+    // Results the Sheet would not take earlier are written first, so unstick() judges
+    // a video from rows that are up to date.
+    if (this.publisher?.flush) out.unsaved = await this.publisher.flush().catch(() => null);
+    out.unstuck = await this.unstick().catch(() => 0);
+    // a status left behind by a race (a late result, a tap at the same moment as a run) is put right
+    out.reconciled = await this.reconcile().catch(() => 0);
     await this.db.kvUpdate('stats:ticks', (s) => ({ since: s?.since || now.toISOString(), n: (s?.n || 0) + 1 }), null).catch(() => {});
 
     const key = `ran:review:${day}`;
-    if (force === 'review' || (hour === this.cfg.schedule.reviewHour && !(await this.db.kvGet(key, false)))) {
+    // The morning card is made at the review hour, or at one of the next two hourly checks
+    // if that one could not reach the Sheet (once a day: the Kv row says it was done).
+    const late = hour - this.cfg.schedule.reviewHour;
+    let morning = force === 'review';
+    if (!morning && late >= 0 && late <= 2) {
+      morning = await this.db.kvGet(key, false, { fresh: true }).then((done) => !done, async (err) => {
+        await Promise.resolve(this.activity.error('cron_error', `Could not read whether the morning card was already made today (${this.activity.clean?.(err?.message || err, 200) ?? err}). It is tried again at the next hourly check.`, { chat: 'schedule' })).catch(() => {});
+        return false;
+      });
+    }
+    if (morning) {
       await this.db.kvSet(key, true);
       out.daily = await this.daily().catch(async (err) => {
         await this.activity.error('cron_error', `The daily jobs (account check, summary, log archive) failed: ${err?.message || err}`, { chat: 'schedule' });
@@ -114,16 +132,26 @@ export class Scheduler {
       return { planned: today.length, sent: false, why: 'nothing to review', summary: sentSummary };
     }
     const msg = await this.bot.todayMessage({ skipped });
-    // The summary card rides along in the same push. If LINE turns the pair down, the
-    // review card must still go out: it is sent again on its own.
+    // The summary card rides along in the same push. If LINE itself turns the pair
+    // down (a 4xx), the review card must still go out: it is sent again on its own.
+    // Any other trouble (no answer, LINE busy) is tried once more with the SAME retry
+    // key, so LINE delivers it at most once even if the first try had arrived.
     let withSummary = !!summaryCard;
     let sent;
+    const retryKey = randomUUID();
+    let err = null;
     try {
-      sent = await this.line.push(group, [msg, summaryCard], { kind: 'review' });
-    } catch (err) {
-      if (!summaryCard) throw err;
+      sent = await this.line.push(group, [msg, summaryCard], { kind: 'review', retryKey });
+    } catch (e) { err = e; }
+    if (err && !refused(err)) {
+      // no clear answer: the same push again, same key (LINE drops it if the first one arrived)
+      try { sent = await this.line.push(group, [msg, summaryCard], { kind: 'review', retryKey }); err = null; } catch (e) { err = e; }
+    }
+    if (err) {
+      // LINE turned the pair down (it cannot have delivered it): the review card goes alone
+      if (!summaryCard || !refused(err)) throw err;
       withSummary = false;
-      await this.activity.error('push_failed', `LINE did not accept the review card together with the daily summary card (${err?.message || err}). The review card is sent again without the summary.`, { chat: 'schedule' });
+      await this.activity.error('push_failed', `LINE did not accept the review card together with the daily summary card (${this.activity.clean(err?.message || err, 200)}). The review card is sent again without the summary.`, { chat: 'schedule' });
       sent = await this.line.push(group, msg, { kind: 'review' });
     }
     if (sent) {
@@ -156,34 +184,67 @@ export class Scheduler {
         const r = await this.publisher.publish(id, { by, force });
         if (!r.busy) reports.push(r);
       } catch (err) {
-        // the error text may hold a link or a token from a platform: cleaned before it goes anywhere
+        // Only before the video was taken (publish never throws after that), so nothing
+        // was sent and the video's status is NOT touched here: it may belong to another
+        // run by now. A video left as "uploading" is sorted out by unstick().
+        // The error text may hold a link or a token from a platform: cleaned before it goes anywhere.
         const why = this.activity.clean(err?.message || err, 200);
         console.error('publish failed', id, why);
-        const v = await this.library.db.update('Videos', 'id', id, (cur) => (cur.status === 'uploading' ? { status: 'failed', note: why } : {})).catch(() => null);
-        await this.activity.error('upload', `Posting "${v?.title || v?.episode || id}" stopped with an unexpected error: ${err?.message || err}. It is marked as not posted; someone can tap Retry.`, { channel: v?.channel || '', video: v ? `${v.title || v.episode} (${v.id})` : id, chat: by === 'schedule' ? 'schedule' : 'button' });
+        const v = await this.library.video(id).catch(() => null);
+        await Promise.resolve(this.activity.error('upload', `Posting "${v?.title || v?.episode || id}" could not start: ${why}. Nothing was sent. ${v?.status === 'uploading' ? 'It may show as "uploading" until the bot sorts it out by itself (within about 70 minutes); then Retry works.' : v?.status === 'approved' ? 'It is tried again at the next hourly check.' : 'Someone can tap Retry.'}`, { channel: v?.channel || '', video: v ? `${v.title || v.episode} (${v.id})` : id, chat: by === 'schedule' ? 'schedule' : 'button' })).catch(() => {});
       }
     }
     if (!reports.length) return { uploaded: 0 };
     const failed = reports.some((r) => r.video.status !== 'posted');
-    const group = await this.members.teamGroup();
+    const group = await this.members.teamGroup().catch(() => null);
     let sent = false;
     if (group && (this.cfg.reportMode === 'all' || failed)) {
-      sent = await this.line.push(group, F.reportMessage(reports), { kind: 'report', essential: failed });
-      if (!sent) await this.activity.warn('push_skipped', `The upload report card was NOT sent to LINE (the month's message allowance is used up). Results: ${reports.map((r) => `"${r.video.title || r.video.episode}" ${r.video.status}`).join(', ')}.`, { chat: 'schedule' });
+      // The uploads are done whatever happens to this card: a LINE problem here is logged, not thrown.
+      const results = reports.map((r) => `"${r.video.title || r.video.episode}" ${r.video.status}`).join(', ');
+      sent = await this.line.push(group, F.reportMessage(reports), { kind: 'report', essential: failed }).catch(async (err) => {
+        await Promise.resolve(this.activity.error('push_failed', `The upload report card could not be sent to LINE (${this.activity.clean(err?.message || err, 200)}). The uploads themselves are done: ${results}. See the web app for details.`, { chat: 'schedule' })).catch(() => {});
+        return null;
+      });
+      if (sent === false) await this.activity.warn('push_skipped', `The upload report card was NOT sent to LINE (the month's message allowance is used up). Results: ${results}.`, { chat: 'schedule' });
+      sent = !!sent;
     }
     return { uploaded: reports.length, failed, sent, results: reports.map((r) => ({ id: r.video.id, status: r.video.status })) };
   }
 
-  /** An upload cut off by a restart stays 'uploading': after 70 min it becomes 'failed' (Retry works). */
+  /**
+   * An upload cut off by a restart stays 'uploading'. After 70 min its status is
+   * worked out from its upload rows (posted / partial / failed), so a video that did
+   * reach every platform is not shown as failed. Retry works; a platform that was in
+   * the middle of sending asks a person to check before it is sent again.
+   */
+  /** Put right a status left behind by a race, with one log row per video. */
+  async reconcile() {
+    const moved = (await this.library.reconcile?.()) || [];
+    const word = { posted: 'posted', partial: 'posted on some platforms only', failed: 'not posted' };
+    for (const { video: v, from, to } of moved) {
+      await Promise.resolve(this.activity.info('status_fixed', `"${v.title || v.episode}" was marked as ${word[from]}, but its upload rows now show more: it is now marked as ${word[to]}. (A result was written down late, or someone said "It is there" while a try was running.)`, { channel: v.channel, video: `${v.title || v.episode} (${v.id})`, chat: 'schedule' })).catch(() => {});
+    }
+    return moved.length;
+  }
+
   async unstick() {
     const nowMs = this.now().getTime();
     let n = 0;
     for (const v of await this.library.videos()) {
-      if (v.status === 'uploading' && nowMs - Date.parse(v.updated || 0) > STUCK_MS) {
-        n++;
-        await this.library.db.update('Videos', 'id', v.id, { status: 'failed', note: 'upload was interrupted: tap Retry', updated: new Date(nowMs).toISOString() });
-        await this.activity.error('upload_stuck', `"${v.title || v.episode}" was still marked as uploading after more than 70 minutes, so the upload was cut off (most likely the server restarted). It is now marked as not posted. A platform that was in the middle of sending will ask a person to check before it is sent again.`, { channel: v.channel, video: `${v.title || v.episode} (${v.id})`, chat: 'schedule' });
-      }
+      if (v.status !== 'uploading' || nowMs - Date.parse(v.updated || 0) <= STUCK_MS) continue;
+      if (this.publisher?.holdsUnsaved?.(v.id)) continue; // this copy knows the real result and writes it as soon as the Sheet takes it
+      const ch = await this.library.channel(v.channel_id);
+      const rows = await this.library.uploads(v.id, { fresh: true });
+      const status = statusFrom(countedPlatforms(ch?.platformList, rows), rows);
+      // only the very same stuck run (same stamp): a run that started since is left alone
+      const r = await this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated
+        ? { status, note: status === 'posted' ? 'upload was interrupted after every platform had it' : 'upload was interrupted: tap Retry', updated: new Date(nowMs).toISOString() } : null));
+      if (!r.ok || r.same) continue;
+      n++;
+      const said = status === 'posted' ? 'Every platform had already got it, so it is now marked as posted.'
+        : status === 'partial' ? 'Some platforms had already got it, so it is now marked as posted on some platforms only.'
+          : 'It is now marked as not posted.';
+      await this.activity.error('upload_stuck', `"${v.title || v.episode}" was still marked as uploading after more than 70 minutes, so the upload was cut off (most likely the server restarted). ${said} A platform that was in the middle of sending will ask a person to check before it is sent again.`, { channel: v.channel, video: `${v.title || v.episode} (${v.id})`, chat: 'schedule' });
     }
     return n;
   }

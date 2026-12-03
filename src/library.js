@@ -27,16 +27,52 @@ export const isActive = (ch) => !/^(no|false|0|off|paused)$/i.test(String(ch?.ac
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 /** Rows in Sheet order, keeping only the first one for each value of `key` (rows without a value are all kept). */
 const firstOf = (rows, key) => { const seen = new Set(); return rows.filter((r) => { if (!r[key]) return true; if (seen.has(r[key])) return false; seen.add(r[key]); return true; }); };
+// When two Videos rows exist for one Drive folder, the one furthest along wins, so a
+// copy that was already posted (or is being posted) can never be planned again.
+const RANK = { uploading: 9, posted: 8, partial: 7, failed: 6, approved: 5, proposed: 4, rejected: 3, queued: 2, missing: 1 };
+/** One row per folder: the furthest-along one, ties going to the first in Sheet order. */
+const bestOf = (rows) => {
+  const best = new Map();
+  const loose = [];
+  for (const r of rows) {
+    if (!r.folder_id) { loose.push(r); continue; }
+    const had = best.get(r.folder_id);
+    if (!had || (RANK[r.status] || 0) > (RANK[had.status] || 0)) best.set(r.folder_id, r);
+  }
+  const keep = new Set([...best.values(), ...loose]);
+  return rows.filter((r) => keep.has(r));
+};
+/** A video's status worked out from its upload rows: posted / partial / failed. */
+/**
+ * The platforms a video's status is judged on: the channel's platforms now, plus every
+ * platform the video already has an upload row for. So switching a platform off for a
+ * while never turns "posted on some platforms only" into "posted" (Retry then still
+ * works once it is back on).
+ */
+export const countedPlatforms = (list, rows) => [...new Set([...(list || []), ...(rows || []).map((u) => u.platform)])];
+
+export const statusFrom = (wanted, ups) => {
+  const ok = wanted.filter((p) => ups.some((u) => u.platform === p && u.status === 'posted')).length;
+  return wanted.length && ok === wanted.length ? 'posted' : ok ? 'partial' : 'failed';
+};
 
 export class Library {
   constructor({ db, drive, cfg, now = () => new Date(), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
     Object.assign(this, { db, drive, cfg, now, wait });
     this.tz = cfg.timeZone;
     this.locks = new Map();
+    this.claimedFrom = new Map(); // claim stamp -> the status the video had just before
   }
 
   clock() { return zonedClock(this.tz, this.now()); }
   stamp() { return this.now().toISOString(); }
+  /** A time stamp no other claim in this copy of the bot has used (one millisecond later if needed). */
+  uniqueStamp() {
+    let ms = this.now().getTime();
+    if (this.lastStamp !== undefined && ms <= this.lastStamp) ms = this.lastStamp + 1;
+    this.lastStamp = ms;
+    return new Date(ms).toISOString();
+  }
   /** The team's local day ('YYYY-MM-DD') of a UTC time stamp. */
   dayOf(iso) { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : todayKey(this.tz, d); }
 
@@ -72,11 +108,12 @@ export class Library {
   }
   /**
    * One row per Drive folder. Should two rows ever exist for the same folder (two
-   * scans at the very same moment), only the first one counts everywhere: it is the
-   * only one that can be planned, approved or posted.
+   * scans at the very same moment, or rows copied by hand), only the one furthest
+   * along counts everywhere (posted beats queued): it is the only one that can be
+   * planned, approved or posted.
    */
   async videos() {
-    return firstOf((await this.db.all('Videos')).filter((v) => v.id), 'folder_id').sort((a, b) => natural(a.channel, b.channel) || natural(a.sort, b.sort));
+    return bestOf((await this.db.all('Videos')).filter((v) => v.id)).sort((a, b) => natural(a.channel, b.channel) || natural(a.sort, b.sort));
   }
   async video(id) { return (await this.videos()).find((v) => v.id === id) || null; }
   async queueOf(channelId) { return (await this.videos()).filter((v) => v.channel_id === channelId && v.status === 'queued'); }
@@ -143,7 +180,13 @@ export class Library {
       } else {
         const next = { ...base, ...text, ...(v.status === 'missing' ? { status: 'queued' } : {}) };
         if (Object.entries(next).some(([k, val]) => String(v[k] ?? '') !== String(val))) {
-          await this.db.update('Videos', 'id', v.id, { ...next, updated: stamp });
+          // Decided on the row as it is NOW: a video someone started posting since the
+          // scan began is left alone. Only a change of status moves `updated` (an
+          // upload run uses it to know the video is still its own).
+          await this.db.update('Videos', 'id', v.id, (cur) => {
+            if (!OPEN.has(cur.status) && cur.status !== 'missing') return null;
+            return cur.status === 'missing' ? { ...next, status: 'queued', updated: stamp } : { ...base, ...text };
+          });
         }
       }
     }
@@ -156,7 +199,10 @@ export class Library {
     }
     let missing = 0;
     for (const v of have.values()) {
-      if (!seen.has(v.folder_id) && OPEN.has(v.status)) { missing++; await this.db.update('Videos', 'id', v.id, { status: 'missing', updated: stamp }); }
+      if (!seen.has(v.folder_id) && OPEN.has(v.status)) {
+        const r = await this.db.update('Videos', 'id', v.id, (cur) => (OPEN.has(cur.status) ? { status: 'missing', updated: stamp } : null));
+        if (r?.status === 'missing') missing++;
+      }
     }
     return { channels: channels.length, newChannels: newCh.map((c) => c.name), added: added.length, missing };
   }
@@ -172,13 +218,14 @@ export class Library {
     const stamp = this.stamp();
     let skipped = 0;
     for (const v of await this.videos()) {
+      // Each change is decided on the row as it is NOW, so a tap a moment ago is not undone.
       if (v.status === 'proposed' && v.plan_date < day) {
-        skipped++;
-        await this.db.update('Videos', 'id', v.id, { status: 'queued', plan_date: '', plan_time: '', note: 'skipped: not approved', updated: stamp });
+        const r = await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'proposed' && cur.plan_date < day ? { status: 'queued', plan_date: '', plan_time: '', note: 'skipped: not approved', updated: stamp } : null));
+        if (r?.status === 'queued') skipped++;
       }
       if (v.status === 'approved' && v.plan_date < day) {
         // approved for a day that has passed without uploading (bot was down): post today
-        await this.db.update('Videos', 'id', v.id, { plan_date: day, updated: stamp });
+        await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'approved' && cur.plan_date < day ? { plan_date: day, updated: stamp } : null));
       }
     }
     const videos = await this.videos();
@@ -188,7 +235,7 @@ export class Library {
       const taken = mine.filter((v) => v.plan_date === day && v.status !== 'rejected' && v.status !== 'queued').length;
       const next = mine.filter((v) => v.status === 'queued').slice(0, Math.max(0, per - taken));
       for (const v of next) {
-        await this.db.update('Videos', 'id', v.id, { status: 'proposed', plan_date: day, plan_time: ch.time, proposed_at: stamp, note: '', updated: stamp });
+        await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'queued' ? { status: 'proposed', plan_date: day, plan_time: ch.time, proposed_at: stamp, note: '', updated: stamp } : null));
       }
     }
     return { skipped, today: await this.today() };
@@ -201,16 +248,25 @@ export class Library {
   }
 
   // ---- decisions (buttons) ---------------------------------------------------
-  /** Change one video under a lock; `fn(cur)` returns a patch or a string (why not). */
+  /**
+   * Change one video; `fn(cur)` returns a patch, null (nothing to change) or a
+   * string (why not). `fn` sees the row as it is in the Sheet NOW (read fresh, under
+   * the tab's lock), never a copy from a few seconds ago. `fn` must not read or
+   * write the Videos tab itself.
+   */
   change(id, fn) {
     return withLock(this.locks, 'video:' + id, async () => {
-      const cur = await this.video(id);
-      if (!cur) return { ok: false, why: 'gone' };
-      const patch = await fn(cur);
-      if (typeof patch === 'string') return { ok: false, why: patch, video: cur };
-      if (!patch) return { ok: true, video: cur, same: true };
-      const next = await this.db.update('Videos', 'id', id, { ...patch, updated: this.stamp() });
-      return { ok: true, video: next, before: cur };
+      if (!(await this.video(id))) return { ok: false, why: 'gone' };
+      let out = null;
+      const next = await this.db.update('Videos', 'id', id, async (cur) => {
+        const patch = await fn(cur);
+        if (typeof patch === 'string') { out = { ok: false, why: patch, video: cur }; return null; }
+        if (!patch) { out = { ok: true, video: cur, same: true }; return null; }
+        out = { ok: true, before: cur };
+        return { updated: this.stamp(), ...patch };
+      });
+      if (!next) return { ok: false, why: 'gone' };
+      return out.ok && !out.same ? { ...out, video: next } : out;
     });
   }
 
@@ -261,12 +317,16 @@ export class Library {
     if (!cur || !other) return { ok: false, why: 'gone' };
     if (!['proposed', 'approved'].includes(cur.status)) return { ok: false, why: cur.status, video: cur };
     if (other.status !== 'queued' || other.channel_id !== cur.channel_id) return { ok: false, why: 'taken', video: other };
-    const stamp = this.stamp();
-    await this.db.update('Videos', 'id', cur.id, { status: 'queued', plan_date: '', plan_time: '', note: `swapped by ${by}`, updated: stamp });
-    const next = await this.db.update('Videos', 'id', other.id, {
-      status: 'proposed', plan_date: cur.plan_date, plan_time: cur.plan_time, proposed_at: stamp, note: '', updated: stamp,
-    });
-    return { ok: true, video: next, before: cur };
+    // The newcomer is taken first, and only while it is still queued; then the old
+    // one goes back, only if it is still planned (nothing started posting it meanwhile).
+    const took = await this.change(other.id, (o) => (o.status === 'queued' ? { status: 'proposed', plan_date: cur.plan_date, plan_time: cur.plan_time, proposed_at: this.stamp(), note: '' } : 'taken'));
+    if (!took.ok) return took;
+    const back = await this.change(cur.id, (c) => (['proposed', 'approved'].includes(c.status) ? { status: 'queued', plan_date: '', plan_time: '', note: `swapped by ${by}` } : c.status));
+    if (!back.ok) {
+      await this.change(other.id, (o) => (o.status === 'proposed' ? { status: 'queued', plan_date: '', plan_time: '', note: '' } : null));
+      return back;
+    }
+    return { ok: true, video: took.video, before: cur };
   }
 
   /** Approved videos whose time has come (date+time <= now). */
@@ -282,9 +342,17 @@ export class Library {
    * 'uploading': so we wait a moment, read the row again, and only the copy whose
    * own time stamp is still there goes on.
    */
-  async claim(id) {
-    const r = await this.change(id, (v) => (['approved', 'partial', 'failed'].includes(v.status) ? { status: 'uploading' } : v.status));
+  async claim(id, { stamp = this.uniqueStamp() } = {}) {
+    // `stamp` is fixed by the caller, so a claim tried again after a lost answer
+    // recognises its own earlier write instead of finding the video "uploading".
+    const r = await this.change(id, (v) => {
+      if (v.status === 'uploading' && v.updated === stamp) return null; // our own claim already landed
+      if (!['approved', 'partial', 'failed'].includes(v.status)) return v.status;
+      this.claimedFrom.set(stamp, v.status); // what to give back if no answer ever comes
+      return { status: 'uploading', updated: stamp };
+    });
     if (!r.ok) return r;
+    if (r.same && r.video?.updated !== stamp) return { ok: false, why: r.video?.status || 'uploading', video: r.video };
     const pause = this.cfg.claimPauseMs ?? 0;
     if (pause > 0) {
       await new Promise((done) => setTimeout(done, pause));
@@ -300,11 +368,55 @@ export class Library {
     return !!cur && cur.status === 'uploading' && cur.updated === v.updated;
   }
 
-  /** The run that holds `v` is done: write the video's result. Returns null when the run no longer holds it (nothing is written). */
+  /**
+   * The run that holds `v` is done: write the video's result. Returns null when the
+   * run no longer holds it (nothing is written). `patch.updated` must be set by the
+   * caller and kept the same on every try: if an earlier try was saved although its
+   * answer got lost, the row already carries this very result and that counts as done.
+   */
   async release(v, patch) {
-    await this.db.table('Videos', { fresh: true });
-    const r = await this.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? patch : 'taken over'));
+    const r = await this.change(v.id, (cur) => {
+      if (cur.status === 'uploading' && cur.updated === v.updated) return patch;
+      if (patch.updated && cur.updated === patch.updated && cur.status === patch.status) return null; // our own result is already there
+      return 'taken over';
+    });
     return r.ok ? r.video : null;
+  }
+
+  /**
+   * Every hourly check: a video marked "not posted" or "posted on some platforms only"
+   * whose upload rows now show more platforms posted (a late result written down, a
+   * person's "It is there" that raced a run) is moved up to what the rows say. Only
+   * ever up (failed -> partial -> posted), never while uploading. Every platform the
+   * video has an upload row for counts, as well as the channel's platforms now: switching
+   * a platform off never turns an old "posted on some platforms only" into "posted".
+   * Returns the videos moved, as { video, from, to }, also when a Sheet error stopped it
+   * part-way (the rest waits for the next hourly check).
+   */
+  async reconcile() {
+    const rank = { failed: 0, partial: 1, posted: 2 };
+    const vids = (await this.videos()).filter((v) => v.status === 'partial' || v.status === 'failed');
+    if (!vids.length) return [];
+    const [chs, ups] = await Promise.all([this.channels(), this.uploads(null, { fresh: true })]);
+    const moved = [];
+    for (const v of vids) {
+      const mine = ups.filter((u) => u.video_id === v.id);
+      const wanted = countedPlatforms(chs.find((c) => c.id === v.channel_id)?.platformList, mine);
+      const status = statusFrom(wanted, mine);
+      if (rank[status] <= rank[v.status]) continue;
+      let r;
+      try {
+        r = await this.change(v.id, (cur) => (cur.status === v.status ? { status } : null));
+      } catch {
+        // The Sheet said no (or its answer got lost after the write landed): what was
+        // moved so far is still reported and logged, this one too if it did land.
+        const now = (await this.db.all('Videos', { fresh: true }).catch(() => [])).find((x) => x.id === v.id);
+        if (now?.status === status) moved.push({ video: now, from: v.status, to: status });
+        break;
+      }
+      if (r.ok && !r.same) moved.push({ video: r.video, from: v.status, to: status });
+    }
+    return moved;
   }
 
   /**
@@ -316,11 +428,9 @@ export class Library {
     const v = await this.video(id);
     if (!v) return { ok: false, why: 'gone' };
     const ch = await this.channel(v.channel_id);
-    const wanted = (ch?.platformList || []);
-    const ups = await this.uploads(id, { fresh: true });
-    const ok = wanted.filter((p) => ups.some((u) => u.platform === p && u.status === 'posted')).length;
-    const status = wanted.length && ok === wanted.length ? 'posted' : ok ? 'partial' : 'failed';
-    return this.change(id, (cur) => (cur.status === 'uploading' ? 'uploading' : { status }));
+    const rows = await this.uploads(id, { fresh: true });
+    const status = statusFrom(countedPlatforms(ch?.platformList, rows), rows);
+    return this.change(id, (cur) => (cur.status === 'uploading' ? 'uploading' : cur.status === status ? null : { status }));
   }
 
   // ---- channel settings ------------------------------------------------------
@@ -342,10 +452,83 @@ export class Library {
   }
 
   // ---- upload results --------------------------------------------------------
+  /**
+   * A person says the video IS on the platform: mark that very try (`u`, as they were
+   * shown it) posted, only while its row still says so. Returns false when the row has
+   * moved on (a new try started, or it was settled) and nothing was written.
+   */
+  async confirmTry(u, by) {
+    let ok = false;
+    await this.db.updateWhere('Uploads', (x) => x.video_id === u.video_id && x.platform === u.platform, (cur) => {
+      if (cur.started !== String(u.started || '') || !['sending', 'unconfirmed'].includes(cur.status)) return null;
+      ok = true;
+      return { status: 'posted', error: `confirmed by ${by}`, finished: this.stamp() };
+    });
+    return ok;
+  }
+
+  /**
+   * Write a result that could not be written at the time, but only over the row of
+   * that very try (same `started`) and only while it still says "sending" or
+   * "unconfirmed": a newer try, or a person's "It is there", always wins. Decided on
+   * the row as it is now, under the tab's lock. Returns true when it was written.
+   */
+  async recordKept(row, { orAdd = false } = {}) {
+    const same = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(row.started || '') && ['sending', 'unconfirmed'].includes(u.status);
+    if (await this.db.updateWhere('Uploads', same, row)) return true;
+    if (row.status === 'posted' && (row.url || row.remote_id)) {
+      // A person already said "It is there" for this very try: their answer stays, but
+      // the link the platform gave is still worth keeping on the row.
+      const confirmed = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(row.started || '') && u.status === 'posted' && !u.url && !u.remote_id;
+      await this.db.updateWhere('Uploads', confirmed, { url: row.url || '', remote_id: row.remote_id || '' });
+    }
+    if (!orAdd) return false;
+    // the platform has no row at all yet (its first "sending" write never landed): add one
+    const any = (await this.uploads(row.video_id, { fresh: true })).some((u) => u.platform === row.platform);
+    if (any) return false;
+    await this.db.insert('Uploads', row);
+    return true;
+  }
+
+  /**
+   * Write a result for which nothing was sent (skipped, dry run), only over the row as
+   * the caller read it (`prev`: same try, and not marked posted since): a person's "It
+   * is there" or a newer try that landed meanwhile stays. With no `prev`, a row is added
+   * only if none appeared meanwhile. Returns true when it was written.
+   */
+  async recordOver(row, prev) {
+    if (!prev) {
+      if ((await this.uploads(row.video_id, { fresh: true })).some((u) => u.platform === row.platform)) return false;
+      await this.db.insert('Uploads', row);
+      return true;
+    }
+    const still = (u) => u.video_id === row.video_id && u.platform === row.platform && u.started === String(prev.started || '') && u.status !== 'posted';
+    return !!(await this.db.updateWhere('Uploads', still, row));
+  }
+
+  /**
+   * Start a new try on a platform: its row says "sending" from now on. Only if the row
+   * is still what the caller saw (`prev`: same try, same status), so a person's answer
+   * or another try that landed a moment ago is never overwritten; then false is
+   * returned and the caller looks again. A try whose own write already landed (its
+   * answer got lost) counts as started.
+   */
+  async startTry(row, prev) {
+    if (!prev) { await this.recordUpload(row); return true; }
+    let ok = false;
+    await this.db.updateWhere('Uploads', (u) => u.video_id === row.video_id && u.platform === row.platform, (cur) => {
+      if (cur.started === String(row.started) && cur.status === 'sending') { ok = true; return null; } // ours already
+      if (cur.started !== String(prev.started || '') || cur.status !== prev.status) return null; // moved on
+      ok = true;
+      return row;
+    });
+    return ok;
+  }
+
+  /** Write the fields of `row` into the platform's row as it is NOW (only the cells that change), or add the row. */
   async recordUpload(row) {
-    const hit = (await this.uploads(row.video_id)).find((u) => u.platform === row.platform);
-    if (hit) return this.db.replaceRows('Uploads', (u) => u.video_id === row.video_id && u.platform === row.platform, [{ ...hit, ...row }]);
-    return this.db.insert('Uploads', row);
+    const hit = await this.db.updateWhere('Uploads', (u) => u.video_id === row.video_id && u.platform === row.platform, row);
+    return hit || this.db.insert('Uploads', row);
   }
 }
 

@@ -122,9 +122,9 @@ test('3: a Sheet error after the platform accepted the video never turns it into
   await w.connect('Night Tales', ['youtube']);
   const door = await approved(w);
   w.care.markFine = async () => { throw Object.assign(new Error('Quota exceeded for quota metric Read requests'), { status: 429 }); };
-  const real = w.library.recordUpload.bind(w.library);
+  const real = w.library.recordKept.bind(w.library);
   let refused = 0;
-  w.library.recordUpload = async (r) => { if (r.status === 'posted' && refused++ < 2) throw Object.assign(new Error('Sheets 503'), { status: 503 }); return real(r); };
+  w.library.recordKept = async (r) => { if (r.status === 'posted' && refused++ < 2) throw Object.assign(new Error('Sheets 503'), { status: 503 }); return real(r); };
   await w.scheduler.tick();
   const up = await row(w, door.id, 'youtube');
   assert.equal(up.status, 'posted');
@@ -215,7 +215,7 @@ test('6: first start on a narrow Sheet grows the grid; a tab that cannot be chan
   assert.equal(b.tabs.Channels[0][10], 'color');
   // Log refuses every change: the other tabs are still prepared, and the problem is returned
   const b2 = new MemoryBackend({ Log: [['time', 'who', 'chat', 'action', 'detail']] }, { grid: { Log: 5 } });
-  b2.ensureColumns = async (t) => { if (t === 'Log') throw new Error('The caller does not have permission'); };
+  b2.ensureColumns = async (t) => { if (t === 'Log') throw new Error('You are trying to edit a protected cell or object.'); };
   const db2 = new Db(b2, { ttlMs: 0 });
   const problems = await db2.init(SCHEMA);
   assert.deepEqual(problems.map((p) => [p.tab, p.missing]), [['Log', ['level', 'channel', 'video', 'platform']]]);
@@ -357,13 +357,15 @@ test('11: error text is cleaned before Cloud Logging and the Sheet; a view-only 
     const printed = [];
     console.error = (...a) => printed.push(a.join(' '));
     const realPublish = w.publisher.publish.bind(w.publisher);
-    w.publisher.publish = async (id, o) => { if (id === door.id && !o.second) { await w.library.claim(id); throw new Error('boom at https://x.example/f?access_token=SECRETVALUE1234567'); } return realPublish(id, o); };
+    // publish only throws before it has taken the video: nothing was sent, the status is left alone
+    w.publisher.publish = async (id, o) => { if (id === door.id && !o.second) throw new Error('boom at https://x.example/f?access_token=SECRETVALUE1234567'); return realPublish(id, o); };
     try { await w.scheduler.tick(); } finally { console.error = realErr; }
     assert.doesNotMatch(printed.join('\n'), /SECRETVALUE/);
-    assert.doesNotMatch((await w.video('The door')).note, /SECRETVALUE/);
-    assert.equal((await w.video('The door')).status, 'failed');
+    assert.doesNotMatch(JSON.stringify(await w.log()), /SECRETVALUE/);
+    assert.equal((await w.video('The door')).status, 'approved');
     w.publisher.publish = (id, o) => realPublish(id, { ...o, second: true });
-    await w.tap('Jai', tapData('retry', { v: door.id }));
+    await w.scheduler.tick();
+    assert.equal((await w.video('The door')).status, 'partial');
     // the signed view-only link
     const link = w.links.url(`/media/watch/${door.id}`, 60_000);
     const q = link.split('?')[1];

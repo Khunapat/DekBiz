@@ -42,9 +42,23 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   for a platform, an outcome that is not a clear "failed" from the platform itself is
   `unconfirmed` and waits for a person; never retried by itself (`src/publisher.js`,
   `PlatformError.definite`). New platform code must call `file.open()` / `file.range()` /
-  `file.mark()` before sending anything. Tests: `test/safety.test.js`.
+  `file.mark()` before sending anything. After a video is claimed, `Publisher.publish`
+  never throws and, while it is "uploading", only the run holding the video (its `updated`
+  stamp) writes its status; the hourly `unstick` takes over only after 70 minutes. Outside
+  a run, `Library.settle` (after "It is there") and the hourly `Library.reconcile` work the
+  status out from the upload rows; reconcile only moves a "partial"/"failed" video UP and
+  writes a `status_fixed` log row. All of them count the channel's platforms PLUS every
+  platform the video has a row for (`countedPlatforms`), so switching one off never marks
+  a video posted for good. "It is there" and "Post again" carry the tries the person was
+  shown (`t` on the card, `checked` on the web) and touch only those. A run writes a result only
+  over its own `sending` row (`Library.recordKept`) or, when nothing was sent (skipped,
+  dry run), over the row as it read it (`Library.recordOver`), so a person's "It is
+  there" is never overwritten.
+  Tests: `test/safety.test.js`, `test/verify.test.js`.
 - **The Sheet is the database**: add columns only at the END of a tab; never reorder,
   rename or clear existing ones (`Db.init` in `src/sheets.js` does this safely).
+  `Db.update` writes only the cells that change and takes a function of the row as it
+  is now: decide there (e.g. "only if still queued"), never on an older copy.
 - **Every meaningful event gets one plain-sentence row** in the activity log
   (`src/activity.js`): never tokens, signed links or `GROUP_CODE`; no row per quiet hourly check.
 - Everything a LINE command or button does goes through `src/actions.js`, so the web app
