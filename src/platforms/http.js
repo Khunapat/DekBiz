@@ -104,6 +104,8 @@ export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).p
  * A video longer than the platform takes is refused BEFORE anything is sent (a clear
  * "failed", Retry-safe), instead of an upload the platform throws away. Uses the length
  * Drive gave (Videos.duration, seconds); no length known = let the platform decide.
+ * Used for Instagram (15 min) and TikTok (10 min / the account's own limit). Not for
+ * Facebook: it took longer Reels than its documented 90 s, so its own answer decides.
  */
 export function checkLength(video, maxSec, name) {
   const s = Number(video?.duration) || 0;

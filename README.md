@@ -164,6 +164,12 @@ Hashtags: #story #horror #shorts
 AI: yes
 ```
 
+A file **without any of these labels** (for example `caption_th.txt` with plain caption
+lines, a credit line and a last line of hashtags) is read as a whole: all of it is the
+caption (credit lines stay in it, as CC-BY needs), lines made only of `#tags` become the
+hashtags, and the title is the first caption line (at most 100 characters). Any file whose
+name has post, caption, info or text in it is used (`.txt` or a Google Doc).
+
 `AI: yes` is the default (the videos are AI-made). YouTube gets
 `containsSyntheticMedia`, TikTok gets `is_aigc` (direct mode), and Instagram and
 Facebook get the optional caption line `AI_CAPTION_NOTE`. Episodes are posted in
@@ -228,11 +234,12 @@ See **[docs/platforms.md](docs/platforms.md)** for what each platform allows. In
   upload of a kids channel, check in YouTube Studio that the video shows "Made for kids"
   (one YouTube help page still says to use Studio for this; the API documents the field).
 - **Video length**: a video longer than a platform takes is refused before anything is
-  sent, with a plain reason (a clear "failed", Retry-safe): Facebook Page Reels 90 seconds,
-  Instagram Reels 15 minutes, TikTok 10 minutes or the account's own lower limit (direct
-  mode). YouTube has no limit that matters here. The length comes from Drive; a video
-  whose length Drive does not give is sent as before. So 1–3 minute episodes go to
-  YouTube, TikTok and Instagram, but NOT to Facebook Reels: leave Facebook off for such a channel.
+  sent, with a plain reason (a clear "failed", Retry-safe): Instagram Reels 15 minutes,
+  TikTok 10 minutes or the account's own lower limit (direct mode). Facebook is not
+  checked before sending: its documents say Page Reels are up to 90 seconds, but it took a
+  1:46 Reel from the bot, so Facebook's own answer decides (if it refuses, the try is a
+  clear "failed"). YouTube has no limit that matters here. The length comes from Drive; a video
+  whose length Drive does not give is sent as before.
 - **TikTok**: until TikTok audits the app, uploads go to the TikTok app's **inbox as a
   draft** (`TIKTOK_MODE=inbox`). Someone finishes the post in TikTok. After the
   audit: `TIKTOK_MODE=direct`.
@@ -337,7 +344,10 @@ How many people watched what the bot published, read-only and quiet (`src/views.
   nothing is sent, the video keeps its status, its earlier posts and the tries to check stay
   listed, and its page shows **Approve the new file**. After someone taps it, Retry sends
   the new file to the platforms that do not have the video yet; putting the approved file
-  back works too. The hourly run follows the same rule.
+  back works too. The hourly run follows the same rule. Its **post text** is not re-read
+  either: if the text in Drive was changed (or fixed) after the OK, tap **Use new post text**
+  on the video's page first, then **Try again**: the platforms not done yet get the new text;
+  the ones that already have the video keep what they have.
 - **The same file is not posted twice from two folders.** Before a platform, the bot
   compares the file's Drive md5 with every earlier upload to that platform, in any
   channel. A match is held as **Needs checking** naming the earlier post; **Post anyway**

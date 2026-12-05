@@ -29,18 +29,47 @@ export const isText = (f) => f.mimeType === GDOC || /^text\/plain$/.test(f.mimeT
 export function parsePost(text) {
   const out = { title: '', caption: '', hashtags: '', ai: '' };
   const LABELS = { title: 'title', caption: 'caption', description: 'caption', hashtags: 'hashtags', tags: 'hashtags', ai: 'ai', 'ai generated': 'ai', 'ai-generated': 'ai' };
+  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/);
   let cur = null;
-  for (const raw of String(text || '').replace(/^﻿/, '').split(/\r?\n/)) {
+  let labelled = false;
+  for (const raw of lines) {
     const m = /^\s*([A-Za-z][A-Za-z -]{0,20}?)\s*[:：]\s?(.*)$/.exec(raw);
     const key = m && LABELS[m[1].trim().toLowerCase()];
-    if (key) { cur = key; out[key] = out[key] ? `${out[key]}\n${m[2]}` : m[2]; continue; }
+    if (key) { labelled = true; cur = key; out[key] = out[key] ? `${out[key]}\n${m[2]}` : m[2]; continue; }
     if (cur) out[cur] += `\n${raw}`;
+  }
+  // No known label at all (e.g. caption_th.txt: plain caption lines, a credit line, a line of
+  // #tags): the whole text is the caption. Lines made only of #tags become the hashtags; the
+  // title is the first caption line (YouTube takes 100 characters). Every other line, a
+  // credit like "เสียงบรรยาย: ..." included, stays in the caption word for word.
+  if (!labelled) {
+    const isTags = (l) => /^\s*#\S/.test(l) && l.trim().split(/\s+/).every((w) => /^#\S+$/.test(w));
+    out.hashtags = lines.filter(isTags).join(' ');
+    out.caption = lines.filter((l) => !isTags(l)).join('\n').replace(/\n{3,}/g, '\n\n');
+    out.title = titleFrom(out.caption);
   }
   for (const k of Object.keys(out)) out[k] = out[k].trim();
   out.hashtags = out.hashtags.split(/[\s,]+/).filter(Boolean).map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ');
   out.ai = /^(no|false|0|n|ไม่)$/i.test(out.ai) ? 'no' : 'yes'; // made with AI unless it says no
   return out;
 }
+
+/**
+ * A title from a caption's first non-empty line: at most `max` UTF-16 units (what YouTube's
+ * 100 counts, and what youtube.cleanTitle cuts at), never splitting an emoji, cut at a space
+ * when there is one near the end, with "…" when it was cut.
+ */
+export function titleFrom(caption, max = 100) {
+  const first = String(caption || '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+  if (first.length <= max) return first;
+  let cut = '';
+  for (const ch of first) { if (cut.length + ch.length > max - 1) break; cut += ch; } // whole characters only
+  const space = cut.lastIndexOf(' ');
+  return `${(space >= cut.length * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** The episode's text file among a folder's files: a name with post/caption/info/text first, else any text file. */
+export const pickText = (kids) => kids.find((f) => isText(f) && /post|caption|info|text/i.test(f.name)) || kids.find(isText) || null;
 
 /**
  * Walk the tree under the root. `source.children(id)` -> [{ id, name, mimeType, size,
@@ -62,7 +91,7 @@ export async function scanLibrary(source, rootId) {
       }
       const video = kids.filter(isVideo).sort((a, b) => Number(b.size || 0) - Number(a.size || 0))[0];
       if (video && depth > 0) {
-        const text = kids.find((f) => isText(f) && /post|caption|info|text/i.test(f.name)) || kids.find(isText);
+        const text = pickText(kids);
         const thumb = kids.find((f) => isImage(f) && /thumb|cover/i.test(f.name)) || kids.find(isImage);
         episodes.push({
           folderId: folder.id, channelId: ch.id, channel: ch.name.trim(),

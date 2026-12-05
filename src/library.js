@@ -18,7 +18,7 @@
 // claim and Publisher's last look at Drive all check this).
 
 import { randomBytes } from 'node:crypto';
-import { scanLibrary, parsePost } from './drive.js';
+import { scanLibrary, parsePost, pickText } from './drive.js';
 import { zonedClock, isDayKey, isTime, todayKey, formatDay, addDays } from './dates.js';
 import { withLock } from './lock.js';
 import { assignColors, normalizeColor, nextColor } from './colors.js';
@@ -802,6 +802,39 @@ export class Library {
       const old = (() => { try { return JSON.parse(cur.approved_sig); } catch { return {}; } })();
       const sig = { ...old, file: sigOf(now, ch).file, content: sigOf(now, ch).content };
       return { md5: now.md5, modified: now.modified, approved_sig: JSON.stringify(sig), decided_by: by, decided_at: this.stamp(), note: '', ...('dup_ok' in cur ? { dup_ok: '' } : {}) };
+    });
+  }
+
+  /**
+   * "Use the new post text": a video already (partly) sent whose post text in Drive changed
+   * after the OK (the hourly scan never rewrites the text of such a video, so a Retry sends
+   * the approved text). The text as Drive has it NOW becomes the approved text: title,
+   * caption, hashtags and AI label on the row and in approved_sig. Platforms that already
+   * have the video keep what they have; nothing is sent here. Only for "partial" / "failed".
+   */
+  async approveText(id, by) {
+    const v0 = await this.video(id);
+    if (!v0) return { ok: false, why: 'gone' };
+    // the text file is looked for again in the episode's folder (the scan does not follow a
+    // partly sent video): a caption file added, renamed or replaced after the OK is found too
+    let file;
+    try {
+      file = v0.folder_id ? pickText(await this.drive.children(v0.folder_id)) : null;
+    } catch (err) {
+      if (err?.status === 404 || err?.code === 404 || err?.response?.status === 404) return { ok: false, why: 'folder gone', video: v0 };
+      throw err;
+    }
+    if (!file) return { ok: false, why: 'no text', video: v0 };
+    const post = parsePost(String(await this.drive.readText({ id: file.id, mimeType: file.mimeType })));
+    const text = { title: post.title || v0.episode, caption: post.caption, hashtags: post.hashtags, ai: post.ai };
+    const ch = await this.channel(v0.channel_id);
+    return this.change(id, (cur) => {
+      if (!['partial', 'failed'].includes(cur.status)) return cur.status;
+      if (Object.keys(text).every((k) => String(cur[k] ?? '') === String(text[k]))) return 'not changed';
+      const old = (() => { try { return JSON.parse(cur.approved_sig || '{}') || {}; } catch { return {}; } })();
+      const s = sigOf({ ...cur, ...text }, ch);
+      const sig = { ...old, title: s.title, caption: s.caption, hashtags: s.hashtags, ai: s.ai };
+      return { ...text, text_file_id: file.id, ...(cur.approved_sig ? { approved_sig: JSON.stringify(sig) } : {}), decided_by: by, decided_at: this.stamp() };
     });
   }
 

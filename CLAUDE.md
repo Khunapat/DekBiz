@@ -79,8 +79,16 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   it is part of `approved_sig` (`kids`; an approval without it counts as off), so switching it
   resets approvals (web: `Actions.updateChannel`; Sheet: the hourly `sync` runs
   `recheckApprovals` for every channel). Only YouTube has such a field. Platforms refuse a
-  video longer than they take BEFORE sending (`http.checkLength`: Facebook 90 s, Instagram
-  15 min, TikTok 10 min / creator_info). Tests: `test/forkids.test.js`.
+  video longer than they take BEFORE sending (`http.checkLength`: Instagram 15 min, TikTok
+  10 min / creator_info). Facebook has NO pre-check: its docs say Reels are 90 s, but it took a
+  1:46 Reel (3 Dec 2026); its own processing error decides (a clear "failed"). Tests: `test/forkids.test.js`.
+  **Caption files without labels** (`parsePost`, `test/captions.test.js`): no Title:/Caption:/...
+  label at all = the whole text is the caption (credit lines like "เสียงบรรยาย: ..." stay in it),
+  lines made only of #tags are the hashtags, the title is the first caption line (`titleFrom`,
+  100 characters). Labelled files read exactly as before. A partly sent video's text is never
+  rewritten by the scan; "Use new post text" (`Actions.approveText`, web) looks in the episode
+  folder again (`drive.pickText`) and makes that text its approved text, then Retry sends it to
+  the platforms not done yet. Titles are cut by whole characters (never half an emoji).
   **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
   `scheduler.isFailure` decides the failure report exactly as before (a platform with no
   result of the run is a failure).
@@ -166,6 +174,9 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   merged (Channels columns in this order: `for_kids`, `removed_at`, `removed_by`). Merging it alone
   into `claude/dekbiz-publishing` deploys all three changes. Removed channels are skipped by the
   hourly "Made for kids" check.
+- Branch `claude/fb-length-plain-captions` (off `claude/dekbiz-publishing` at 68a39d5): Facebook has no
+  length pre-check any more; caption files without labels are read as a whole; "Use new post text"
+  for partly sent videos. No new pushes, no new columns.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

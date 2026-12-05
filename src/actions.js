@@ -393,6 +393,23 @@ export class Actions {
     return { ok: true, video: r.video, text: `✓ ${by} approved the new file. Tap Retry to send it to the platforms that do not have the video yet.` };
   }
 
+  /** "Use the new post text": a (partly) sent video whose post text in Drive changed after the OK. */
+  async approveText(id, by, via = 'web') {
+    const gone = await this.removedNo(await this.library.video(id));
+    if (gone) return gone;
+    let r;
+    try { r = await this.library.approveText(id, by); } catch {
+      return { ok: false, why: 'drive', text: 'Could not read the post text in Drive just now. Try again in a minute.' };
+    }
+    if (!r.ok && r.why === 'not changed') return { ok: false, why: r.why, video: r.video, text: 'Nothing to change: the post text in Drive is the one it already has.' };
+    if (!r.ok && r.why === 'no text') return { ok: false, why: r.why, video: r.video, text: 'Its folder in Drive has no post text file (a .txt or a Google Doc).' };
+    if (!r.ok && r.why === 'folder gone') return { ok: false, why: r.why, video: r.video, text: 'Its folder is no longer in Drive (deleted or moved).' };
+    if (!r.ok) return this.no(r);
+    const was = r.before?.title && r.before.title !== r.video.title ? ` (title was "${r.before.title}")` : '';
+    await this.activity.info('approve', `${by} approved the new post text of "${title(r.video)}"${was}, as it is in Drive now. Platforms not done yet get the new text; platforms that already have the video keep what they have.`, this.about(r.video, by, via));
+    return { ok: true, video: r.video, text: `✓ ${by} approved the new post text. Tap "Try again" to send it to the platforms that do not have the video yet.` };
+  }
+
   async allowDuplicate(id, platform, by, via = 'LINE') {
     const v = await this.library.video(id);
     if (!v) return this.no({ why: 'gone' });

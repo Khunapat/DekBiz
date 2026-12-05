@@ -114,8 +114,13 @@ export function makeYoutube({ cfg, fetch = globalThis.fetch, send = sendStream }
   };
 }
 
-/** YouTube titles: max 100 characters, no < or >. */
-export function cleanTitle(s) { return String(s || 'Untitled').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Untitled'; }
+/** YouTube titles: max 100 characters, no < or >. Cut by whole characters (an emoji is never split in half). */
+export function cleanTitle(s) {
+  const t = String(s || 'Untitled').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+  let out = '';
+  for (const ch of t) { if (out.length + ch.length > 100) break; out += ch; }
+  return out || 'Untitled';
+}
 
 /**
  * What a Google error means for reading numbers (never used to mark a sign-in broken):

@@ -1,6 +1,6 @@
 // "Made for kids" per channel (Channels.for_kids): YouTube's selfDeclaredMadeForKids,
 // part of the approved version, set on the web or in the Sheet. Also the length checks
-// for 1-3 minute episodes (Facebook Reels 90 s, Instagram 15 min, TikTok per account).
+// for 1-3 minute episodes (Instagram 15 min, TikTok per account; Facebook decides itself).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -66,22 +66,37 @@ test('YouTube: a 1-3 minute vertical video is a Short; a longer one gets the nor
   }
 });
 
-test('length: a video longer than the platform takes is refused before anything is sent (Facebook Reels 90 s)', async () => {
-  const fetch = fakeFetch([[/video_reels/, { video_id: 'fv1' }]]);
+test('length: Facebook gets a video of any length (it took a 1:46 Reel), Instagram and TikTok are checked before sending', async () => {
+  // a 1:38 episode (like 101-002-leverage) goes to Facebook: no "up to 1:30" refusal any more
+  const fetch = fakeFetch([
+    [/video_reels/, { video_id: 'fv1', success: true }],
+    [/fv1\?/, { status: { video_status: 'ready' } }],
+  ]);
   const fb = makeFacebook({ cfg, fetch, send: fakeSend({ success: true }), wait: async () => {} });
   const file = fileOf(3000);
-  const err = await fb.upload({ token: { page_id: 'p1', access_token: 'pt1' }, video: { ...video, duration: '120' }, file }).catch((e) => e);
-  assert.match(err.message, /Facebook Reels takes videos up to 1:30 only; this one is 2:00\. Nothing was sent\./);
-  assert.equal(err.definite, true, 'a clear "failed": Retry-safe, never "unconfirmed"');
-  assert.equal(fetch.calls.length, 0, 'Facebook was not even asked');
-  assert.equal(file.opened(), false);
-  // 90 seconds or less, or no length known: sent as before
-  assert.doesNotThrow(() => checkLength({ duration: '90' }, 90, 'Facebook Reels'));
-  assert.doesNotThrow(() => checkLength({ duration: '' }, 90, 'Facebook Reels'));
-  // Instagram Reels take up to 15 minutes: a 3-minute episode is fine, 16 minutes is not
+  const out = await fb.upload({ token: { page_id: 'p1', access_token: 'pt1' }, video: { ...video, duration: '98' }, file });
+  assert.equal(out.remoteId, 'fv1');
+  assert.equal(file.opened(), true, 'the bytes were sent');
+  // Facebook itself saying no while processing stays a clear "failed" (Retry-safe)
+  const no = fakeFetch([
+    [/video_reels/, { video_id: 'fv2', success: true }],
+    [/fv2\?/, { status: { video_status: 'error', processing_phase: { status: 'error', error: { message: 'Video is too long' } } } }],
+  ]);
+  const err = await makeFacebook({ cfg, fetch: no, send: fakeSend({ success: true }), wait: async () => {} }).upload({ token: { page_id: 'p1', access_token: 'pt1' }, video: { ...video, duration: '400' }, file: fileOf(10) }).catch((e) => e);
+  assert.match(err.message, /Facebook could not process the video: Video is too long/);
+  assert.equal(err.definite, true);
+  // the helper itself: at or under the limit, or no length known: sent as before
+  assert.doesNotThrow(() => checkLength({ duration: '900' }, 900, 'Instagram Reels'));
+  assert.doesNotThrow(() => checkLength({ duration: '' }, 900, 'Instagram Reels'));
+  // Instagram Reels take up to 15 minutes: a 3-minute episode is fine, 16 minutes is refused before anything is sent
   assert.doesNotThrow(() => checkLength({ duration: '180' }, 900, 'Instagram Reels'));
-  const ig = makeInstagram({ cfg, fetch: fakeFetch([]), send: fakeSend(), wait: async () => {} });
-  await assert.rejects(ig.upload({ token: { ig_user_id: 'i1', access_token: 'a' }, video: { ...video, duration: '960' }, file: fileOf(10) }), /Instagram Reels takes videos up to 15:00 only/);
+  const igFetch = fakeFetch([]);
+  const igFile = fileOf(10);
+  const igErr = await makeInstagram({ cfg, fetch: igFetch, send: fakeSend(), wait: async () => {} }).upload({ token: { ig_user_id: 'i1', access_token: 'a' }, video: { ...video, duration: '960' }, file: igFile }).catch((e) => e);
+  assert.match(igErr.message, /Instagram Reels takes videos up to 15:00 only; this one is 16:00\. Nothing was sent\./);
+  assert.equal(igErr.definite, true, 'a clear "failed": Retry-safe, never "unconfirmed"');
+  assert.equal(igFetch.calls.length, 0, 'Instagram was not even asked');
+  assert.equal(igFile.opened(), false);
 });
 
 test('length: TikTok follows the account\'s own limit (creator_info) in direct mode, 10 minutes at most', async () => {
@@ -272,25 +287,25 @@ test('review: the hourly re-check writes nothing (no whole-tab read) when no set
 });
 
 test('review: a video too long for a platform is the bot\'s own refusal: no "Facebook said", and the reason is shown as is', async () => {
-  const msg = (() => { try { checkLength({ duration: '125' }, 90, 'Facebook Reels'); } catch (e) { return e; } })();
+  const msg = (() => { try { checkLength({ duration: '965' }, 900, 'Instagram Reels'); } catch (e) { return e; } })();
   assert.equal(msg.tooLong, true);
-  const why = explain(msg, 'facebook');
-  assert.equal(why.plain, 'Facebook Reels takes videos up to 1:30 only; this one is 2:05. Nothing was sent. Make it shorter, or switch this platform off for the channel.');
+  const why = explain(msg, 'instagram');
+  assert.equal(why.plain, 'Instagram Reels takes videos up to 15:00 only; this one is 16:05. Nothing was sent. Make it shorter, or switch this platform off for the channel.');
   const w = await makeWorld();
-  await w.connect('Night Tales', ['facebook']);
-  w.platforms.facebook.upload = async ({ video }) => { checkLength({ ...video, duration: '125' }, 90, 'Facebook Reels'); };
+  await w.connect('Night Tales', ['instagram']);
+  w.platforms.instagram.upload = async ({ video }) => { checkLength({ ...video, duration: '965' }, 900, 'Instagram Reels'); };
   w.setNow(at('08:00'));
   await w.scheduler.tick();
   const door = await w.video('The door');
   await w.tap('Jai', await w.approveTap(door.id));
   w.setNow(at('13:00'));
   await w.scheduler.tick();
-  const row = (await w.library.uploads(door.id, { fresh: true })).find((u) => u.platform === 'facebook');
+  const row = (await w.library.uploads(door.id, { fresh: true })).find((u) => u.platform === 'instagram');
   assert.equal(row.status, 'failed', 'a clear failure (nothing was sent), never "unconfirmed"');
-  const line = (await w.log()).find((x) => x.action === 'upload' && /Could not post "The door" to Facebook/.test(x.detail));
+  const line = (await w.log()).find((x) => x.action === 'upload' && /Could not post "The door" to Instagram/.test(x.detail));
   assert.ok(line);
-  assert.match(line.detail, /takes videos up to 1:30 only/);
-  assert.doesNotMatch(line.detail, /Facebook said/);
+  assert.match(line.detail, /takes videos up to 15:00 only/);
+  assert.doesNotMatch(line.detail, /Instagram said/);
 });
 
 test('review: "Made for kids" switched while a run is under way: YouTube gets the setting as it is when sending, and the log says so', async () => {

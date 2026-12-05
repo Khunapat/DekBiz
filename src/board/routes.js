@@ -309,6 +309,7 @@ export function boardRouter({
       case 'public': r = await A.markPublic(id, String(b.platform || ''), by, 'web', { url: String(b.url || '').slice(0, 500) }); break;
       case 'dupok': r = await A.allowDuplicate(id, String(b.platform || ''), by, 'web'); break;
       case 'approvefile': r = await A.approveFile(id, by, 'web'); break;
+      case 'approvetext': r = await A.approveText(id, by, 'web'); break;
       case 'dismiss': r = await A.dismiss(id, by, 'web'); break;
       default: return res.status(400).json({ error: 'Unknown action' });
     }

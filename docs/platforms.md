@@ -28,7 +28,7 @@ need a second look in each developer console.
   TikTok > Settings > Security > Manage app permissions; Facebook > Settings > Business integrations,
   which also covers Instagram; menu names not checked (?)). Restoring the channel later needs a new sign-in for every account.
 - **Made for kids**: a channel with `for_kids` = yes tells YouTube `selfDeclaredMadeForKids: true` (YouTube then turns off comments, personalised ads and more on those videos). An official YouTube help page still says to use YouTube Studio for made-for-kids uploads, while the API reference lists the field as writable on insert (?): after the first upload of a kids channel, check in YouTube Studio that the video shows "Made for kids". The other three platforms have no such field.
-- **Length**: the bot refuses, before sending, a video longer than the platform takes (Facebook Reels 90 s, Instagram Reels 15 min, TikTok 10 min or the account's own limit). Episodes of 1–3 minutes fit YouTube, TikTok and Instagram, not Facebook Reels.
+- **Length**: the bot refuses, before sending, a video longer than the platform takes (Instagram Reels 15 min, TikTok 10 min or the account's own limit). Facebook is not checked before sending: Meta's docs say Page Reels are 3–90 s (error 1363128 when longer), but Facebook took a 1:46 Reel from the bot on 3 Dec 2026 (?), so Facebook's own answer decides; if it refuses while processing, the try is a clear "failed".
 
 ## Meta app setup for Facebook and Instagram
 

@@ -772,6 +772,8 @@ function videoSide() {
     actions = (newFile ? b('approvefile', 'Approve the new file', 'tick', 'primary') : '')
       + (unsure.length ? b('confirm', 'It is there', 'tick', newFile ? '' : 'primary') + b('again', 'Post again', 'refresh') : '')
       + (failed.length || (!unsure.length && v.status !== 'posted') ? b('retry', 'Try again', 'refresh', unsure.length ? '' : 'primary') : '')
+      // its post text in Drive changed after the OK: the person can make that text the approved one (then Try again)
+      + (can && ['partial', 'failed'].includes(v.status) ? b('approvetext', 'Use new post text', 'tick') : '')
       // went out only in practice mode, and practice mode is off now: it can be sent for real
       + (v.status === 'posted' && !failed.length && !unsure.length && !c?.practice && (D.uploads || []).some((u) => u.status === 'posted' && u.privacy === 'practice') ? b('retry', 'Send for real', 'refresh') : '')
       + ((S?.attention || []).some((a) => a.videoId === v.id && (v.status !== 'posted' || a.kind === 'draft')) ? b('dismiss', 'Stop reminding', 'x') : '');
