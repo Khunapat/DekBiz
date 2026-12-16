@@ -115,10 +115,11 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   push otherwise. For a week in Dec 2026 the 08:00 card was refused (whole Thai captions plus
   five draft reminders, about 73 KB), so nothing was approved or uploaded. Cards carry only a
   piece of the post text (`CARD_TEXT`, `clip` by whole characters); `carousel()` keeps only the
-  bubbles that fit by `lineSize` (every non-ASCII character counted as 6 bytes), and the morning
-  card says how many videos are only on the web. If LINE still refuses the review or report card,
-  a short text goes instead (`reviewText` / `reportText`, same one push) and the log row has
-  LINE's own words (`lineSaid`). Tests: `test/cardsize.test.js`; `samples.mjs` has a Thai-sized card.
+  bubbles that fit by `lineSize` (every non-ASCII character counted as 6 bytes); the morning card
+  and the upload report put what needs a person first and say how many videos are only on the web.
+  If LINE still REFUSES (4xx) the review or report card, a short text goes instead (`reviewText` /
+  `reportText`, same one push); never after no answer or a 5xx (the card may have arrived). The one
+  log row is written after the text's outcome and has LINE's own words (`lineSaid`). Tests: `test/cardsize.test.js`; `samples.mjs` has a Thai-sized card.
 - **Never touch Jai's other bots** (`norse-bot`, `delta-edu-bot`) or other Google Cloud
   projects: own folder `~/dekbiz`, own `.env`, own Cloud Run service `dekbiz-bot`, service
   account, LINE channel, Sheet.

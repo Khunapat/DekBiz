@@ -54,6 +54,7 @@ const colorOf = (c) => normalizeColor(c) || C.noColor;
 export function clip(text, max) {
   const s = String(text ?? '');
   if (s.length <= max) return s;
+  if (max < 1) return '';
   let out = '';
   for (const ch of s) { if (out.length + ch.length > max - 1) break; out += ch; }
   return `${out.trimEnd()}…`;
@@ -433,7 +434,8 @@ export function reviewText(waiting = [], { skipped = 0 } = {}) {
     ...lines,
     waiting.length > lines.length ? `…and ${waiting.length - lines.length} more` : '',
     skipped ? `${plural(skipped, 'video')} from yesterday went back to the queue (no answer).` : '',
-    `The card could not be shown in LINE. Approve on the web${url ? `: ${url}` : ''} or type ${BRAND.cmd('today')}.`,
+    // only the web: "today" in LINE would build the same card LINE just refused
+    `The card could not be shown in LINE. Approve on the web${url ? `: ${url}` : ''}.`,
   ].filter(Boolean).join('\n'));
 }
 
@@ -481,7 +483,8 @@ export function swapMessage(cur, options, { color = '', logo = '' } = {}) {
  * plain sentence saying why, then the platform's own words.
  */
 export function reportMessage(reports) {
-  const bubbles = reports.map(({ video: v, channel, results }) => {
+  // `more`: videos left off because the card would be too big for LINE (said on the first one)
+  const bubbleOf = ({ video: v, channel, results }, more = 0) => {
     const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
     const rows = results.flatMap((r) => {
       const key = platformState(r) || 'checking';
@@ -500,18 +503,32 @@ export function reportMessage(reports) {
           ? `${aud === 'limited' ? 'Only friends or followers can see it' : 'Only the account can see it'}, it is not public yet. Make it public in ${r.platform === 'youtube' ? 'YouTube Studio' : `the ${PLATFORM_NAME[r.platform]} app`}, then tap "It's public now".`
           : `It is in the ${PLATFORM_NAME[r.platform]} app as a draft, not public yet. Publish it there, then tap "It's public now".`, { size: 'xs', color: C.ink }) : null,
         why ? t(why, { size: 'xs', color: C.ink }) : null,
-        raw && raw !== why ? t(r.status === 'posted' ? raw : `${PLATFORM_NAME[r.platform]} said: ${raw}`, { size: 'xxs', color: C.muted, maxLines: 4 }) : null,
+        raw && raw !== why ? t(clip(r.status === 'posted' ? raw : `${PLATFORM_NAME[r.platform]} said: ${raw}`, CARD_TEXT.note), { size: 'xxs', color: C.muted, maxLines: 4 }) : null,
       ];
     });
     const links = results.filter((r) => r.url && !isDraft(r)).slice(0, 4).map((r) => link(`Open ${PLATFORM_NAME[r.platform]}`, r.url));
     const acts = afterButtons(v, results);
     return bubble({
       header: band(v.channel, channel?.color, bandWord(st.key, st), channel?.logo ? logoPath(channel) : ''),
-      body: [tags([tag(st.label, st.tone)]), t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }), ...rows],
+      body: [
+        tags([tag(st.label, st.tone)]), t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }), ...rows,
+        more ? t(`${plural(more, 'more video')} from this run ${more === 1 ? 'is' : 'are'} only on the web (too many for one LINE card).`, { size: 'xxs', color: C.warn, weight: 'bold', margin: 'md' }) : null,
+      ],
       footer: buttonRows([...acts, ...links].slice(0, 6), acts.length ? afterKinds(results) : links.map(() => 'secondary')),
       web: `/video/${v.id}`,
     });
-  });
+  };
+  // what needs a person (failed, to check, drafts) first, published last: if the card cannot
+  // hold every video, the ones left off are the published ones, and the first card counts them
+  const keyOf = ({ video: v, channel, results }) => videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} }).key;
+  const order = reports.map((r, i) => ({ r, i, rank: keyOf(r) === 'published' ? 1 : 0 })).sort((a, b) => a.rank - b.rank || a.i - b.i).map((x) => x.r);
+  let shown = order.length;
+  for (;;) {
+    const n = fitting(order.slice(0, shown).map((r, i) => bubbleOf(r, i ? 0 : order.length - shown)));
+    if (n >= shown) break;
+    shown = n;
+  }
+  const bubbles = order.slice(0, shown).map((r, i) => bubbleOf(r, i ? 0 : order.length - shown));
   const keys = reports.map(({ video: v, channel, results }) => videoState(v, results, { platforms: channel?.platformList || [] }).key);
   const n = (k) => keys.filter((x) => x === k).length;
   const alt = `📤 Upload report: ${[n('published') ? `${n('published')} published` : '', n('draft') ? `${n('draft')} draft${n('draft') === 1 ? '' : 's'} to finish` : '', n('checking') ? `${n('checking')} to check` : '', n('failed') ? `${n('failed')} failed` : ''].filter(Boolean).join(', ') || `${reports.length} done`}`;

@@ -198,8 +198,15 @@ export class Scheduler {
         // a short text with the videos goes instead, so the team still hears about them and
         // can approve on the web. Without it one bad card stopped every upload (Dec 2026).
         if (!refused(err)) throw err;
-        await this.activity.error('push_failed', `LINE did not accept the review card (${this.activity.clean(lineSaid(err), 300)}). A short text message with the videos to approve is sent instead; they can be approved on the web.`, { chat: 'schedule' });
-        sent = await this.line.push(group, F.reviewText(waiting, { skipped }), { kind: 'review' });
+        const why = this.activity.clean(lineSaid(err), 300);
+        try {
+          sent = await this.line.push(group, F.reviewText(waiting, { skipped }), { kind: 'review' });
+        } catch (e) {
+          // not even the text (the bot left the group, a token problem...): one row says both
+          await this.activity.error('push_failed', `LINE did not accept the review card (${why}), nor the short text sent in its place (${this.activity.clean(lineSaid(e), 300)}). The ${waiting.length} video${waiting.length === 1 ? "" : "s"} to approve can still be approved on the web.`, { chat: 'schedule' });
+          return { planned: today.length, waiting: waiting.length, sent: false, summary: false, error: String(e?.message || e) };
+        }
+        await this.activity.error('push_failed', `LINE did not accept the review card (${why}).${sent ? ' A short text message with the videos to approve was sent instead; they can be approved on the web.' : ''}`, { chat: 'schedule' });
         plain = true;
       }
     }
@@ -259,10 +266,20 @@ export class Scheduler {
       // The uploads are done whatever happens to this card: a LINE problem here is logged, not thrown.
       const results = reports.map((r) => `"${r.video.title || r.video.episode}" ${r.video.status}`).join(', ');
       sent = await this.line.push(group, F.reportMessage(reports), { kind: 'report', essential: failed }).catch(async (err) => {
-        await Promise.resolve(this.activity.error('push_failed', `The upload report card could not be sent to LINE (${this.activity.clean(lineSaid(err), 300)}). The uploads themselves are done: ${results}. ${refused(err) ? 'A short text report is sent instead.' : 'See the web app for details.'}`, { chat: 'schedule' })).catch(() => {});
+        const why = this.activity.clean(lineSaid(err), 300);
+        const row = (text) => Promise.resolve(this.activity.error('push_failed', text, { chat: 'schedule' })).catch(() => {});
+        if (!refused(err)) {
+          await row(`The upload report card could not be sent to LINE (${why}). The uploads themselves are done: ${results}. See the web app for details.`);
+          return null;
+        }
         // LINE turned the card itself down (not delivered, costs nothing): the same news as a short text
-        if (!refused(err)) return null;
-        return this.line.push(group, F.reportText(reports), { kind: 'report', essential: failed }).catch(() => null);
+        let ok;
+        try { ok = await this.line.push(group, F.reportText(reports), { kind: 'report', essential: failed }); } catch (e) {
+          await row(`LINE did not accept the upload report card (${why}), nor the short text sent in its place (${this.activity.clean(lineSaid(e), 300)}). The uploads themselves are done: ${results}. See the web app for details.`);
+          return null;
+        }
+        await row(`LINE did not accept the upload report card (${why}). The uploads themselves are done: ${results}.${ok ? ' A short text report was sent instead.' : ''}`);
+        return ok;
       });
       if (sent === false) await this.activity.warn('push_skipped', `The upload report card was NOT sent to LINE (the month's message allowance is used up). Results: ${results}.`, { chat: 'schedule' });
       sent = !!sent;
