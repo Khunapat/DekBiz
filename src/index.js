@@ -1,54 +1,77 @@
 import { loadConfig } from './config.js';
 import { Db, GoogleSheetsBackend, MemoryBackend } from './sheets.js';
-import { Team } from './team.js';
 import { Line } from './line.js';
 import { Ai } from './ai/index.js';
 import { Bot } from './bot.js';
 import { Scheduler } from './scheduler.js';
-import { makeApp } from './app.js';
-import { BoardStore } from './board/store.js';
+import { makeApp, selfRunner } from './app.js';
+import { Members } from './members.js';
+import { Library } from './library.js';
+import { GoogleDrive } from './drive.js';
+import { SecretManagerTokens, MemoryTokens } from './tokens.js';
+import { makePlatforms } from './platforms/index.js';
+import { Publisher } from './publisher.js';
+import { Links } from './links.js';
+import { webRoutes } from './routes.js';
 import { BoardAuth } from './board/auth.js';
-import { boardRouter } from './board/routes.js';
-import { buildKnowledge } from './knowledge.js';
-import { Research } from './research.js';
+import { boardRouter, makeShell } from './board/routes.js';
+import { assetBase } from './flex.js';
+import { makeBrand } from './brand.js';
+import { Activity } from './activity.js';
+import { Actions } from './actions.js';
+import { Care } from './health.js';
+import { greet, keepReady } from './startup.js';
+import { Views } from './views.js';
 
 const cfg = loadConfig();
+const brand = makeBrand(cfg);
 const backend = cfg.sheetId ? new GoogleSheetsBackend(cfg.sheetId) : new MemoryBackend();
 if (!cfg.sheetId) console.warn('SHEET_ID not set: using an in-memory sheet (data is lost on restart)');
 const db = new Db(backend);
-const team = new Team(db, { timeZone: cfg.timeZone });
+// Values that must never appear in the log or in Cloud Logging.
+const secrets = [
+  cfg.line.channelSecret, cfg.line.channelAccessToken, cfg.groupCode, cfg.cronSecret, cfg.board.sessionSecret,
+  cfg.ai.geminiKey, cfg.ai.anthropicKey, cfg.platforms.youtube.clientSecret, cfg.platforms.tiktok.clientSecret, cfg.platforms.facebook.appSecret,
+];
+const activity = new Activity({ db, secrets, revision: cfg.revision });
 const line = new Line({ token: cfg.line.channelAccessToken, db, monthlyLimit: cfg.pushMonthlyLimit, timeZone: cfg.timeZone });
 const ai = new Ai({ cfg, db });
-const store = new BoardStore({ db, team });
-// What Norse knows for questions: knowledge/norse.md + the web board's notes (cached a minute).
-let known = { at: 0, text: '' };
-async function knowledge() {
-  if (Date.now() - known.at < 60_000) return known.text;
-  const { docs } = await store.snapshot();
-  known = { at: Date.now(), text: buildKnowledge(docs) };
-  return known.text;
-}
-const bot = new Bot({ cfg, db, team, line, ai, knowledge, store });
-const research = new Research({ store });
-const scheduler = new Scheduler({ cfg, db, team, line, bot, research });
+const drive = cfg.driveFolderId ? new GoogleDrive() : null;
+const tokens = cfg.tokenSecret && cfg.gcpProject ? new SecretManagerTokens({ project: cfg.gcpProject, secret: cfg.tokenSecret }) : new MemoryTokens();
+if (!cfg.tokenSecret) console.warn('TOKEN_SECRET not set: platform tokens are kept in memory only');
+const members = new Members({ db, line });
+const library = new Library({ db, drive, cfg });
+const platforms = makePlatforms({ cfg, drive });
+const base = () => cfg.publicUrl || assetBase();
+const links = new Links({ secret: cfg.board.sessionSecret || cfg.cronSecret, base });
+const care = new Care({ cfg, db, library, tokens, platforms, activity });
+const publisher = new Publisher({ cfg, library, drive, tokens, platforms, links, activity, care });
 
-let ready = null;
-function init() {
-  ready ||= (async () => {
-    await db.init();
-    const n = await team.seedMembers(cfg.teamSeed);
-    if (n) console.log(`seeded ${n} members`);
-  })().catch((err) => { ready = null; throw err; });
-  return ready;
-}
+let scheduler = null;
+const runNow = selfRunner({ cfg, base, runLocal: (ids, by, opts) => scheduler.publishAndReport(ids, by, opts) });
+const actions = new Actions({ cfg, db, library, tokens, activity, runNow, brand });
+const bot = new Bot({ cfg, db, line, ai, members, library, links, runNow, drive, brand, activity, actions, tokens, care });
+// views of what was published: read once an hour, quietly (never marks a sign-in broken)
+const views = new Views({ db, library, tokens, platforms, cfg });
+scheduler = new Scheduler({ cfg, db, line, bot, library, publisher, members, activity, care, views });
 
-const auth = new BoardAuth({ secret: cfg.board.sessionSecret, channelId: cfg.board.loginChannelId, team });
-const board = boardRouter({
-  store, auth, init, liffId: cfg.board.liffId,
-  onChange: async (change) => {
-    await bot.boardChanged(change);
-    if (change.path === 'research/config') await research.sync(); // Form link saved: fill the Research page now
-  },
+// Part of the Sheet could not be prepared: tried again every 10 minutes in the background.
+const init = keepReady(async ({ again }) => {
+  const problems = await db.init();
+  await greet({ db, library, activity, cfg, brand, aiLabel: ai.label, problems, again });
+  return problems;
 });
-const app = makeApp({ cfg, init, bot, scheduler, aiLabel: () => ai.label, board });
-app.listen(cfg.port, () => console.log(`${cfg.botName} listening on ${cfg.port} (${ai.label})`));
+
+const shell = makeShell({ brand, liffId: cfg.board.liffId });
+const web = webRoutes({ cfg, init, library, drive, tokens, platforms, links, bot, base, brand, shell, actions, activity });
+const auth = new BoardAuth({ secret: cfg.board.sessionSecret, channelId: cfg.board.loginChannelId, members });
+const board = boardRouter({
+  auth, init, library, liffId: cfg.board.liffId, brand, cfg, actions, activity, care, links, line, ai, members, shell,
+  // what was done on the web is told to the group on the next free reply (no push)
+  onNotice: (text) => bot.queueNotice(text),
+});
+const app = makeApp({ cfg, init, bot, scheduler, aiLabel: () => ai.label, web, board, activity });
+// A stray error must never stop the bot: an upload may be running in this copy. It is
+// written to Cloud Logging (cleaned of secrets) and the bot carries on.
+process.on('unhandledRejection', (err) => console.error('unhandled error (the bot carries on)', activity.clean(err?.stack || err?.message || err, 600)));
+app.listen(cfg.port, () => console.log(`${brand.name} listening on ${cfg.port} (${ai.label})`));

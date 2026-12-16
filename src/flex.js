@@ -1,636 +1,759 @@
-// LINE Flex cards in the style of the NORSE Project Overview dashboard (dark theme):
-// dark panels, mint gradient hero tiles, KPI tiles with bars, stacked status bars,
-// pill tags and pill buttons, workstream colours, overlapping initials avatars, and
-// animated banners (APNG, brand/banner-*.png) for the big moments.
-// Every button is a postback, a date picker or a typed command: tapping never costs an AI call.
+// LINE Flex cards. Same look as the web app: cream and white, dark ink text,
+// pill buttons. The system itself has no colour; colour belongs to channels:
+// every card about a channel starts with a band in that channel's colour with
+// the channel's logo (or its first letter) and name on it, so one look says which
+// channel a message is about.
 //
-// LINE renders these with the phone's own font; no shadows or CSS animation. Motion
-// comes only from the animated banner images, which need a public https base URL
-// (setAssetBase, set from the first request the server gets). Without it, cards
-// simply have no banner.
+// Every status is said in the shared words of src/states.js ("Draft delivered ·
+// finish in TikTok", "Published", "Needs checking", ...). A draft never gets a ✓.
+// Platforms are shown with their own mark next to the name (PNG files the bot
+// serves itself, see src/logos.js); the state is a separate word, never a recoloured mark.
+//
+// Every button is a postback, a date-time picker, a link or a typed command:
+// tapping never costs an AI call, and replies to taps never cost a push.
+// Each card ends with the system's name and an "Open on the web" link to the
+// matching page.
 
-import { formatDay, relDays, diffDays } from './dates.js';
-import { ownersOf, STATUS_TH } from './team.js';
+import { formatDay } from './dates.js';
+import { PLATFORMS, PLATFORM_NAME, WORDS, videoState, postSlot, isDraft, platformState, platformLabel, viewSig, audienceOf } from './states.js';
+import { makeBrand } from './brand.js';
+import { textOn, normalizeColor } from './colors.js';
+import { explain } from './health.js';
+import { logoPath, platformMark, initialOf } from './logos.js';
 
-// Dashboard tokens (data-ui="dark").
 export const C = {
-  bg: '#0C1112', panel: '#141B1D', panel2: '#1A2326', panel3: '#212C2F', ink: '#E7EFED', muted: '#8C9A98', faint: '#5B6A68', line: '#232E31',
-  accent: '#8FD9C6', accent2: '#5FBFA9', accentSoft: '#1C3631', onAccent: '#0C1715',
-  heroA: '#9FE3D1', heroMid: '#7FD3BE', heroB: '#5FBFA9',
-  todo: '#5B6A68', doing: '#8FD9C6', blocked: '#F07560', done: '#78D18F', warn: '#E8B14A',
-  blockedSoft: '#3A201B', warnSoft: '#382D15', doneSoft: '#1A3322',
-  track: '#0C171526', // dark see-through track on the mint hero
-  streams: ['#8FD9C6', '#AC97EE', '#EFA064', '#78D18F', '#EA86B8', '#8EAEE6'],
+  bg: '#FDFCF4', panel: '#FFFFFF', panel2: '#F4F5EE', ink: '#1F2430', muted: '#5F6B5B', faint: '#8E9A8B', line: '#DFE4D8',
+  onInk: '#FDFCF4',
+  bad: '#C8462F', badSoft: '#FBE7E2', ok: '#2F8F3A', okSoft: '#E2F3E0', warn: '#9A6614', warnSoft: '#FBF1DC',
+  noColor: '#55606E', // a channel whose colour is not known yet
 };
 
-export function streamColor(name) {
-  let h = 0;
-  for (const ch of String(name || 'General')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
-  return C.streams[h % C.streams.length];
-}
-
-// ---- animated banners (brand/banner-*.png) -------------------------------
+// ---- set once at start-up ----------------------------------------------
+// The public https base of this service (preview images and marks LINE downloads).
 let ASSET_BASE = '';
-let ASSET_V = '1';
-/** e.g. setAssetBase('https://norse-bot-xxx.run.app', 'a1b2c3') */
-export function setAssetBase(base, version = ASSET_V) { ASSET_BASE = String(base || '').replace(/\/$/, ''); ASSET_V = version; }
+export function setAssetBase(base) { ASSET_BASE = String(base || '').replace(/\/$/, ''); }
 export const assetBase = () => ASSET_BASE;
-export const BANNERS = ['morning', 'done', 'weekly', 'welcome'];
-/** Full-width animated image for a bubble's hero block, or undefined when no public base is known. */
-export function banner(name) {
-  if (!ASSET_BASE || !BANNERS.includes(name)) return undefined;
-  return { type: 'image', url: `${ASSET_BASE}/brand/banner-${name}.png?v=${ASSET_V}`, size: 'full', aspectRatio: '8:3', aspectMode: 'cover', animated: true };
+const asset = (path) => (path && /^https:\/\//.test(ASSET_BASE) ? `${ASSET_BASE}${path}` : '');
+
+let BRAND = makeBrand({});
+let WEB = () => '';
+/** `brand`: from src/brand.js. `web(path)`: the web app's address for a page ('' = overview), or ''. */
+export function configure({ brand, web } = {}) {
+  if (brand) BRAND = brand;
+  if (web) WEB = web;
 }
+export const brandOf = () => BRAND;
+const webUrl = (path = '') => { try { return WEB(path) || ''; } catch { return ''; } };
+const colorOf = (c) => normalizeColor(c) || C.noColor;
 
 // ---- primitives --------------------------------------------------------
-export const textMsg = (text, quickReply) => ({ type: 'text', text: String(text).slice(0, 4900), ...(quickReply ? { quickReply } : {}) });
-export const flex = (altText, contents, quickReply) => ({ type: 'flex', altText: String(altText).slice(0, 380), contents, ...(quickReply ? { quickReply } : {}) });
-const t = (text, o = {}) => ({ type: 'text', text: String(text || ' '), wrap: true, size: 'sm', color: C.ink, ...o });
+/**
+ * At most `max` UTF-16 units (what LINE's limits count), cut by whole characters (never
+ * half an emoji: a lone half makes LINE refuse the whole message), with "…" when cut.
+ */
+export function clip(text, max) {
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  if (max < 1) return '';
+  let out = '';
+  for (const ch of s) { if (out.length + ch.length > max - 1) break; out += ch; }
+  return `${out.trimEnd()}…`;
+}
+/**
+ * The size LINE may count for a card: its JSON with every non-ASCII character written as
+ * \uXXXX (6 bytes each). That is never less than what is sent (Thai is 3 bytes in UTF-8),
+ * so a card that fits by this count fits however LINE counts it.
+ */
+export function lineSize(obj) {
+  const js = JSON.stringify(obj) || '';
+  let n = js.length;
+  for (let i = 0; i < js.length; i++) if (js.charCodeAt(i) > 127) n += 5;
+  return n;
+}
+/** LINE refuses a carousel over 50 KB and a bubble over 30 KB: the bot stays below these. */
+export const CAROUSEL_MAX = 48_000;
+export const BUBBLE_MAX = 28_000;
+export const textMsg = (text, quickReply) => ({ type: 'text', text: clip(text, 4900), ...(quickReply ? { quickReply } : {}) });
+export const flex = (altText, contents, quickReply) => ({ type: 'flex', altText: clip(altText, 380), contents, ...(quickReply ? { quickReply } : {}) });
+const t = (text, o = {}) => ({ type: 'text', text: clip(text || ' ', 2000), wrap: true, size: 'sm', color: C.ink, ...o });
 const box = (layout, contents, o = {}) => ({ type: 'box', layout, contents: contents.filter(Boolean), ...o });
-const sep = (margin = 'md') => ({ type: 'separator', color: C.line, margin });
 const filler = () => ({ type: 'filler' });
-const dot = (color, size = '8px') => box('vertical', [filler()], { width: size, height: size, cornerRadius: 'xxl', backgroundColor: color, flex: 0 });
+const dot = (color, size = '10px') => box('vertical', [filler()], { width: size, height: size, cornerRadius: 'xxl', backgroundColor: color, flex: 0 });
+const sep = (margin = 'md') => ({ type: 'separator', color: C.line, margin });
 
-export const postback = (label, data, displayText) => ({ type: 'postback', label: label.slice(0, 20), data, ...(displayText ? { displayText } : {}) });
-export const datePicker = (label, data, { initial, min } = {}) => ({
-  type: 'datetimepicker', label: label.slice(0, 20), data, mode: 'date',
+export const data = (a, fields = {}) => new URLSearchParams({ a, ...fields }).toString();
+export const postback = (label, d, displayText) => ({ type: 'postback', label: clip(label, 20), data: d, ...(displayText ? { displayText: clip(displayText, 300) } : {}) });
+export const timePicker = (label, d, { initial, min } = {}) => ({
+  type: 'datetimepicker', label: clip(label, 20), data: d, mode: 'datetime',
   ...(initial ? { initial } : {}), ...(min ? { min } : {}),
 });
-/** Tap = the user "types" this text (free, no AI). In a group it needs @Norse in front. */
-export const say = (label, text) => ({ type: 'message', label: label.slice(0, 20), text });
+export const say = (label, text) => ({ type: 'message', label: clip(label, 20), text: clip(text, 300) });
+export const link = (label, uri) => ({ type: 'uri', label: clip(label, 20), uri });
+export function quickReply(actions) { return { items: actions.slice(0, 13).map((action) => ({ type: 'action', action })) }; }
 
-export function quickReply(actions) {
-  return { items: actions.slice(0, 13).map((action) => ({ type: 'action', action })) };
-}
-
-/** Pill button like the dashboard's .btn / .btn.primary. */
-function pill(action, kind = 'secondary', o = {}) {
-  const styles = {
-    primary: { bg: null, color: C.onAccent, border: C.heroA },
+/** Pill button. primary = dark ink, secondary = soft grey, danger = red outline. */
+function pill(action, kind = 'secondary') {
+  const s = {
+    primary: { bg: C.ink, color: C.onInk, border: C.ink },
     secondary: { bg: C.panel2, color: C.ink, border: C.line },
-    danger: { bg: C.panel, color: C.blocked, border: C.blocked },
-    ghost: { bg: C.panel, color: C.muted, border: C.panel },
+    danger: { bg: C.panel, color: C.bad, border: C.bad },
   }[kind];
-  return box('vertical', [t(action.label, { align: 'center', size: 'sm', weight: 'bold', color: styles.color, wrap: false })], {
-    action, borderColor: styles.border, borderWidth: 'normal', cornerRadius: 'xxl',
-    ...(styles.bg ? { backgroundColor: styles.bg } : { background: { type: 'linearGradient', angle: '90deg', startColor: C.heroA, endColor: C.heroB } }),
-    paddingTop: '10px', paddingBottom: '10px', paddingStart: '12px', paddingEnd: '12px', flex: 1, ...o,
+  return box('vertical', [t(action.label, { align: 'center', weight: 'bold', color: s.color, wrap: false })], {
+    action, backgroundColor: s.bg, borderColor: s.border, borderWidth: 'normal', cornerRadius: 'xxl', flex: 1,
+    paddingTop: '10px', paddingBottom: '10px', paddingStart: '10px', paddingEnd: '10px',
   });
 }
-const pillRow = (...items) => box('horizontal', items, { spacing: 'sm' });
-/** Buttons from actions: the first is the mint one, two per row. */
-function buttonRows(actions, firstKind = 'primary') {
+/**
+ * Buttons two per row; a button with a long label gets a row of its own so it is never
+ * cut off. `kinds` gives each one's style (default: first dark, rest grey).
+ */
+function buttonRows(actions, kinds = []) {
   const rows = [];
-  for (let i = 0; i < actions.length; i += 2) {
-    rows.push(pillRow(...actions.slice(i, i + 2).map((a, j) => pill(a, i + j === 0 ? firstKind : 'secondary'))));
+  const styled = actions.map((a, i) => pill(a, kinds[i] || (i === 0 ? 'primary' : 'secondary')));
+  const long = (i) => String(actions[i]?.label || '').length > 10;
+  for (let i = 0; i < actions.length;) {
+    const two = i + 1 < actions.length && !long(i) && !long(i + 1);
+    rows.push(box('horizontal', styled.slice(i, i + (two ? 2 : 1)), { spacing: 'sm' }));
+    i += two ? 2 : 1;
   }
   return rows;
 }
-
-/** Status / priority tag like .tag.* */
-function tag(text, kind) {
-  const s = {
-    todo: [C.panel2, C.muted, C.line], doing: [C.accentSoft, C.doing], blocked: [C.blockedSoft, C.blocked],
-    done: [C.doneSoft, C.done], overdue: [C.warnSoft, C.warn], high: [C.blockedSoft, C.blocked],
-    med: [C.warnSoft, C.warn], low: [C.panel2, C.muted, C.line], accent: [C.accentSoft, C.accent],
+/** The short word on a channel band (the full state is on the card itself). */
+const BAND_WORD = { waiting: 'To approve', checking: 'Check', missing: 'Gone', queued: 'In queue' };
+const bandWord = (key, st) => st?.short || BAND_WORD[key] || WORDS[key]?.label || '';
+/** Small status tag (a word on a soft background). */
+function tag(text, kind = 'plain') {
+  const [bg, color, border] = {
+    ok: [C.okSoft, C.ok], bad: [C.badSoft, C.bad], warn: [C.warnSoft, C.warn], plain: [C.panel2, C.muted, C.line], ink: [C.panel2, C.ink, C.line],
   }[kind] || [C.panel2, C.muted, C.line];
-  return box('vertical', [t(text, { size: 'xxs', weight: 'bold', color: s[1], wrap: false })], {
-    backgroundColor: s[0], cornerRadius: 'xxl', paddingStart: '9px', paddingEnd: '9px', paddingTop: '3px', paddingBottom: '3px',
-    flex: 0, ...(s[2] ? { borderColor: s[2], borderWidth: 'light' } : {}),
+  return box('vertical', [t(text, { size: 'xxs', weight: 'bold', color, wrap: false })], {
+    backgroundColor: bg, cornerRadius: 'xxl', paddingStart: '9px', paddingEnd: '9px', paddingTop: '3px', paddingBottom: '3px', flex: 0,
+    ...(border ? { borderColor: border, borderWidth: 'light' } : {}),
   });
 }
-function streamTag(name) {
-  const c = streamColor(name);
-  return box('horizontal', [dot(c, '6px'), t(name || 'General', { size: 'xxs', weight: 'bold', color: c, wrap: false, margin: 'sm', flex: 0 })], {
-    backgroundColor: C.panel, borderColor: C.line, borderWidth: 'light', cornerRadius: 'xxl', alignItems: 'center',
-    paddingStart: '9px', paddingEnd: '10px', paddingTop: '3px', paddingBottom: '3px', flex: 0,
-  });
-}
-const tags = (...items) => box('horizontal', items.filter(Boolean), { spacing: 'xs' });
+const tags = (items, o = {}) => box('horizontal', items.filter(Boolean), { spacing: 'xs', ...o });
+const TONE_COLOR = { ok: C.ok, bad: C.bad, warn: C.warn, ink: C.ink, plain: C.muted };
+/** The state word, with ✓ only when it is really published. */
+const stateWord = (key, label) => (key === 'published' ? `${label} ✓` : label);
 
-/** Round avatar with initials like .avatar */
-function avatar(name, size = 28) {
-  const initials = String(name || '?').trim().slice(0, 2).toUpperCase();
-  return box('vertical', [t(initials, { size: size < 26 ? 'xxs' : 'xs', weight: 'bold', align: 'center', color: C.onAccent, wrap: false })], {
-    width: `${size}px`, height: `${size}px`, cornerRadius: 'xxl', backgroundColor: streamColor('@' + name), justifyContent: 'center', flex: 0,
+/** A platform's own mark (brand colours, never recoloured), or nothing when the bot has no public address. */
+function mark(p, size = '16px') {
+  const url = asset(platformMark(p, { png: true }));
+  return url ? { type: 'image', url, size, aspectMode: 'fit', aspectRatio: '1:1', flex: 0, gravity: 'center' } : null;
+}
+/** "▶ YouTube" with the mark: the platform's name always stays next to it. */
+const platformName = (p, o = {}) => box('horizontal', [mark(p), t(PLATFORM_NAME[p] || p, { size: 'sm', weight: 'bold', flex: 0, gravity: 'center', wrap: false, ...o })], { spacing: 'sm', flex: 0, alignItems: 'center' });
+
+/** The channel's logo in a small round frame, or its first letter on its colour. */
+function channelBadge(name, color, logo, size = '30px') {
+  const bg = colorOf(color);
+  const url = asset(logo);
+  if (url) {
+    return box('vertical', [{ type: 'image', url, size: 'full', aspectMode: 'fit', aspectRatio: '1:1' }], {
+      width: size, height: size, cornerRadius: 'xxl', backgroundColor: '#FFFFFF', flex: 0, justifyContent: 'center',
+    });
+  }
+  return box('vertical', [t(initialOf(name), { size: 'sm', weight: 'bold', color: textOn(bg), align: 'center', gravity: 'center', wrap: false })], {
+    width: size, height: size, cornerRadius: 'xxl', backgroundColor: bg, borderColor: textOn(bg), borderWidth: 'light', flex: 0, justifyContent: 'center',
   });
 }
-/** Overlapping avatars (like the dashboard's avatar stack), each with a ring in the panel colour. */
-function avatarStack(names, size = 24, ring = C.panel2) {
-  const list = names.slice(0, 4);
-  if (!list.length) return null;
-  const step = Math.round(size * 0.62);
-  return box('vertical', list.map((n, i) => ({
-    ...avatar(n, size), position: 'absolute', offsetTop: '0px', offsetStart: `${i * step}px`, borderColor: ring, borderWidth: 'medium',
-  })), { width: `${size + step * (list.length - 1)}px`, height: `${size}px`, flex: 0 });
-}
 
-/** Thin progress bar (rounded track + fill). pct 0-100. */
-function bar(pct, color, { track = C.panel3, height = '6px', margin } = {}) {
-  const p = Math.max(0, Math.min(100, Math.round(pct)));
+/** The channel band: the channel's colour, its logo, its name, and a short word on the right. */
+function band(channel, color, right = '', logo = '') {
+  const bg = colorOf(color);
+  const fg = textOn(bg);
   return box('horizontal', [
-    p > 0 ? box('vertical', [filler()], { width: `${p}%`, height, backgroundColor: color, cornerRadius: 'xxl', flex: 0 }) : filler(),
-  ], { backgroundColor: track, height, cornerRadius: 'xxl', ...(margin ? { margin } : {}) });
+    channelBadge(channel, color, logo),
+    t(channel || 'Channel', { weight: 'bold', size: 'md', color: fg, flex: 1, wrap: false, gravity: 'center' }),
+    right ? t(right, { size: 'xs', color: fg, flex: 0, align: 'end', gravity: 'center', wrap: false }) : null,
+  ], { backgroundColor: bg, paddingTop: '10px', paddingBottom: '10px', paddingStart: '14px', paddingEnd: '16px', spacing: 'md', alignItems: 'center' });
 }
-/** Stacked status bar: [{ value, color }] side by side, like the dashboard's progress strip. */
-function stackBar(parts, { track = C.panel3, height = '10px', margin } = {}) {
-  const total = parts.reduce((n, p) => n + p.value, 0);
-  if (!total) return bar(0, C.accent, { track, height, margin });
-  const shown = parts.filter((p) => p.value > 0);
-  let used = 0;
-  return box('horizontal', shown.map((p, i) => {
-    const w = i === shown.length - 1 ? 100 - used : Math.max(4, Math.round((p.value / total) * 100));
-    used += w;
-    return box('vertical', [filler()], { width: `${w}%`, height, backgroundColor: p.color, flex: 0 });
-  }), { backgroundColor: track, height, cornerRadius: 'xxl', spacing: 'none', ...(margin ? { margin } : {}) });
-}
-
-/** Gradient hero header like .kpi.hero: kicker, title, optional big value, sub and a bar on a dark track. */
-function hero({ kicker, title, big, sub, barPct, stack }) {
+/** Header of a card that is about the whole system, not one channel: cream, dark ink. */
+function plainHeader({ kicker, title, sub, tone = '' }) {
   return box('vertical', [
-    kicker ? t(kicker, { size: 'xxs', weight: 'bold', color: '#0C1715A6' }) : null,
-    title ? t(title, { size: big != null ? 'sm' : 'lg', weight: 'bold', color: C.onAccent, margin: kicker ? 'xs' : undefined }) : null,
-    big != null ? t(String(big), { size: '3xl', weight: 'bold', color: C.onAccent, margin: 'sm' }) : null,
-    sub ? t(sub, { size: 'xs', color: '#0C1715CC', margin: 'xs' }) : null,
-    stack ? stackBar(stack, { track: C.track, margin: 'lg' }) : barPct != null ? bar(barPct, C.onAccent, { track: C.track, margin: 'lg' }) : null,
-  ], {
-    background: { type: 'linearGradient', angle: '135deg', startColor: C.heroA, centerColor: C.heroMid, endColor: C.heroB },
-    paddingAll: '18px',
-  });
-}
-
-function plainHeader({ kicker, title, sub, color = C.accent }) {
-  return box('vertical', [
-    kicker ? t(kicker, { size: 'xxs', weight: 'bold', color }) : null,
-    t(title, { size: 'md', weight: 'bold', color: C.ink, margin: kicker ? 'xs' : undefined }),
+    t(kicker || BRAND.name, { size: 'xxs', weight: 'bold', color: C.muted }),
+    t(title, { size: 'lg', weight: 'bold', color: C.ink, margin: 'xs' }),
     sub ? t(sub, { size: 'xs', color: C.muted, margin: 'xs' }) : null,
-  ], { backgroundColor: C.panel, paddingAll: '16px', paddingBottom: '6px' });
+  ], { backgroundColor: tone === 'warn' ? C.warnSoft : tone === 'bad' ? C.badSoft : C.bg, paddingAll: '16px', paddingBottom: '12px' });
 }
-
-/** Title block at the top of the body, for cards whose banner image sits above it
- *  (LINE always draws a bubble's header above its hero image). */
-function titleBlock({ kicker, title, sub, color = C.accent }) {
-  return box('vertical', [
-    kicker ? t(kicker, { size: 'xxs', weight: 'bold', color }) : null,
-    t(title, { size: 'lg', weight: 'bold', color: C.ink, margin: kicker ? 'xs' : undefined }),
-    sub ? t(sub, { size: 'xs', color: C.muted, margin: 'xs' }) : null,
-  ]);
+/** Last row of every card: the system's name, and a link to the matching web page. */
+function webRow(path) {
+  const url = path === null ? '' : webUrl(path || '');
+  return box('horizontal', [
+    t(BRAND.name, { size: 'xxs', color: C.faint, flex: 1, gravity: 'center', wrap: false }),
+    url ? t('Open on the web ›', { size: 'xs', weight: 'bold', color: C.ink, flex: 0, align: 'end', action: link('Open on the web', url) }) : null,
+  ], { margin: 'md', paddingTop: '4px' });
 }
-
-/** Coloured stripe across the top of a card (workstream colour). */
-const stripe = (color) => box('vertical', [filler()], { height: '5px', backgroundColor: color, paddingAll: '0px' });
-
-function bubble({ header, hero: heroBlock, body = [], footer = [], size = 'kilo', bodyBg = C.panel }) {
+function bubble({ header, image, body = [], footer = [], web = '', size = 'kilo' }) {
+  const foot = [...footer, webRow(web)];
   return {
-    type: 'bubble',
-    size,
+    type: 'bubble', size,
     ...(header ? { header } : {}),
-    ...(heroBlock ? { hero: heroBlock } : {}),
-    body: box('vertical', body.length ? body : [t(' ')], { spacing: 'sm', backgroundColor: bodyBg, paddingAll: '16px' }),
-    footer: footer.length ? box('vertical', footer, { spacing: 'sm', backgroundColor: bodyBg, paddingAll: '12px', paddingTop: '4px' }) : undefined,
+    ...(image ? { hero: image } : {}),
+    body: box('vertical', body.length ? body : [t(' ')], { spacing: 'sm', backgroundColor: C.panel, paddingAll: '16px' }),
+    footer: box('vertical', foot, { spacing: 'sm', backgroundColor: C.panel, paddingAll: '12px', paddingTop: '4px' }),
     styles: {
-      header: { backgroundColor: header?.backgroundColor || C.panel },
-      hero: { backgroundColor: C.panel },
-      body: { backgroundColor: bodyBg },
-      footer: { backgroundColor: bodyBg },
+      header: { backgroundColor: header?.backgroundColor || C.bg }, hero: { backgroundColor: C.panel },
+      body: { backgroundColor: C.panel }, footer: { backgroundColor: C.panel },
     },
   };
 }
-
-const row = (icon, value, color = C.ink) => box('horizontal', [
-  box('vertical', [t(icon, { size: 'xs', align: 'center' })], { width: '26px', height: '26px', cornerRadius: 'md', backgroundColor: C.panel2, justifyContent: 'center', flex: 0 }),
-  t(value, { color, margin: 'md', flex: 1, size: 'sm', gravity: 'center' }),
-], { alignItems: 'center', margin: 'sm' });
-
-export function dueLabel(due, today, status) {
-  if (!due) return { text: 'ยังไม่มีวันส่ง', color: C.muted, late: false, short: 'ไม่มีกำหนด' };
-  const n = diffDays(today, due);
-  if (status === 'done') return { text: formatDay(due, today), color: C.muted, late: false, short: formatDay(due, today) };
-  return { text: `${formatDay(due, today)} · ${relDays(n)}`, color: n <= 1 ? C.warn : C.muted, late: n < 0, today: n === 0, short: relDays(n) };
+/**
+ * How many of `bubbles` (from the first) fit in one carousel: at most 12 and at most
+ * CAROUSEL_MAX by lineSize. Always at least one.
+ */
+export function fitting(bubbles, max = CAROUSEL_MAX) {
+  let n = Math.min(bubbles.length, 12);
+  while (n > 1 && lineSize({ type: 'carousel', contents: bubbles.slice(0, n) }) > max) n--;
+  return n;
 }
-/** Due-date chip: amber when late or due within a day, mint when today, quiet otherwise. */
-function dueChip(due, today, status) {
-  const d = dueLabel(due, today, status);
-  const kind = status === 'done' ? 'low' : d.late ? 'overdue' : d.today ? 'accent' : due && diffDays(today, due) <= 1 ? 'overdue' : 'low';
-  return tag(`📅 ${due ? formatDay(due, today) : 'ไม่มีกำหนด'}${due && status !== 'done' ? ' · ' + d.short : ''}`, kind);
-}
+/** A carousel that LINE takes: bubbles that would make it too big are left off the end. */
+const carousel = (bubbles) => {
+  const list = bubbles.slice(0, fitting(bubbles));
+  return list.length === 1 ? list[0] : { type: 'carousel', contents: list };
+};
+function chunk(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const plainOf = (r) => r.plain || (r.status === 'posted' ? '' : explain(r.error || '', r.platform).plain);
+const nameOf = (v) => clip(v.title || v.episode || 'Untitled', 150);
+/**
+ * How much of a video's post text a card carries. The card shows 3 lines of caption and
+ * 2 of hashtags; the whole text (a Thai caption can be 2,000 characters) would make the
+ * morning card too big for LINE (16 Dec 2026). The full text is on the web.
+ */
+export const CARD_TEXT = { caption: 240, hashtags: 160, note: 300 };
 
-// ---- drafts (confirm before saving) ------------------------------------
-export function draftMessage(draft, today) {
-  const bubbles = draft.tasks.map((task, i) => {
-    const due = task.due ? dueLabel(task.due, today) : task.noDue ? { text: 'ไม่มีกำหนดส่ง', color: C.muted } : { text: 'ยังไม่มีวันส่ง · เลือกวันก่อน', color: C.blocked };
-    const ready = task.owners.length && (task.due || task.noDue);
-    return bubble({
-      header: plainHeader({
-        kicker: draft.tasks.length > 1 ? `งานใหม่ ${i + 1}/${draft.tasks.length} · รอยืนยัน` : 'งานใหม่ · รอยืนยัน',
-        title: task.title, sub: `จาก ${draft.by}`, color: ready ? C.accent : C.warn,
-      }),
-      body: [
-        tags(streamTag(task.stream), tag({ high: 'High', med: 'Medium', low: 'Low' }[task.priority] || 'Medium', task.priority || 'med'), !ready ? tag('ยังไม่ครบ', 'overdue') : tag('พร้อม ✓', 'done')),
-        task.owners.length
-          ? box('horizontal', [avatarStack(task.owners, 26, C.panel), t(task.owners.join(', '), { size: 'sm', color: C.ink, gravity: 'center', margin: 'md', flex: 1 })], { margin: 'lg', alignItems: 'center' })
-          : row('👤', 'ยังไม่รู้ว่าใครทำ', C.blocked),
-        row('📅', due.text, due.color),
-      ],
-      footer: [
-        pill(postback('ยืนยัน', `a=dok&d=${draft.id}`), 'primary'),
-        pillRow(
-          pill(datePicker('วันส่ง', `a=ddt&d=${draft.id}&i=${i}`, { initial: task.due && task.due >= today ? task.due : today, min: today })),
-          pill(postback('คนทำ', `a=dow&d=${draft.id}&i=${i}`)),
-        ),
-        pillRow(
-          pill(postback('ชื่องาน', `a=dti&d=${draft.id}&i=${i}`)),
-          pill(postback('หมวด', `a=dst&d=${draft.id}&i=${i}`)),
-        ),
-        pill(postback('ยกเลิก', `a=dx&d=${draft.id}`), 'ghost'),
-      ],
-    });
-  });
-  const alt = `งานใหม่รอยืนยัน: ${draft.tasks.map((x) => x.title).join(', ')}`;
-  return flex(alt, bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles.slice(0, 10) });
-}
-
-export function createdMessage(tasks, today, by) {
-  return flex(`เพิ่มงานแล้ว ${tasks.length} งาน`, bubble({
-    header: hero({ kicker: 'NORSE · งานใหม่', title: `เพิ่มงานแล้ว ${tasks.length} งาน ✓`, sub: by ? `ยืนยันโดย ${by}` : undefined }),
-    body: tasks.flatMap((task, i) => [
-      i ? sep() : null,
-      box('horizontal', [
-        box('vertical', [filler()], { width: '4px', backgroundColor: streamColor(task.stream), cornerRadius: 'xxl', flex: 0 }),
-        box('vertical', [
-          t(task.title, { weight: 'bold' }),
-          box('horizontal', [streamTag(task.stream), dueChip(task.due, today)], { spacing: 'xs', margin: 'sm' }),
-        ], { flex: 1, margin: 'md' }),
-        avatarStack(ownersOf(task), 22, C.panel),
-      ], { margin: i ? 'md' : undefined }),
-    ]),
-  }));
-}
-
-// ---- meeting notes (decisions + action items, confirm before saving) ------
-/** m: { id, title, date, attendees[], summary, decisions[], actions[{ title, owners[], due }], questions[] } */
-export function meetingMessage(m, today, { saved = false } = {}) {
-  const sectionRows = (items, mark, color) => items.slice(0, 8).map((x, i) => box('horizontal', [
-    box('vertical', [t(mark, { size: 'xxs', weight: 'bold', align: 'center', color: C.onAccent })], {
-      width: '20px', height: '20px', cornerRadius: 'xxl', backgroundColor: color, justifyContent: 'center', flex: 0,
-    }),
-    t(x, { size: 'sm', margin: 'md', flex: 1 }),
-  ], { margin: i ? 'md' : 'sm', alignItems: 'flex-start' }));
-  const actionRows = m.actions.slice(0, 8).map((a, i) => box('horizontal', [
-    box('vertical', [filler()], { width: '4px', backgroundColor: C.accent, cornerRadius: 'xxl', flex: 0 }),
-    box('vertical', [
-      t(a.title, { size: 'sm', weight: 'bold' }),
-      box('horizontal', [
-        t(a.owners?.length ? a.owners.join(', ') : 'ยังไม่มีคนทำ', { size: 'xxs', color: a.owners?.length ? C.muted : C.blocked, flex: 0, gravity: 'center' }),
-        filler(),
-        a.due ? dueChip(a.due, today) : tag('ไม่มีกำหนด', 'low'),
-      ], { margin: 'xs', alignItems: 'center' }),
-    ], { flex: 1, margin: 'md' }),
-  ], { margin: i ? 'md' : 'sm' }));
-  const head = (label, n, color) => box('horizontal', [
-    t(label, { size: 'sm', weight: 'bold', color, flex: 0 }),
-    box('vertical', [t(String(n), { size: 'xxs', weight: 'bold', color: C.muted, align: 'center' })], {
-      backgroundColor: C.panel2, cornerRadius: 'xxl', paddingStart: '7px', paddingEnd: '7px', paddingTop: '1px', paddingBottom: '1px', margin: 'sm', flex: 0,
-    }),
-  ], { margin: 'xl', alignItems: 'center' });
-  const body = [
-    m.summary ? t(m.summary, { size: 'sm', color: C.muted }) : null,
-    m.decisions.length ? head('✓ ตัดสินใจ', m.decisions.length, C.done) : null,
-    ...sectionRows(m.decisions, '✓', C.done),
-    m.actions.length ? head('→ งานที่ต้องทำ', m.actions.length, C.accent) : null,
-    ...actionRows,
-    m.questions.length ? head('? คำถามค้าง', m.questions.length, C.warn) : null,
-    ...sectionRows(m.questions, '?', C.warn),
-    !m.decisions.length && !m.actions.length && !m.questions.length ? t('ไม่เจอเรื่องที่ตัดสินใจหรืองานที่ต้องทำในโน้ตนี้', { size: 'xs', color: C.muted, margin: 'md' }) : null,
-  ].filter(Boolean);
-  const sub = [m.date ? formatDay(m.date, today) : '', m.attendees.length ? m.attendees.join(', ') : ''].filter(Boolean).join(' · ');
-  return flex(`${saved ? 'บันทึกประชุมแล้ว' : 'สรุปประชุม · รอบันทึก'}: ${m.title}`, bubble({
-    size: 'mega',
-    header: hero({ kicker: saved ? 'NORSE · ประชุม · บันทึกแล้ว ✓' : 'NORSE · ประชุม · รอบันทึก', title: m.title || 'ประชุมทีม', sub }),
-    body,
-    footer: saved ? [] : [
-      pill(postback('บันทึกลงบอร์ด', `a=mok&m=${m.id}`, 'บันทึกประชุม'), 'primary'),
-      pill(postback('ยกเลิก', `a=mx&m=${m.id}`, 'ยกเลิก'), 'ghost'),
-    ],
-  }));
-}
-
-// ---- tasks (like the kanban .tcard) -------------------------------------
-export function taskBubble(task, today, { actions = true, note } = {}) {
-  const due = dueLabel(task.due, today, task.status);
-  const footer = [];
-  if (actions && task.status !== 'done') {
-    footer.push(pill(postback('เสร็จแล้ว ✓', `a=td&t=${task.id}`, `${task.title} เสร็จแล้ว`), 'primary'));
-    footer.push(pillRow(
-      pill(datePicker('ขอเลื่อน', `a=tp&t=${task.id}`, { initial: task.due && task.due > today ? task.due : today, min: today })),
-      task.status === 'blocked'
-        ? pill(postback('แก้ได้แล้ว', `a=tu&t=${task.id}`, 'แก้ได้แล้ว'))
-        : pill(postback('ติดอยู่', `a=tb&t=${task.id}`), 'danger'),
-    ));
-  }
-  return bubble({
-    bodyBg: C.panel2,
-    header: { ...stripe(streamColor(task.stream)), backgroundColor: streamColor(task.stream) },
-    body: [
-      tags(streamTag(task.stream), tag(STATUS_TH[task.status], task.status), due.late ? tag('เลยกำหนด', 'overdue') : null),
-      note ? t(note, { size: 'xs', color: C.warn, weight: 'bold', margin: 'md' }) : null,
-      t(task.title, { weight: 'bold', size: 'md', margin: note ? 'xs' : 'md' }),
-      task.status === 'blocked' && task.blocker ? box('horizontal', [t('🚧', { size: 'xs', flex: 0 }), t(task.blocker, { size: 'xs', color: C.blocked, margin: 'sm' })], { margin: 'xs' }) : null,
-      box('horizontal', [dueChip(task.due, today, task.status), filler(), avatarStack(ownersOf(task), 24, C.panel2)], { margin: 'lg', alignItems: 'center' }),
-    ],
-    footer,
-  });
-}
-
-export function taskListMessage(tasks, today, { empty = 'ไม่มีงานค้าง 🎉', alt = 'งานของฉัน', notes = {} } = {}) {
-  if (!tasks.length) {
-    return flex(empty, bubble({ header: hero({ kicker: 'NORSE', title: empty, sub: 'มีงานใหม่เมื่อไหร่ จะแจ้งในแชทนี้' }), body: [t('พิมพ์ "งานใหม่: …" หรือกดเมนู เพิ่มงาน ได้เลย', { size: 'xs', color: C.muted })] }));
-  }
-  const bubbles = tasks.slice(0, 10).map((x) => taskBubble(x, today, { note: notes[x.id] }));
-  const more = tasks.length > 10 ? [textMsg(`และอีก ${tasks.length - 10} งาน (แสดง 10 งานที่ใกล้ส่งที่สุด)`)] : [];
-  return [flex(`${alt} (${tasks.length})`, bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles }), ...more];
-}
-
-// ---- team overview (KPI tiles + people + risks) --------------------------
-function kpiTile(label, value, color, pct) {
-  return box('vertical', [
-    box('horizontal', [dot(color, '7px'), t(label, { size: 'xxs', color: C.muted, wrap: false, margin: 'sm' })], { alignItems: 'center' }),
-    t(String(value), { size: 'xl', weight: 'bold', color: C.ink, wrap: false, margin: 'sm' }),
-    pct != null ? bar(pct, color, { height: '4px', margin: 'sm' }) : null,
-  ], { backgroundColor: C.panel2, borderColor: C.line, borderWidth: 'light', cornerRadius: 'lg', paddingAll: '11px', flex: 1 });
-}
-
-export function teamMessage({ members, tasks, today }) {
-  const open = tasks.filter((x) => x.status !== 'done');
-  const done = tasks.filter((x) => x.status === 'done');
-  const doing = open.filter((x) => x.status === 'doing');
-  const todo = open.filter((x) => x.status === 'todo');
-  const overdue = open.filter((x) => x.due && x.due < today && x.status !== 'blocked');
-  const blocked = open.filter((x) => x.status === 'blocked');
-  const n = tasks.length || 1;
-  const pct = tasks.length ? Math.round((done.length / tasks.length) * 100) : 0;
-  const maxLoad = Math.max(1, ...members.map((m) => open.filter((x) => ownersOf(x).includes(m.nickname)).length));
-  const people = members.map((m) => {
-    const mine = open.filter((x) => ownersOf(x).includes(m.nickname));
-    const cur = mine.find((x) => x.status === 'blocked') || mine.find((x) => x.status === 'doing') || [...mine].sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))[0];
-    const late = mine.filter((x) => x.due && x.due < today).length;
-    return box('horizontal', [
-      avatar(m.nickname, 32),
-      box('vertical', [
-        box('horizontal', [
-          t(m.nickname, { weight: 'bold', size: 'sm', flex: 1 }),
-          t(`${mine.length} งาน`, { size: 'xxs', color: late ? C.warn : C.muted, flex: 0, gravity: 'center' }),
-        ]),
-        t(cur ? `${cur.status === 'blocked' ? '🚧 ' : ''}${cur.title}` : 'ว่าง ไม่มีงานค้าง', { size: 'xxs', color: cur?.status === 'blocked' ? C.blocked : C.muted, wrap: false }),
-        bar((mine.length / maxLoad) * 100, cur?.status === 'blocked' ? C.blocked : late ? C.warn : C.accent, { height: '4px', margin: 'sm' }),
-      ], { flex: 1, margin: 'md' }),
-    ], { alignItems: 'center', margin: 'lg' });
-  });
-  const risk = (x, kind) => box('horizontal', [
-    box('vertical', [filler()], { width: '4px', backgroundColor: kind === 'blocked' ? C.blocked : C.warn, flex: 0 }),
-    box('vertical', [
-      t(x.title, { size: 'xs', weight: 'bold' }),
-      t(`${x.stream} · ${ownersOf(x).join(', ')}${x.due ? ' · ' + relDays(diffDays(today, x.due)) : ''}`, { size: 'xxs', color: C.muted }),
-      kind === 'blocked' && x.blocker ? t(`🚧 ${x.blocker}`, { size: 'xxs', color: C.blocked }) : null,
-    ], { paddingAll: '9px', flex: 1 }),
-  ], { backgroundColor: C.panel2, borderColor: C.line, borderWidth: 'light', cornerRadius: 'md', margin: 'sm' });
-  const risks = [...blocked.map((x) => risk(x, 'blocked')), ...overdue.map((x) => risk(x, 'overdue'))].slice(0, 6);
-  return flex('งานทีม', bubble({
-    size: 'mega',
-    header: hero({
-      kicker: 'NORSE · งานทีม', title: 'เสร็จแล้ว', big: `${pct}%`, sub: `${open.length} งานเปิดอยู่ · เสร็จ ${done.length} จาก ${tasks.length}`,
-      stack: [{ value: done.length, color: C.onAccent }, { value: doing.length, color: '#0C171599' }, { value: blocked.length, color: '#B8432F' }, { value: todo.length, color: '#0C171540' }],
-    }),
-    body: [
-      box('horizontal', [
-        kpiTile('กำลังทำ', doing.length, C.doing, (doing.length / n) * 100),
-        kpiTile('ยังไม่เริ่ม', todo.length, C.todo, (todo.length / n) * 100),
-      ], { spacing: 'sm' }),
-      box('horizontal', [
-        kpiTile('เลยกำหนด', overdue.length, C.warn, (overdue.length / n) * 100),
-        kpiTile('ติดอยู่', blocked.length, C.blocked, (blocked.length / n) * 100),
-      ], { spacing: 'sm', margin: 'sm' }),
-      t('ทีม', { weight: 'bold', size: 'sm', margin: 'xl' }),
-      ...people,
-      risks.length ? t(`ความเสี่ยง · ติด ${blocked.length} · เลยกำหนด ${overdue.length}`, { weight: 'bold', size: 'sm', margin: 'xl' }) : null,
-      ...risks,
-    ],
-  }));
-}
-
-// ---- digests / briefs ----------------------------------------------------
-function sectionHead(label, count, color = C.ink) {
+// ---- video cards ---------------------------------------------------------
+/** A video's state in the shared words (kept for older callers: STATUS[v.status] = [label, tone]). */
+export const STATUS = {
+  queued: [WORDS.queued.label, 'plain'], proposed: [WORDS.waiting.label, 'warn'], approved: [WORDS.scheduled.label, 'ink'], uploading: [WORDS.uploading.label, 'ink'],
+  posted: [WORDS.published.label, 'ok'], partial: ['Some platforms failed', 'warn'], failed: [WORDS.failed.label, 'bad'], rejected: ['Skipped · rejected', 'plain'], missing: [WORDS.missing.label, 'plain'],
+};
+/** "Goes out Today 09:00, because 01:00 had passed" for a planned video. */
+function slotLine(v, now) {
+  if (!now || !['proposed', 'approved'].includes(v.status)) return null;
+  const s = postSlot(v, now);
+  if (!s) return null;
   return box('horizontal', [
-    t(label, { weight: 'bold', size: 'sm', color, flex: 0 }),
-    box('vertical', [t(String(count), { size: 'xxs', weight: 'bold', color: C.muted, align: 'center' })], {
-      backgroundColor: C.panel2, cornerRadius: 'xxl', paddingStart: '7px', paddingEnd: '7px', paddingTop: '1px', paddingBottom: '1px', margin: 'sm', flex: 0,
-    }),
-  ], { margin: 'xl', alignItems: 'center' });
-}
-function taskLine(x, today) {
-  const d = dueLabel(x.due, today, x.status);
-  return box('horizontal', [
-    box('vertical', [filler()], { width: '4px', backgroundColor: streamColor(x.stream), cornerRadius: 'xxl', flex: 0 }),
-    box('vertical', [
-      t(x.title, { size: 'sm', weight: 'bold' }),
-      t(`${x.stream || 'General'} · ${d.text}`, { size: 'xxs', color: d.late ? C.warn : C.muted }),
-    ], { flex: 1, margin: 'md' }),
+    t(v.status === 'proposed' ? 'If approved now' : 'Goes out', { size: 'xs', color: C.muted, flex: 0 }),
+    t(s.text, { size: 'xs', weight: 'bold', margin: 'md' }),
   ], { margin: 'md' });
 }
-
-export function digestMessages({ greeting, sections, today, actionable }) {
-  const lines = [];
-  for (const s of sections) {
-    if (!s.tasks.length) continue;
-    lines.push(sectionHead(s.label, s.tasks.length, s.color || C.ink));
-    for (const x of s.tasks.slice(0, 6)) lines.push(taskLine(x, today));
+/** One row per platform: mark + name, account, and the state as a separate word. */
+function platformRows(st, { platforms, connected, accounts = {} }) {
+  if (st.lines.length) {
+    return st.lines.map((l) => box('horizontal', [
+      platformName(l.platform),
+      t(stateWord(l.key, l.label), { size: 'xxs', weight: 'bold', color: TONE_COLOR[l.tone], flex: 1, align: 'end', gravity: 'center', wrap: true }),
+    ], { margin: 'sm', alignItems: 'center', spacing: 'md', ...(l.url ? { action: link(`Open ${PLATFORM_NAME[l.platform]}`, l.url) } : {}) }));
   }
-  const total = sections.reduce((n, s) => n + s.tasks.length, 0);
-  const pic = banner('morning');
-  const out = [flex(greeting, bubble({
-    size: 'mega',
-    hero: pic,
-    header: pic ? undefined : hero({ kicker: formatDay(today), title: greeting, sub: total ? `${total} งานที่ควรดู` : 'วันนี้ไม่มีงานค้าง 🎉' }),
-    body: [
-      pic ? titleBlock({ kicker: formatDay(today), title: greeting, sub: total ? `${total} งานที่ควรดู` : 'วันนี้ไม่มีงานค้าง 🎉' }) : null,
-      ...(lines.length ? lines : [t('สบายๆ ไม่มีอะไรต้องรีบ หายใจลึกๆ แล้วลุยต่อ 🌿', { color: C.muted, size: 'xs', margin: 'md' })]),
-    ].filter(Boolean),
-  }))];
-  if (actionable?.length) {
-    const bubbles = actionable.slice(0, 10).map((x) => taskBubble(x, today, { note: x._note }));
-    out.push(flex('งานที่ต้องอัปเดต', bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles }));
-  }
-  return out;
+  if (!platforms.length) return [tags([tag('No platforms set', 'bad')], { margin: 'sm' })];
+  return platforms.map((p) => box('horizontal', [
+    platformName(p),
+    t(connected.has(p) ? (accounts[p] || 'connected') : 'not connected ⚠', { size: 'xxs', color: connected.has(p) ? C.muted : C.warn, flex: 1, align: 'end', gravity: 'center', wrap: false }),
+  ], { margin: 'sm', alignItems: 'center', spacing: 'md' }));
 }
 
-/** Monday plan / Friday wrap-up: banner, headline numbers, then sections. stats: [{ label, value, color }]. */
-export function weeklyMessage({ title, subtitle, sections, stats = [] }) {
-  const body = [];
-  if (stats.length) body.push(box('horizontal', stats.slice(0, 3).map((s) => kpiTile(s.label, s.value, s.color || C.accent)), { spacing: 'sm' }));
-  for (const s of sections) {
-    const n = /\((\d+)\)$/.exec(s.label);
-    body.push(sectionHead(s.label.replace(/\s*\(\d+\)$/, ''), n ? Number(n[1]) : s.lines.length, s.color || C.ink));
-    if (!s.lines.length) body.push(t('—', { size: 'xs', color: C.muted }));
-    for (const l of s.lines.slice(0, 12)) {
-      body.push(box('horizontal', [dot(s.color || C.accent, '6px'), t(l, { size: 'xs', color: C.ink, margin: 'md', flex: 1 })], { margin: 'sm', alignItems: 'center' }));
-    }
-  }
-  const pic = banner('weekly');
-  if (pic) body.unshift(titleBlock({ kicker: 'NORSE · สัปดาห์นี้', title, sub: subtitle }));
-  if (pic && stats.length) body[1] = { ...body[1], margin: 'lg' };
-  return flex(title, bubble({
-    size: 'mega', hero: pic,
-    header: pic ? undefined : hero({ kicker: 'NORSE · สัปดาห์นี้', title, sub: subtitle }),
-    body,
-  }));
-}
-
-// ---- settings / AI usage -------------------------------------------------
-export function usageMessage({ ai, push, members, linked }) {
-  const rows = ai.models.length ? ai.models.map((m) => box('vertical', [
-    box('horizontal', [
-      t(m.model.replace(/^gemini-/, ''), { size: 'xs', flex: 1 }),
-      m.exhausted ? tag('หมดวันนี้', 'blocked') : t(`${m.used}${m.limit ? ' / ' + m.limit : ''}`, { size: 'xs', color: C.muted, flex: 0 }),
-    ], { alignItems: 'center' }),
-    bar(m.exhausted ? 100 : m.limit ? (m.used / m.limit) * 100 : Math.min(100, m.used * 5), m.exhausted ? C.blocked : C.accent, { height: '4px', margin: 'sm' }),
-  ], { margin: 'md' })) : [t('ยังไม่ได้ใช้ AI วันนี้', { size: 'xs', color: C.muted })];
-  const pushPct = push.limit ? (push.used / push.limit) * 100 : 0;
-  return flex('ตั้งค่าและการใช้งาน', bubble({
-    size: 'mega',
-    header: hero({ kicker: 'NORSE · ตั้งค่า', title: 'AI วันนี้', big: `${ai.total} ครั้ง`, sub: `${ai.label} · รีเซ็ต ${ai.resetText}` }),
-    body: [
-      t('โควตา AI ต่อโมเดล', { weight: 'bold', size: 'sm' }),
-      ...rows,
-      sep('xl'),
-      box('horizontal', [
-        kpiTile('push เดือนนี้', `${push.used}/${push.limit}`, pushPct > 80 ? C.blocked : pushPct > 60 ? C.warn : C.accent, pushPct),
-        kpiTile('เชื่อม LINE', `${linked}/${members}`, C.done, members ? (linked / members) * 100 : 0),
-      ], { spacing: 'sm', margin: 'xl' }),
-    ],
-  }));
-}
-
-// ---- small cards for outcomes (instead of plain text) ---------------------
-const RESULT = {
-  done: { icon: '✓', label: 'เสร็จแล้ว', color: C.done, soft: C.doneSoft },
-  postpone: { icon: '📅', label: 'เลื่อนวันส่งแล้ว', color: C.accent, soft: C.accentSoft },
-  start: { icon: '▶', label: 'เริ่มแล้ว', color: C.doing, soft: C.accentSoft },
-  unblock: { icon: '▶', label: 'กลับมาเดินต่อ', color: C.doing, soft: C.accentSoft },
-  blocked: { icon: '🚧', label: 'ติดอยู่', color: C.blocked, soft: C.blockedSoft },
-  already: { icon: '✓', label: 'เสร็จไปแล้ว', color: C.muted, soft: C.panel2 },
-};
-
-function chip(kind) {
-  const k = RESULT[kind];
-  return box('horizontal', [t(`${k.icon}  ${k.label}`, { size: 'xs', weight: 'bold', color: k.color, wrap: false })], {
-    backgroundColor: k.soft, cornerRadius: 'xxl', paddingStart: '12px', paddingEnd: '12px', paddingTop: '5px', paddingBottom: '5px', flex: 0,
+/**
+ * One video. `color`/`logo` are its channel's. `links` gives { thumb, watch } (signed
+ * URLs) when the public address is known. `connected` = Set of platforms with an
+ * account; `platforms` = the channel's list; `results` = its upload rows (or a run's
+ * results); `now` = { day, time } for when it really goes out; `hold`: uploads on hold.
+ */
+export function videoBubble(v, { today, now = null, color = '', logo = '', platforms = [], connected = new Set(), accounts = {}, links = null, results = [], buttons = true, hold = false } = {}) {
+  const st = videoState(v, results, { platforms, accounts, hold });
+  const body = [
+    tags([tag(st.label, st.tone), v.ai === 'yes' ? tag('AI label on', 'plain') : null]),
+    t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }),
+    t(v.series ? `${v.series} · ${v.episode}` : v.episode, { size: 'xxs', color: C.muted }),
+    v.caption ? t(clip(v.caption, CARD_TEXT.caption), { size: 'xs', color: C.muted, maxLines: 3, margin: 'sm' }) : null,
+    v.hashtags ? t(clip(v.hashtags, CARD_TEXT.hashtags), { size: 'xxs', color: C.faint, maxLines: 2 }) : null,
+    slotLine(v, now || (today ? { day: today, time: '00:00' } : null)),
+    hold && ['proposed', 'approved'].includes(v.status) ? t('All uploads for this channel are ON HOLD: nothing goes out until the hold is released.', { size: 'xxs', color: C.bad, weight: 'bold' }) : null,
+    box('vertical', platformRows(st, { platforms, connected, accounts }), { margin: 'md' }),
+    ...st.todo.slice(0, 4).map((x) => t(`→ ${x}`, { size: 'xxs', color: C.ink })),
+    ...results.filter((r) => ['failed'].includes(r.status)).slice(0, 2).map((r) => t(`${PLATFORM_NAME[r.platform]}: ${plainOf(r)}`, { size: 'xxs', color: C.bad })),
+    v.decided_by && ['approved', 'rejected'].includes(v.status) ? t(`${v.status === 'approved' ? 'Approved' : 'Rejected'} by ${v.decided_by}`, { size: 'xxs', color: C.muted }) : null,
+    v.note ? t(clip(v.note, CARD_TEXT.note), { size: 'xxs', color: C.muted }) : null,
+  ];
+  const image = links?.thumb ? { type: 'image', url: links.thumb, size: 'full', aspectRatio: '4:3', aspectMode: 'cover', ...(links.watch ? { action: link('Watch', links.watch) } : {}) } : undefined;
+  return bubble({
+    header: band(v.channel, color, bandWord(st.key, st), logo), image, body,
+    // Approve carries the version shown here: a video changed since is not approved unseen
+    footer: buttons ? videoButtons(v, { links, results, seen: viewSig(v, { platformList: platforms, ...accounts }) }) : [], web: `/video/${v.id}`,
   });
 }
 
-/**
- * One task after a change: status chip, title, workstream, people, due date, a note,
- * and buttons for the next step. "done" gets the animated celebration banner.
- */
-export function resultMessage({ kind, task, today, note, noteColor, headline, buttons = [] }) {
-  const k = RESULT[kind];
-  const pic = kind === 'done' ? banner('done') : undefined;
-  // alt text = what shows in notifications and chat lists
-  return flex(`${k.icon} ${k.label}: ${task.title}${headline ? ' · ' + headline : ''}`.slice(0, 380), bubble({
-    hero: pic,
-    header: pic ? undefined : { ...stripe(k.color), backgroundColor: k.color },
-    body: [
-      box('horizontal', [chip(kind), filler()]),
-      headline ? t(headline, { size: 'xs', color: C.muted, margin: 'md' }) : null,
-      t(task.title, { weight: 'bold', size: 'lg', margin: headline ? 'xs' : 'md' }),
-      note ? t(note, { size: 'sm', color: noteColor || k.color, margin: 'sm' }) : null,
-      box('horizontal', [
-        streamTag(task.stream), dueChip(task.due, today, kind === 'done' || kind === 'already' ? 'done' : task.status),
-        filler(), avatarStack(ownersOf(task), 22, C.panel),
-      ], { margin: 'lg', alignItems: 'center', spacing: 'xs' }),
-    ],
-    footer: buttons.length ? buttonRows(buttons.slice(0, 2)) : [],
-  }));
-}
-
-/** Group ✓ lines ("✓ Jai · mockup") as one card. */
-export function noticesMessage(text, title = 'อัปเดตจากทีม') {
-  const lines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
-  return flex(`${title}: ${lines.join(' / ')}`.slice(0, 380), bubble({
-    header: hero({ kicker: 'NORSE · ทีม', title, sub: `${lines.length} งานเสร็จ` }),
-    body: lines.slice(0, 15).map((l, i) => {
-      const m = /^✓\s*(.*?)\s*·\s*(.*)$/.exec(l);
-      return box('horizontal', [
-        box('vertical', [t('✓', { size: 'xs', weight: 'bold', align: 'center', color: C.onAccent })], { width: '22px', height: '22px', cornerRadius: 'xxl', backgroundColor: C.done, justifyContent: 'center', flex: 0 }),
-        m
-          ? box('vertical', [t(m[2], { size: 'sm', weight: 'bold' }), t(m[1], { size: 'xxs', color: C.muted })], { margin: 'md', flex: 1 })
-          : t(l.replace(/^✓\s*/, ''), { size: 'sm', margin: 'md', flex: 1 }),
-      ], { margin: i ? 'lg' : undefined, alignItems: 'center' });
-    }),
-  }));
-}
-
-/**
- * Hero card for one-off moments (linked, group set, welcome, AI resting, help).
- *   steps:   [{ text, cmd? }]  (cmd = tappable row that sends a command)
- *   buttons: actions for pill buttons
- *   banner:  'welcome' | ... animated image above the header
- */
-export function infoMessage({ title, sub, alt, tone = 'hero', lines = [], steps = [], buttons = [], banner: bannerName }) {
-  const pic = bannerName ? banner(bannerName) : undefined;
-  const header = tone === 'warn'
-    ? box('vertical', [
-      t('NORSE · แจ้งเตือน', { size: 'xxs', weight: 'bold', color: C.warn }),
-      t(title, { size: 'lg', weight: 'bold', color: C.ink, margin: 'xs' }),
-      sub ? t(sub, { size: 'xs', color: C.muted, margin: 'xs' }) : null,
-    ], { backgroundColor: C.warnSoft, paddingAll: '18px' })
-    : pic ? undefined : hero({ kicker: 'NORSE', title, sub });
-  const body = [
-    pic ? titleBlock({ kicker: 'NORSE', title, sub }) : null,
-    ...lines.map((l) => t(l, { size: 'sm', color: C.ink })),
-    ...steps.map((st, i) => box('horizontal', [
-      box('vertical', [t(String(i + 1), { size: 'xxs', weight: 'bold', align: 'center', color: C.onAccent })], {
-        width: '22px', height: '22px', cornerRadius: 'xxl', justifyContent: 'center', flex: 0,
-        background: { type: 'linearGradient', angle: '135deg', startColor: C.heroA, endColor: C.heroB },
-      }),
-      t(st.text, { size: 'sm', margin: 'md', flex: 1, color: st.cmd ? C.accent : C.ink, weight: st.cmd ? 'bold' : 'regular' }),
-      st.cmd ? t('›', { size: 'lg', color: C.accent, flex: 0 }) : null,
-    ], {
-      margin: 'md', alignItems: 'center', paddingAll: '8px', cornerRadius: 'md',
-      ...(st.cmd ? { action: say(st.text, st.cmd), backgroundColor: C.panel2 } : {}),
-    })),
-  ];
-  return flex((alt || `${title}${sub ? ' · ' + sub : ''}`).slice(0, 380), bubble({
-    hero: pic,
-    header,
-    body: body.length ? body : [t(' ')],
-    footer: buttons.length ? buttonRows(buttons.slice(0, 4), buttons[0]?.type === 'uri' ? 'primary' : 'primary') : [],
-  }));
-}
-
-export function helpMessage(chat, botName) {
-  if (chat === 'group') {
-    return infoMessage({
-      title: `เรียก @${botName} แบบนี้`, sub: 'คุยกันปกติ บอทไม่ตอบ', alt: `วิธีใช้ ${botName} ในกลุ่ม`,
-      steps: [
-        { text: `@${botName} นน กับ เจ ทำ mockup ส่งศุกร์` },
-        { text: `@${botName} งานทีม`, cmd: `@${botName} งานทีม` },
-        { text: `@${botName} ใครทำ supplier อยู่` },
-        { text: `@${botName} บอร์ด`, cmd: `@${botName} บอร์ด` },
-        { text: `@${botName} ประชุม → ส่งโน้ต / เสียง / รูปไวท์บอร์ด`, cmd: `@${botName} ประชุม` },
-      ],
-      lines: ['อัปเดตงานตัวเอง (เสร็จ / เลื่อน / ติด) ทำในแชทส่วนตัวกับ Norse'],
-    });
+function videoButtons(v, { links, results = [], seen = '' }) {
+  const id = v.id;
+  const name = nameOf(v);
+  const watch = links?.watch ? link('▶ Watch', links.watch) : null;
+  const initial = v.plan_date && v.plan_time ? `${v.plan_date}T${v.plan_time}` : undefined;
+  const time = timePicker('🕐 Change time', data('time', { v: id }), { initial });
+  if (v.status === 'proposed' || v.status === 'queued') {
+    return buttonRows([
+      postback('✓ Approve', data('approve', seen ? { v: id, s: seen } : { v: id }), `Approve: ${name}`),
+      postback('✗ Reject', data('reject', { v: id }), `Reject: ${name}`),
+      time, postback('⇄ Swap', data('swap', { v: id })), watch,
+    ].filter(Boolean), ['primary', 'danger']);
   }
-  return infoMessage({
-    title: 'ใช้ Norse แบบนี้', sub: 'กดเมนูด้านล่าง หรือพิมพ์ได้เลย', alt: `วิธีใช้ ${botName}`,
-    steps: [
-      { text: 'งานฉัน', cmd: 'งานฉัน' },
-      { text: 'วันนี้ทำอะไรดี', cmd: 'วันนี้ทำอะไรดี' },
-      { text: 'mockup เสร็จแล้ว · ขอเลื่อนเป็นจันทร์' },
-      { text: 'ติด supplier ยังไม่ตอบ' },
-      { text: 'งานใหม่: ทำ deck ส่งพฤหัส' },
-      { text: 'ประชุม → ส่งโน้ต / เสียง / รูปไวท์บอร์ด', cmd: 'ประชุม' },
-      { text: 'งานทีม', cmd: 'งานทีม' },
+  if (v.status === 'approved') {
+    return buttonRows([time, postback('⚡ Post now', data('now', { v: id }), `Post now: ${name}`), postback('↩ Undo', data('undo', { v: id })), watch].filter(Boolean), ['secondary']);
+  }
+  if (v.status === 'rejected') return buttonRows([postback('↩ Undo reject', data('undo', { v: id }))], ['secondary']);
+  if (['partial', 'failed', 'posted'].includes(v.status)) {
+    const acts = afterButtons(v, results);
+    return acts.length || watch ? buttonRows([...acts, watch].filter(Boolean).slice(0, 6), afterKinds(results)) : [];
+  }
+  return watch ? buttonRows([watch], ['secondary']) : [];
+}
+
+const unsure = (results) => results.some((r) => ['unconfirmed', 'sending'].includes(r.status));
+/** Which tries the person is looking at: "tiktok@<started>,instagram@<started>". "Post again" re-sends only these. */
+export const checkedTries = (results) => results.filter((r) => ['unconfirmed', 'sending'].includes(r.status)).map((r) => `${r.platform}@${r.started || ''}`).join(',');
+const retryable = (results) => results.some((r) => ['failed', 'skipped'].includes(r.status));
+/**
+ * Buttons after an upload: Retry for what failed; for an unconfirmed platform the person
+ * first says whether the video is there; a draft gets "It's public now"; a platform held
+ * as a possible copy gets "Post anyway".
+ */
+function afterButtons(v, results) {
+  const name = nameOf(v);
+  const drafts = results.filter(isDraft);
+  const held = results.filter((r) => r.status === 'held');
+  return [
+    ...drafts.slice(0, 2).map((r) => postback(drafts.length > 1 ? `✓ ${PLATFORM_NAME[r.platform]} is public` : '✓ It\'s public now', data('public', { v: v.id, p: r.platform }), `${PLATFORM_NAME[r.platform]} is public now: ${name}`)),
+    ['partial', 'failed'].includes(v.status) && (retryable(results) || !results.length) ? postback('↻ Retry', data('retry', { v: v.id }), `Retry: ${name}`) : null,
+    unsure(results) ? postback('✓ It is there', data('confirm', { v: v.id, t: checkedTries(results) }), `It is there: ${name}`) : null,
+    unsure(results) && v.status !== 'posted' ? postback('↻ Post again', data('again', { v: v.id, t: checkedTries(results) }), `Post again: ${name}`) : null,
+    ...held.slice(0, 1).map((r) => postback('Post anyway', data('dupok', { v: v.id, p: r.platform }), `Post anyway to ${PLATFORM_NAME[r.platform]}: ${name}`)),
+  ].filter(Boolean);
+}
+const afterKinds = (results) => (results.some(isDraft) || retryable(results) ? ['primary'] : ['primary', 'danger']);
+
+/** "Post again": the person says once more, for the exact account and episode, that it is not there. */
+export function againConfirmMessage(v, { text, checked, color = '', logo = '' }) {
+  return flex(`Post again? ${nameOf(v)}`, bubble({
+    header: band(v.channel, color, 'Check first', logo),
+    body: [
+      t('Send it again?', { weight: 'bold', size: 'md' }),
+      t(text, { size: 'sm', margin: 'sm' }),
+      t('If you are not sure, look at the account first.', { size: 'xxs', color: C.muted, margin: 'md' }),
     ],
+    footer: buttonRows([
+      postback('Yes, post again', data('again', { v: v.id, t: checked, ok: '1' }), `Yes, post again: ${nameOf(v)}`),
+      postback('✓ It is there', data('confirm', { v: v.id, t: checked }), `It is there: ${nameOf(v)}`),
+    ], ['danger', 'secondary']),
+    web: `/video/${v.id}`,
+  }));
+}
+/** "Post anyway" for a platform held as a possible copy. */
+export function dupConfirmMessage(v, { platform, said, color = '', logo = '' }) {
+  return flex(`Post anyway? ${nameOf(v)}`, bubble({
+    header: band(v.channel, color, 'Check first', logo),
+    body: [
+      t(`Post to ${PLATFORM_NAME[platform]} anyway?`, { weight: 'bold', size: 'md' }),
+      t(said, { size: 'sm', margin: 'sm' }),
+      t(`"${nameOf(v)}" would then be on ${PLATFORM_NAME[platform]} twice. Only if that is what you want.`, { size: 'xxs', color: C.muted, margin: 'md' }),
+    ],
+    footer: buttonRows([postback('Yes, post anyway', data('dupok', { v: v.id, p: platform, ok: '1' }), `Yes, post anyway: ${nameOf(v)}`)], ['danger']),
+    web: `/video/${v.id}`,
+  }));
+}
+
+/**
+ * The Today card (the morning card and "@<name> today"), built from what is true now.
+ * `items`: [{ video, color, logo, ... }] today's videos. `extra`: { needs: videos that need a
+ * person from other days ([{ video, ... }]), low: [{ name, color, days, waiting }] }.
+ * The first bubble is a short summary: what needs the team first, then today's videos with
+ * one line per platform, then channels running low.
+ */
+export function reviewMessage(items, { today, now = null, skipped = 0, needs = [], low = [] } = {}) {
+  const all = [...items, ...needs.filter((n) => !items.some((i) => i.video.id === n.video.id))];
+  if (!all.length) return null;
+  const stOf = (i) => videoState(i.video, i.results || [], { platforms: i.platforms || [], accounts: i.accounts || {}, hold: i.hold });
+  const withSt = all.map((i) => ({ ...i, st: stOf(i) }));
+  const waiting = withSt.filter((i) => i.st.key === 'waiting');
+  const drafts = withSt.filter((i) => i.st.lines.some((l) => l.key === 'draft'));
+  const checking = withSt.filter((i) => i.st.lines.some((l) => l.key === 'checking') || i.st.key === 'failed');
+  const ask = [
+    waiting.length ? [`Approve or reject ${plural(waiting.length, 'video')}`, C.warn] : null,
+    drafts.length ? [`Finish ${plural(drafts.length, 'draft')} in the app, then tap "It's public now"`, C.warn] : null,
+    checking.length ? [`Check ${plural(checking.length, 'upload')} that may not have gone out`, C.bad] : null,
+  ].filter(Boolean);
+  const title = ask.length ? `${plural(waiting.length + drafts.length + checking.length, 'thing')} for the team` : 'Nothing needs you';
+  const short = (st) => st.lines.map((l) => `${PLATFORM_NAME[l.platform]} ${l.key === 'published' ? '✓' : l.key === 'draft' ? 'draft' : l.key === 'checking' ? 'check' : WORDS[l.key].label.toLowerCase()}`).join(' · ');
+  const todayRows = withSt.filter((i) => items.some((x) => x.video.id === i.video.id)).map(({ video: v, color, st }) => box('vertical', [
+    box('horizontal', [
+      dot(colorOf(color)),
+      t(postSlot(v, now || { day: today, time: '00:00' })?.time || v.plan_time || '—', { size: 'xs', weight: 'bold', flex: 0, margin: 'md' }),
+      t(`${v.channel} · ${nameOf(v)}`, { size: 'xs', margin: 'md', maxLines: 2, flex: 1 }),
+    ], { alignItems: 'center' }),
+    t(`${st.label}${st.lines.length ? ` · ${short(st)}` : ''}`, { size: 'xxs', color: TONE_COLOR[st.tone], margin: 'xs', offsetStart: '22px' }),
+  ], { margin: 'sm' }));
+  // `more`: videos left off the card (LINE takes at most 12 bubbles and 50 KB); they are on the web
+  const introOf = (more) => bubble({
+    header: plainHeader({ kicker: BRAND.kicker('today'), title, sub: formatDay(today, today) === 'Today' ? 'What needs you first, then today\'s videos' : formatDay(today, today), tone: ask.length ? 'warn' : '' }),
+    body: [
+      ...ask.map(([text, c]) => box('horizontal', [dot(c, '8px'), t(text, { size: 'sm', weight: 'bold', margin: 'md', flex: 1 })], { margin: 'sm', alignItems: 'center' })),
+      ask.length && todayRows.length ? sep('lg') : null,
+      todayRows.length ? t('Today', { size: 'xxs', weight: 'bold', color: C.muted, margin: ask.length ? 'lg' : 'none' }) : null,
+      ...todayRows,
+      low.length ? sep('lg') : null,
+      ...low.slice(0, 3).map((c) => box('horizontal', [dot(colorOf(c.color), '8px'), t(c.waiting ? `${c.name}: about ${plural(c.days, 'day')} of videos left in Drive` : `${c.name}: no videos left in Drive`, { size: 'xs', margin: 'md', color: c.days <= 1 ? C.bad : C.warn })], { margin: 'sm', alignItems: 'center' })),
+      waiting.length ? t('Nothing is uploaded until someone taps Approve. Unanswered videos come back tomorrow.', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
+      skipped ? t(`${plural(skipped, 'video')} from yesterday went back to the queue (no answer).`, { size: 'xxs', color: C.warn }) : null,
+      more ? t(`${plural(more, 'more video')} ${more === 1 ? 'is' : 'are'} only on the web (too many for one LINE card).`, { size: 'xxs', color: C.warn, weight: 'bold' }) : null,
+    ],
+    web: '',
+  });
+  // the videos that need the team first, then the rest of today's
+  const rank = (i) => (i.st.key === 'waiting' ? 0 : drafts.includes(i) || checking.includes(i) ? 1 : 2);
+  const bubbles = [...withSt].sort((a, b) => rank(a) - rank(b)).map(({ video, st: _st, ...o }) => videoBubble(video, { today, now, ...o }));
+  // as many videos as fit (the most urgent first); the note on the first card counts the rest
+  let shown = bubbles.length;
+  for (;;) {
+    const n = fitting([introOf(bubbles.length - shown), ...bubbles.slice(0, shown)]) - 1;
+    if (n >= shown) break;
+    shown = n;
+  }
+  const intro = introOf(bubbles.length - shown);
+  const alt = ask.length ? `📺 ${ask.map(([x]) => x.replace(/, then.*$/, '')).join(' · ')}` : `📺 Today: ${plural(items.length, 'video')}, nothing needs you`;
+  return flex(alt, carousel([intro, ...bubbles.slice(0, shown)]));
+}
+
+/**
+ * The morning news as a short text, for when LINE refuses the card: the videos to approve
+ * (approving is on the web) and the web app's address. A text message LINE always takes.
+ */
+export function reviewText(waiting = [], { skipped = 0 } = {}) {
+  const url = webUrl('');
+  const lines = waiting.slice(0, 10).map((v) => `• ${v.channel} · ${nameOf(v)}${v.plan_time ? ` (${v.plan_time})` : ''}`);
+  return textMsg([
+    `📺 ${waiting.length ? `${plural(waiting.length, 'video')} to approve today` : 'Today'}`,
+    ...lines,
+    waiting.length > lines.length ? `…and ${waiting.length - lines.length} more` : '',
+    skipped ? `${plural(skipped, 'video')} from yesterday went back to the queue (no answer).` : '',
+    // only the web: "today" in LINE would build the same card LINE just refused
+    `The card could not be shown in LINE. Approve on the web${url ? `: ${url}` : ''}.`,
+  ].filter(Boolean).join('\n'));
+}
+
+/** After an upload, as a short text, for when LINE refuses the report card. */
+export function reportText(reports = []) {
+  const url = webUrl('');
+  const lines = reports.slice(0, 10).map(({ video: v, channel, results = [] }) => {
+    const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
+    return `• ${v.channel} · ${nameOf(v)}: ${st.label}`;
+  });
+  return textMsg([`📤 Upload report`, ...lines, reports.length > lines.length ? `…and ${reports.length - lines.length} more` : '', `Details on the web${url ? `: ${url}` : ''}.`].filter(Boolean).join('\n'));
+}
+
+/** After a tap: the same video, updated, plus a short line on top. */
+export function videoMessage(v, o, headline) {
+  return flex(`${headline || ''} ${nameOf(v)}`.trim(), videoBubble(v, o));
+}
+
+/** Pick another episode of the same channel. */
+export function swapMessage(cur, options, { color = '', logo = '' } = {}) {
+  if (!options.length) return textMsg(`No other ${cur.channel} videos are waiting in Drive.`);
+  return flex(`Swap ${nameOf(cur)} for…`, bubble({
+    header: band(cur.channel, color, 'Swap', logo),
+    body: [
+      t('Swap for which video?', { weight: 'bold', size: 'md' }),
+      t(`Instead of: ${nameOf(cur)}`, { size: 'xs', color: C.muted }),
+      ...options.slice(0, 8).map((o, i) => box('horizontal', [
+        box('vertical', [
+          t(nameOf(o), { size: 'sm', weight: 'bold', maxLines: 2 }),
+          t([o.series, o.episode].filter(Boolean).join(' · '), { size: 'xxs', color: C.muted }),
+        ], { flex: 1 }),
+        t('Pick ›', { size: 'xs', weight: 'bold', flex: 0 }),
+      ], {
+        action: postback('Pick', data('pick', { v: cur.id, o: o.id }), `Swap to: ${nameOf(o)}`), paddingAll: '10px', cornerRadius: 'md',
+        backgroundColor: C.panel2, margin: i ? 'sm' : 'md', alignItems: 'center',
+      })),
+    ],
+    web: `/channel/${cur.channel_id || ''}`,
+  }));
+}
+
+/**
+ * After uploading: what went where. reports = [{ video, channel, results }].
+ * A draft says "Draft delivered · Finish in TikTok" (no ✓); a platform that failed gets a
+ * plain sentence saying why, then the platform's own words.
+ */
+export function reportMessage(reports) {
+  // `more`: videos left off because the card would be too big for LINE (said on the first one)
+  const bubbleOf = ({ video: v, channel, results }, more = 0) => {
+    const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
+    const rows = results.flatMap((r) => {
+      const key = platformState(r) || 'checking';
+      const aud = key === 'draft' ? audienceOf(r) : '';
+      const priv = aud === 'private' || aud === 'limited';
+      const word = stateWord(key, key === 'draft' && !priv ? `Draft delivered · Finish in ${PLATFORM_NAME[r.platform]}` : platformLabel(r, key));
+      const why = key === 'published' || key === 'draft' || key === 'practice' ? '' : plainOf(r);
+      // a posted row's note is the platform's own remark ("YouTube set it to private"): shown as is
+      const raw = r.status === 'posted' ? (key === 'published' ? String(r.note || '') : '') : (r.error || '');
+      return [
+        box('horizontal', [
+          platformName(r.platform),
+          t(word, { size: 'xs', weight: 'bold', flex: 1, color: TONE_COLOR[WORDS[key].tone], align: 'end', gravity: 'center' }),
+        ], { margin: 'md', alignItems: 'center', spacing: 'md', ...(r.url ? { action: link('Open', r.url) } : {}) }),
+        key === 'draft' ? t(priv
+          ? `${aud === 'limited' ? 'Only friends or followers can see it' : 'Only the account can see it'}, it is not public yet. Make it public in ${r.platform === 'youtube' ? 'YouTube Studio' : `the ${PLATFORM_NAME[r.platform]} app`}, then tap "It's public now".`
+          : `It is in the ${PLATFORM_NAME[r.platform]} app as a draft, not public yet. Publish it there, then tap "It's public now".`, { size: 'xs', color: C.ink }) : null,
+        why ? t(why, { size: 'xs', color: C.ink }) : null,
+        raw && raw !== why ? t(clip(r.status === 'posted' ? raw : `${PLATFORM_NAME[r.platform]} said: ${raw}`, CARD_TEXT.note), { size: 'xxs', color: C.muted, maxLines: 4 }) : null,
+      ];
+    });
+    const links = results.filter((r) => r.url && !isDraft(r)).slice(0, 4).map((r) => link(`Open ${PLATFORM_NAME[r.platform]}`, r.url));
+    const acts = afterButtons(v, results);
+    return bubble({
+      header: band(v.channel, channel?.color, bandWord(st.key, st), channel?.logo ? logoPath(channel) : ''),
+      body: [
+        tags([tag(st.label, st.tone)]), t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }), ...rows,
+        more ? t(`${plural(more, 'more video')} from this run ${more === 1 ? 'is' : 'are'} only on the web (too many for one LINE card).`, { size: 'xxs', color: C.warn, weight: 'bold', margin: 'md' }) : null,
+      ],
+      footer: buttonRows([...acts, ...links].slice(0, 6), acts.length ? afterKinds(results) : links.map(() => 'secondary')),
+      web: `/video/${v.id}`,
+    });
+  };
+  // what needs a person (failed, to check, drafts) first, published last: if the card cannot
+  // hold every video, the ones left off are the published ones, and the first card counts them
+  const keyOf = ({ video: v, channel, results }) => videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} }).key;
+  const order = reports.map((r, i) => ({ r, i, rank: keyOf(r) === 'published' ? 1 : 0 })).sort((a, b) => a.rank - b.rank || a.i - b.i).map((x) => x.r);
+  let shown = order.length;
+  for (;;) {
+    const n = fitting(order.slice(0, shown).map((r, i) => bubbleOf(r, i ? 0 : order.length - shown)));
+    if (n >= shown) break;
+    shown = n;
+  }
+  const bubbles = order.slice(0, shown).map((r, i) => bubbleOf(r, i ? 0 : order.length - shown));
+  const keys = reports.map(({ video: v, channel, results }) => videoState(v, results, { platforms: channel?.platformList || [] }).key);
+  const n = (k) => keys.filter((x) => x === k).length;
+  const alt = `📤 Upload report: ${[n('published') ? `${n('published')} published` : '', n('draft') ? `${n('draft')} draft${n('draft') === 1 ? '' : 's'} to finish` : '', n('checking') ? `${n('checking')} to check` : '', n('failed') ? `${n('failed')} failed` : ''].filter(Boolean).join(', ') || `${reports.length} done`}`;
+  return flex(alt, carousel(bubbles));
+}
+
+/**
+ * Channels: a summary of each (platforms with accounts, post time, colour, logo, and
+ * whether planning is paused, uploads are on hold or it is in practice mode), with one
+ * "Manage on the web" button. Switches, pausing and times are changed on the web.
+ */
+export function channelsMessage(list) {
+  if (!list.length) return textMsg(`No channels yet. Make a folder per channel inside the Drive folder, then type "${BRAND.cmd('scan')}".`);
+  return flex(`Channels: ${list.map((c) => c.channel.name).join(', ')}`, carousel(list.map(({ channel: ch, connected, queued }) => {
+    const on = ch.platformList;
+    const off = PLATFORMS.filter((p) => !on.includes(p));
+    const flags = [
+      ch.isHeld ? tag('UPLOADS ON HOLD', 'bad') : null,
+      !ch.isActive ? tag('Planning paused', 'warn') : null,
+      ch.isPractice ? tag('Practice mode', 'plain') : null,
+    ].filter(Boolean);
+    const manage = webUrl(`/channel/${ch.id}?tab=settings`);
+    return bubble({
+      header: band(ch.name, ch.color, ch.isHeld ? 'On hold' : ch.isActive ? 'Channel' : 'Paused', logoPath(ch)),
+      body: [
+        flags.length ? tags(flags, { margin: 'none' }) : null,
+        t(`Daily at ${ch.time} · ${queued} waiting in Drive`, { size: 'xs', color: C.muted, margin: flags.length ? 'md' : 'none' }),
+        ...(on.length ? on.map((p) => box('horizontal', [
+          platformName(p),
+          t(connected[p] || 'not connected', { size: 'xxs', color: connected[p] ? C.muted : C.warn, flex: 1, align: 'end', gravity: 'center', maxLines: 1 }),
+        ], { margin: 'md', alignItems: 'center', spacing: 'md' })) : [t('No platforms chosen yet.', { size: 'sm', color: C.bad, margin: 'md' })]),
+        off.length ? t(`Not posting to: ${off.map((p) => PLATFORM_NAME[p]).join(', ')}`, { size: 'xxs', color: C.faint, margin: 'md' }) : null,
+        manage ? null : t('Change platforms, time and the rest in the web app.', { size: 'xxs', color: C.muted, margin: 'md' }),
+      ],
+      footer: manage ? buttonRows([link('Manage on the web', manage)]) : [],
+      web: `/channel/${ch.id}`,
+    });
+  })));
+}
+
+/** Connect accounts: one link per channel x platform not yet connected. */
+export function connectMessage(rows) {
+  if (!rows.length) return textMsg('Every platform of every channel is connected ✓');
+  return flex('Connect platform accounts', bubble({
+    header: plainHeader({ kicker: BRAND.kicker('connect'), title: 'Connect accounts', sub: 'Opens in your browser. Links work for 30 minutes.' }),
+    body: rows.slice(0, 12).map(({ channel, platform, url, ready }, i) => box('horizontal', [
+      dot(colorOf(channel.color)),
+      mark(platform),
+      t(`${channel.name} · ${PLATFORM_NAME[platform]}`, { size: 'sm', flex: 1, weight: 'bold', margin: 'md' }),
+      t(ready ? 'Connect ›' : 'app not set up', { size: 'xs', flex: 0, color: ready ? C.ink : C.warn, weight: 'bold' }),
+    ], { margin: i ? 'sm' : undefined, paddingAll: '10px', cornerRadius: 'md', backgroundColor: C.panel2, alignItems: 'center', spacing: 'sm', ...(ready ? { action: link('Connect', url) } : {}) })),
+    web: '',
+  }));
+}
+
+/** The Drive folder of a channel (only the team can open it: Drive is not shared publicly). */
+export const driveFolderUrl = (id) => (id ? `https://drive.google.com/drive/folders/${encodeURIComponent(id)}` : '');
+
+/** What's waiting in Drive per channel. An empty channel gets an "Open in Drive" button. */
+export function queueMessage(list, today) {
+  if (!list.length) return textMsg('Nothing found in Drive yet.');
+  const empty = list.filter((x) => !x.queued.length);
+  return flex('Queue', bubble({
+    header: plainHeader({ kicker: BRAND.kicker('queue'), title: 'Waiting in Drive', sub: plural(list.reduce((n, x) => n + x.queued.length, 0), 'video') }),
+    body: [
+      ...list.flatMap(({ channel, queued, planned }, i) => [
+        box('horizontal', [
+          dot(colorOf(channel.color)),
+          t(channel.name, { weight: 'bold', flex: 1, margin: 'md' }),
+          t(`${queued.length} waiting`, { size: 'xs', color: queued.length ? C.muted : C.bad, flex: 0 }),
+        ], { margin: i ? 'xl' : undefined, alignItems: 'center' }),
+        ...planned.map((v) => t(`• ${formatDay(v.plan_date, today)} ${v.plan_time} · ${nameOf(v)} (${(STATUS[v.status] || [v.status])[0]})`, { size: 'xs' })),
+        ...queued.slice(0, 3).map((v) => t(`• next: ${nameOf(v)}`, { size: 'xs', color: C.muted })),
+        !queued.length ? t('Nothing left: add episode folders to this channel in Drive.', { size: 'xs', color: C.bad }) : null,
+      ]),
+      empty.length ? t('In Drive: <Channel> / <Series, optional> / <Episode> / video.mp4 + post.txt (Title, Caption, Hashtags, AI).', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
+    ],
+    footer: buttonRows(empty.slice(0, 4).map((x) => link(empty.length === 1 ? 'Open in Drive' : `${clip(x.channel.name, 11)} in Drive`, driveFolderUrl(x.channel.id))), empty.map(() => 'secondary')),
+    web: '',
+  }));
+}
+
+/**
+ * The status card, in plain words. `last`: { scan, tick, ai } ISO times of the last
+ * successful Drive check, hourly run and AI answer; `when(iso)` writes one for people.
+ */
+export function statusMessage({ push, ai, members, drive, channels, last = {}, when = (x) => x || 'not yet', practice = [] }) {
+  const pct = push.limit ? Math.round((push.used / push.limit) * 100) : 0;
+  const aiWord = !ai || ai.off ? 'AI off' : ai.resting ? 'AI resting (its limit is reached for now; buttons and commands still work)' : 'AI working';
+  return flex(`Status: ${push.used}/${push.limit} LINE messages used`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('status'), title: 'How things are' }),
+    body: [
+      t(`LINE messages this month: ${push.used} of ${push.limit} used (${pct}%)`, { size: 'sm', weight: 'bold' }),
+      t('At 90% the bot stops sending its own messages (the morning card, the daily summary and reports where everything worked); reports about failures still go out until 100%. Posting to the platforms carries on either way, and replies to your taps and commands are always free.', { size: 'xxs', color: C.muted }),
+      sep(),
+      t(aiWord, { size: 'sm', margin: 'md' }),
+      t(`Last Drive check: ${when(last.scan)}`, { size: 'sm' }),
+      t(`Last hourly run: ${when(last.tick)}`, { size: 'sm' }),
+      t(`Last AI answer: ${when(last.ai)}`, { size: 'sm' }),
+      sep(),
+      t(`Drive: ${drive}`, { size: 'sm', margin: 'md' }),
+      t(`Channels: ${channels}`, { size: 'sm' }),
+      t(`Team members seen: ${members}`, { size: 'sm' }),
+      // practice mode as the Sheet says it, and any cell that is neither clearly on nor off
+      ...practice.map((x) => t(x.on ? `${x.name}: practice mode ON (nothing is sent)` : `${x.name}: ${x.note}`, { size: 'xxs', color: x.on ? C.warn : C.bad, wrap: true })),
+    ],
+    web: '/help',
+  }));
+}
+
+/** "@<name> problems": only what needs a person, most urgent first. `items` come from Care.attention(). */
+export function problemsMessage(items, { colors = {} } = {}) {
+  const list = items.filter((a) => a.level !== 'info');
+  if (!list.length) return textMsg('Nothing needs a person right now ✓');
+  return flex(`${plural(list.length, 'thing')} need${list.length === 1 ? 's' : ''} a person`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('problems'), title: `${plural(list.length, 'thing')} need${list.length === 1 ? 's' : ''} you`, sub: 'Most urgent first', tone: list.some((a) => a.level === 'error') ? 'bad' : 'warn' }),
+    body: [
+      ...list.slice(0, 10).map((a) => {
+        const url = a.videoId ? webUrl(`/video/${a.videoId}`) : a.channelId ? webUrl(`/channel/${a.channelId}`) : '';
+        return box('horizontal', [
+          dot(a.level === 'error' ? C.bad : C.warn, '8px'),
+          t(a.text, { size: 'xs', margin: 'md', flex: 1 }),
+          url ? t('›', { size: 'sm', weight: 'bold', flex: 0, color: C.muted }) : null,
+        ], { margin: 'sm', alignItems: 'flex-start', paddingTop: '2px', ...(url ? { action: link('Open', url) } : {}), ...(colors[a.channel] ? {} : {}) });
+      }),
+      list.length > 10 ? t(`…and ${list.length - 10} more on the web.`, { size: 'xxs', color: C.muted }) : null,
+    ],
+    web: '',
+  }));
+}
+
+/**
+ * "@<name> drafts": every draft or private post that still has to be made public by hand.
+ * drafts = [{ video, platform, at, color, privacy }].
+ */
+export function draftsMessage(drafts, { when = (x) => x } = {}) {
+  if (!drafts.length) return textMsg('No drafts waiting: nothing has to be published by hand ✓');
+  const anyPrivate = drafts.some((d) => ['private', 'limited'].includes(audienceOf(d)));
+  return flex(`${plural(drafts.length, 'draft')} to publish by hand`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('drafts'), title: `${plural(drafts.length, 'draft')} to finish`, sub: anyPrivate ? 'Publish or make each one public in the app, then tap it here' : 'Publish each one in the app, then tap it here', tone: 'warn' }),
+    body: drafts.slice(0, 10).map(({ video: v, platform, at, color, privacy }, i) => box('horizontal', [
+      dot(colorOf(color)),
+      box('vertical', [
+        t(`${nameOf(v)}`, { size: 'sm', weight: 'bold', maxLines: 2 }),
+        box('horizontal', [mark(platform, '14px'), t(audienceOf({ privacy }) === 'limited'
+          ? `${v.channel} · on ${PLATFORM_NAME[platform]}, only friends or followers can see it, since ${when(at)}`
+          : audienceOf({ privacy }) === 'private'
+          ? `${v.channel} · on ${PLATFORM_NAME[platform]}, only the account can see it, since ${when(at)}`
+          : `${v.channel} · in the ${PLATFORM_NAME[platform]} inbox since ${when(at)}`, { size: 'xxs', color: C.muted, flex: 1 })], { spacing: 'xs', alignItems: 'center' }),
+      ], { flex: 1, margin: 'md' }),
+    ], { margin: i ? 'md' : undefined, alignItems: 'center' })),
+    footer: buttonRows(drafts.slice(0, 4).map(({ video: v, platform }) => postback(`✓ ${nameOf(v)}`, data('public', { v: v.id, p: platform }), `${PLATFORM_NAME[platform]} is public now: ${nameOf(v)}`)), drafts.map(() => 'secondary')),
+    web: '',
+  }));
+}
+
+/**
+ * The short daily summary. `s` comes from Care.summary():
+ *   { day, yesterday, channels: [{ name, color, posted, drafts, failed, today, waiting, active, hold }], attention: [{ level, text }] }
+ * `checks` is how many hourly checks ran since the last summary. "posted" counts only
+ * what is really published; drafts are counted on their own.
+ */
+export function summaryMessage(s, { checks = null } = {}) {
+  const posted = s.channels.reduce((n, c) => n + c.posted, 0);
+  const drafts = s.channels.reduce((n, c) => n + (c.drafts || 0), 0);
+  const failed = s.channels.reduce((n, c) => n + c.failed, 0);
+  const needs = s.attention.filter((a) => a.level !== 'info');
+  const held = s.channels.filter((c) => c.hold);
+  const title = held.length ? `${held.map((c) => c.name).join(', ')}: uploads ON HOLD` : needs.length ? `${plural(needs.length, 'thing')} need${needs.length === 1 ? 's' : ''} attention` : 'All running fine';
+  const rows = s.channels.filter((c) => c.active || c.posted || c.failed || c.drafts || c.hold).slice(0, 8).map((c) => box('horizontal', [
+    dot(colorOf(c.color)),
+    t(c.name, { size: 'xs', weight: 'bold', flex: 1, margin: 'md', wrap: false }),
+    t(c.hold ? 'ON HOLD' : `${c.posted} published${c.drafts ? ` · ${c.drafts} draft${c.drafts === 1 ? '' : 's'}` : ''}${c.failed ? ` · ${c.failed} failed` : ''} · ${c.waiting} waiting`, { size: 'xxs', color: c.hold || c.failed ? C.bad : C.muted, flex: 0, align: 'end', weight: c.hold ? 'bold' : 'regular' }),
+  ], { margin: 'sm', alignItems: 'center' }));
+  // published / failed: yesterday. Drafts: every one still to finish, whatever its day.
+  const yest = `Yesterday: ${posted} published${failed ? `, ${failed} failed` : ''}${drafts ? ` · ${drafts} draft${drafts === 1 ? '' : 's'} still to finish` : ''}`;
+  return flex(`🗒 Daily summary: ${posted} published, ${failed} failed yesterday${drafts ? `; ${drafts} draft${drafts === 1 ? '' : 's'} still to finish` : ''}. ${title}.`, bubble({
+    header: plainHeader({ kicker: BRAND.kicker('daily summary'), title, sub: `${yest}${checks === null ? '' : ` · ${plural(checks, 'hourly check')} ran`}`, tone: held.length ? 'bad' : needs.length ? 'warn' : '' }),
+    body: [
+      ...rows,
+      needs.length ? sep('lg') : null,
+      ...needs.slice(0, 6).map((a) => box('horizontal', [
+        dot(a.level === 'error' ? C.bad : C.warn, '8px'),
+        t(a.text, { size: 'xs', margin: 'md', flex: 1 }),
+      ], { margin: 'sm', alignItems: 'flex-start', paddingTop: '2px' })),
+      needs.length > 6 ? t(`…and ${needs.length - 6} more on the web.`, { size: 'xxs', color: C.muted }) : null,
+    ],
+    web: '',
+  }));
+}
+
+export function infoMessage({ title, sub, lines = [], steps = [], buttons = [], tone = '', web = '', kicker = '' }) {
+  return flex(`${title}${sub ? ' · ' + sub : ''}`, bubble({
+    header: plainHeader({ title, sub, tone, kicker }),
+    body: [
+      ...lines.map((l) => t(l, { size: 'sm' })),
+      ...steps.map((st, i) => box('horizontal', [
+        t(String(i + 1), { size: 'xs', weight: 'bold', color: C.muted, flex: 0 }),
+        box('vertical', [
+          t(st.text, { size: 'sm', weight: st.cmd ? 'bold' : 'regular' }),
+          st.hint ? t(st.hint, { size: 'xxs', color: C.muted }) : null,
+        ], { flex: 1, margin: 'md' }),
+      ], { margin: 'sm', paddingAll: '8px', cornerRadius: 'md', ...(st.cmd ? { action: say(st.text, st.cmd), backgroundColor: C.panel2 } : {}) })),
+    ],
+    footer: buttons.length ? buttonRows(buttons.slice(0, 4)) : [],
+    web,
+  }));
+}
+
+export function helpMessage() {
+  const b = BRAND.at;
+  return infoMessage({
+    title: `Talk to ${b} like this`, sub: 'Tap a command below. Normal chat is ignored.',
+    steps: [
+      { text: `${b} today`, cmd: `${b} today`, hint: 'what needs you, then today\'s videos' },
+      { text: `${b} problems`, cmd: `${b} problems`, hint: 'only what needs a person' },
+      { text: `${b} drafts`, cmd: `${b} drafts`, hint: 'drafts still to publish by hand' },
+      { text: `${b} queue`, cmd: `${b} queue`, hint: 'what is waiting in Drive' },
+      { text: `${b} channels`, cmd: `${b} channels`, hint: 'platforms, accounts, time' },
+      { text: `${b} connect`, cmd: `${b} connect`, hint: 'sign-in links for accounts' },
+      { text: `${b} scan`, cmd: `${b} scan`, hint: 're-read Drive now' },
+      { text: `${b} status`, cmd: `${b} status`, hint: 'LINE messages left, AI, last checks' },
+      { text: `${b} board`, cmd: `${b} board`, hint: 'the web app' },
+      { text: `${b} <any question>`, hint: 'asks the AI about your videos' },
+    ],
+    web: '/help',
   });
 }

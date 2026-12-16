@@ -13,7 +13,7 @@ async function serve({ initFails = false } = {}) {
     cfg,
     init: async () => { inits++; if (initFails) throw new Error('The caller does not have permission'); },
     bot: { handle: async (e) => { handled.push(e); } },
-    scheduler: { tick: async ({ force }) => ({ ran: [force] }) },
+    scheduler: { tick: async ({ force }) => ({ ran: [force] }), publishAndReport: async (ids, by) => ({ ids, by }) },
     aiLabel: () => 'Fake AI',
   });
   const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
@@ -41,7 +41,7 @@ test('webhook: bad signature is refused; real events are handled', async () => {
   const s = await serve();
   try {
     assert.equal((await s.line({ events: [] }, 'wrong')).status, 401);
-    const ev = { type: 'message', source: { type: 'user', userId: 'U1' }, message: { type: 'text', text: 'งานฉัน' } };
+    const ev = { type: 'message', source: { type: 'user', userId: 'U1' }, message: { type: 'text', text: 'hi' } };
     assert.equal((await s.line({ events: [ev] })).status, 200);
     assert.equal(s.handled.length, 1);
   } finally { s.close(); }
@@ -64,7 +64,17 @@ test('/cron/tick needs the secret', async () => {
   const s = await serve();
   try {
     assert.equal((await fetch(`${s.base}/cron/tick`, { method: 'POST' })).status, 401);
-    const r = await fetch(`${s.base}/cron/tick?force=monday`, { method: 'POST', headers: { 'x-cron-secret': 'cron' } });
-    assert.deepEqual(await r.json(), { ran: ['monday'] });
+    const r = await fetch(`${s.base}/cron/tick?force=review`, { method: 'POST', headers: { 'x-cron-secret': 'cron' } });
+    assert.deepEqual(await r.json(), { ran: ['review'] });
+  } finally { s.close(); }
+});
+
+test('/jobs/publish needs the secret and answers when the upload is done', async () => {
+  const s = await serve();
+  try {
+    assert.equal((await fetch(`${s.base}/jobs/publish`, { method: 'POST' })).status, 401);
+    const r = await fetch(`${s.base}/jobs/publish`, { method: 'POST', headers: { 'x-cron-secret': 'cron', 'content-type': 'application/json' }, body: JSON.stringify({ ids: ['v1'], by: 'Jai' }) });
+    assert.equal(r.status, 202);
+    assert.deepEqual(await r.json(), { ids: ['v1'], by: 'Jai' });
   } finally { s.close(); }
 });
