@@ -47,22 +47,47 @@ const webUrl = (path = '') => { try { return WEB(path) || ''; } catch { return '
 const colorOf = (c) => normalizeColor(c) || C.noColor;
 
 // ---- primitives --------------------------------------------------------
-export const textMsg = (text, quickReply) => ({ type: 'text', text: String(text).slice(0, 4900), ...(quickReply ? { quickReply } : {}) });
-export const flex = (altText, contents, quickReply) => ({ type: 'flex', altText: String(altText).slice(0, 380), contents, ...(quickReply ? { quickReply } : {}) });
-const t = (text, o = {}) => ({ type: 'text', text: String(text || ' ').slice(0, 2000), wrap: true, size: 'sm', color: C.ink, ...o });
+/**
+ * At most `max` UTF-16 units (what LINE's limits count), cut by whole characters (never
+ * half an emoji: a lone half makes LINE refuse the whole message), with "…" when cut.
+ */
+export function clip(text, max) {
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  let out = '';
+  for (const ch of s) { if (out.length + ch.length > max - 1) break; out += ch; }
+  return `${out.trimEnd()}…`;
+}
+/**
+ * The size LINE may count for a card: its JSON with every non-ASCII character written as
+ * \uXXXX (6 bytes each). That is never less than what is sent (Thai is 3 bytes in UTF-8),
+ * so a card that fits by this count fits however LINE counts it.
+ */
+export function lineSize(obj) {
+  const js = JSON.stringify(obj) || '';
+  let n = js.length;
+  for (let i = 0; i < js.length; i++) if (js.charCodeAt(i) > 127) n += 5;
+  return n;
+}
+/** LINE refuses a carousel over 50 KB and a bubble over 30 KB: the bot stays below these. */
+export const CAROUSEL_MAX = 48_000;
+export const BUBBLE_MAX = 28_000;
+export const textMsg = (text, quickReply) => ({ type: 'text', text: clip(text, 4900), ...(quickReply ? { quickReply } : {}) });
+export const flex = (altText, contents, quickReply) => ({ type: 'flex', altText: clip(altText, 380), contents, ...(quickReply ? { quickReply } : {}) });
+const t = (text, o = {}) => ({ type: 'text', text: clip(text || ' ', 2000), wrap: true, size: 'sm', color: C.ink, ...o });
 const box = (layout, contents, o = {}) => ({ type: 'box', layout, contents: contents.filter(Boolean), ...o });
 const filler = () => ({ type: 'filler' });
 const dot = (color, size = '10px') => box('vertical', [filler()], { width: size, height: size, cornerRadius: 'xxl', backgroundColor: color, flex: 0 });
 const sep = (margin = 'md') => ({ type: 'separator', color: C.line, margin });
 
 export const data = (a, fields = {}) => new URLSearchParams({ a, ...fields }).toString();
-export const postback = (label, d, displayText) => ({ type: 'postback', label: label.slice(0, 20), data: d, ...(displayText ? { displayText: displayText.slice(0, 300) } : {}) });
+export const postback = (label, d, displayText) => ({ type: 'postback', label: clip(label, 20), data: d, ...(displayText ? { displayText: clip(displayText, 300) } : {}) });
 export const timePicker = (label, d, { initial, min } = {}) => ({
-  type: 'datetimepicker', label: label.slice(0, 20), data: d, mode: 'datetime',
+  type: 'datetimepicker', label: clip(label, 20), data: d, mode: 'datetime',
   ...(initial ? { initial } : {}), ...(min ? { min } : {}),
 });
-export const say = (label, text) => ({ type: 'message', label: label.slice(0, 20), text });
-export const link = (label, uri) => ({ type: 'uri', label: label.slice(0, 20), uri });
+export const say = (label, text) => ({ type: 'message', label: clip(label, 20), text: clip(text, 300) });
+export const link = (label, uri) => ({ type: 'uri', label: clip(label, 20), uri });
 export function quickReply(actions) { return { items: actions.slice(0, 13).map((action) => ({ type: 'action', action })) }; }
 
 /** Pill button. primary = dark ink, secondary = soft grey, danger = red outline. */
@@ -172,11 +197,30 @@ function bubble({ header, image, body = [], footer = [], web = '', size = 'kilo'
     },
   };
 }
-const carousel = (bubbles) => (bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles.slice(0, 12) });
+/**
+ * How many of `bubbles` (from the first) fit in one carousel: at most 12 and at most
+ * CAROUSEL_MAX by lineSize. Always at least one.
+ */
+export function fitting(bubbles, max = CAROUSEL_MAX) {
+  let n = Math.min(bubbles.length, 12);
+  while (n > 1 && lineSize({ type: 'carousel', contents: bubbles.slice(0, n) }) > max) n--;
+  return n;
+}
+/** A carousel that LINE takes: bubbles that would make it too big are left off the end. */
+const carousel = (bubbles) => {
+  const list = bubbles.slice(0, fitting(bubbles));
+  return list.length === 1 ? list[0] : { type: 'carousel', contents: list };
+};
 function chunk(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const plainOf = (r) => r.plain || (r.status === 'posted' ? '' : explain(r.error || '', r.platform).plain);
-const nameOf = (v) => v.title || v.episode || 'Untitled';
+const nameOf = (v) => clip(v.title || v.episode || 'Untitled', 150);
+/**
+ * How much of a video's post text a card carries. The card shows 3 lines of caption and
+ * 2 of hashtags; the whole text (a Thai caption can be 2,000 characters) would make the
+ * morning card too big for LINE (16 Dec 2026). The full text is on the web.
+ */
+export const CARD_TEXT = { caption: 240, hashtags: 160, note: 300 };
 
 // ---- video cards ---------------------------------------------------------
 /** A video's state in the shared words (kept for older callers: STATUS[v.status] = [label, tone]). */
@@ -221,15 +265,15 @@ export function videoBubble(v, { today, now = null, color = '', logo = '', platf
     tags([tag(st.label, st.tone), v.ai === 'yes' ? tag('AI label on', 'plain') : null]),
     t(nameOf(v), { weight: 'bold', size: 'md', margin: 'md' }),
     t(v.series ? `${v.series} · ${v.episode}` : v.episode, { size: 'xxs', color: C.muted }),
-    v.caption ? t(v.caption, { size: 'xs', color: C.muted, maxLines: 3, margin: 'sm' }) : null,
-    v.hashtags ? t(v.hashtags, { size: 'xxs', color: C.faint, maxLines: 2 }) : null,
+    v.caption ? t(clip(v.caption, CARD_TEXT.caption), { size: 'xs', color: C.muted, maxLines: 3, margin: 'sm' }) : null,
+    v.hashtags ? t(clip(v.hashtags, CARD_TEXT.hashtags), { size: 'xxs', color: C.faint, maxLines: 2 }) : null,
     slotLine(v, now || (today ? { day: today, time: '00:00' } : null)),
     hold && ['proposed', 'approved'].includes(v.status) ? t('All uploads for this channel are ON HOLD: nothing goes out until the hold is released.', { size: 'xxs', color: C.bad, weight: 'bold' }) : null,
     box('vertical', platformRows(st, { platforms, connected, accounts }), { margin: 'md' }),
     ...st.todo.slice(0, 4).map((x) => t(`→ ${x}`, { size: 'xxs', color: C.ink })),
     ...results.filter((r) => ['failed'].includes(r.status)).slice(0, 2).map((r) => t(`${PLATFORM_NAME[r.platform]}: ${plainOf(r)}`, { size: 'xxs', color: C.bad })),
     v.decided_by && ['approved', 'rejected'].includes(v.status) ? t(`${v.status === 'approved' ? 'Approved' : 'Rejected'} by ${v.decided_by}`, { size: 'xxs', color: C.muted }) : null,
-    v.note ? t(v.note, { size: 'xxs', color: C.muted }) : null,
+    v.note ? t(clip(v.note, CARD_TEXT.note), { size: 'xxs', color: C.muted }) : null,
   ];
   const image = links?.thumb ? { type: 'image', url: links.thumb, size: 'full', aspectRatio: '4:3', aspectMode: 'cover', ...(links.watch ? { action: link('Watch', links.watch) } : {}) } : undefined;
   return bubble({
@@ -346,7 +390,8 @@ export function reviewMessage(items, { today, now = null, skipped = 0, needs = [
     ], { alignItems: 'center' }),
     t(`${st.label}${st.lines.length ? ` · ${short(st)}` : ''}`, { size: 'xxs', color: TONE_COLOR[st.tone], margin: 'xs', offsetStart: '22px' }),
   ], { margin: 'sm' }));
-  const intro = bubble({
+  // `more`: videos left off the card (LINE takes at most 12 bubbles and 50 KB); they are on the web
+  const introOf = (more) => bubble({
     header: plainHeader({ kicker: BRAND.kicker('today'), title, sub: formatDay(today, today) === 'Today' ? 'What needs you first, then today\'s videos' : formatDay(today, today), tone: ask.length ? 'warn' : '' }),
     body: [
       ...ask.map(([text, c]) => box('horizontal', [dot(c, '8px'), t(text, { size: 'sm', weight: 'bold', margin: 'md', flex: 1 })], { margin: 'sm', alignItems: 'center' })),
@@ -357,14 +402,49 @@ export function reviewMessage(items, { today, now = null, skipped = 0, needs = [
       ...low.slice(0, 3).map((c) => box('horizontal', [dot(colorOf(c.color), '8px'), t(c.waiting ? `${c.name}: about ${plural(c.days, 'day')} of videos left in Drive` : `${c.name}: no videos left in Drive`, { size: 'xs', margin: 'md', color: c.days <= 1 ? C.bad : C.warn })], { margin: 'sm', alignItems: 'center' })),
       waiting.length ? t('Nothing is uploaded until someone taps Approve. Unanswered videos come back tomorrow.', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
       skipped ? t(`${plural(skipped, 'video')} from yesterday went back to the queue (no answer).`, { size: 'xxs', color: C.warn }) : null,
+      more ? t(`${plural(more, 'more video')} ${more === 1 ? 'is' : 'are'} only on the web (too many for one LINE card).`, { size: 'xxs', color: C.warn, weight: 'bold' }) : null,
     ],
     web: '',
   });
   // the videos that need the team first, then the rest of today's
   const rank = (i) => (i.st.key === 'waiting' ? 0 : drafts.includes(i) || checking.includes(i) ? 1 : 2);
-  const bubbles = [...withSt].sort((a, b) => rank(a) - rank(b)).slice(0, 11).map(({ video, st: _st, ...o }) => videoBubble(video, { today, now, ...o }));
+  const bubbles = [...withSt].sort((a, b) => rank(a) - rank(b)).map(({ video, st: _st, ...o }) => videoBubble(video, { today, now, ...o }));
+  // as many videos as fit (the most urgent first); the note on the first card counts the rest
+  let shown = bubbles.length;
+  for (;;) {
+    const n = fitting([introOf(bubbles.length - shown), ...bubbles.slice(0, shown)]) - 1;
+    if (n >= shown) break;
+    shown = n;
+  }
+  const intro = introOf(bubbles.length - shown);
   const alt = ask.length ? `📺 ${ask.map(([x]) => x.replace(/, then.*$/, '')).join(' · ')}` : `📺 Today: ${plural(items.length, 'video')}, nothing needs you`;
-  return flex(alt, carousel([intro, ...bubbles]));
+  return flex(alt, carousel([intro, ...bubbles.slice(0, shown)]));
+}
+
+/**
+ * The morning news as a short text, for when LINE refuses the card: the videos to approve
+ * (approving is on the web) and the web app's address. A text message LINE always takes.
+ */
+export function reviewText(waiting = [], { skipped = 0 } = {}) {
+  const url = webUrl('');
+  const lines = waiting.slice(0, 10).map((v) => `• ${v.channel} · ${nameOf(v)}${v.plan_time ? ` (${v.plan_time})` : ''}`);
+  return textMsg([
+    `📺 ${waiting.length ? `${plural(waiting.length, 'video')} to approve today` : 'Today'}`,
+    ...lines,
+    waiting.length > lines.length ? `…and ${waiting.length - lines.length} more` : '',
+    skipped ? `${plural(skipped, 'video')} from yesterday went back to the queue (no answer).` : '',
+    `The card could not be shown in LINE. Approve on the web${url ? `: ${url}` : ''} or type ${BRAND.cmd('today')}.`,
+  ].filter(Boolean).join('\n'));
+}
+
+/** After an upload, as a short text, for when LINE refuses the report card. */
+export function reportText(reports = []) {
+  const url = webUrl('');
+  const lines = reports.slice(0, 10).map(({ video: v, channel, results = [] }) => {
+    const st = videoState(v, results, { platforms: channel?.platformList || results.map((r) => r.platform), accounts: channel || {} });
+    return `• ${v.channel} · ${nameOf(v)}: ${st.label}`;
+  });
+  return textMsg([`📤 Upload report`, ...lines, reports.length > lines.length ? `…and ${reports.length - lines.length} more` : '', `Details on the web${url ? `: ${url}` : ''}.`].filter(Boolean).join('\n'));
 }
 
 /** After a tap: the same video, updated, plus a short line on top. */
@@ -509,7 +589,7 @@ export function queueMessage(list, today) {
       ]),
       empty.length ? t('In Drive: <Channel> / <Series, optional> / <Episode> / video.mp4 + post.txt (Title, Caption, Hashtags, AI).', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
     ],
-    footer: buttonRows(empty.slice(0, 4).map((x) => link(empty.length === 1 ? 'Open in Drive' : `${x.channel.name.slice(0, 11)} in Drive`, driveFolderUrl(x.channel.id))), empty.map(() => 'secondary')),
+    footer: buttonRows(empty.slice(0, 4).map((x) => link(empty.length === 1 ? 'Open in Drive' : `${clip(x.channel.name, 11)} in Drive`, driveFolderUrl(x.channel.id))), empty.map(() => 'secondary')),
     web: '',
   }));
 }
@@ -583,7 +663,7 @@ export function draftsMessage(drafts, { when = (x) => x } = {}) {
           : `${v.channel} · in the ${PLATFORM_NAME[platform]} inbox since ${when(at)}`, { size: 'xxs', color: C.muted, flex: 1 })], { spacing: 'xs', alignItems: 'center' }),
       ], { flex: 1, margin: 'md' }),
     ], { margin: i ? 'md' : undefined, alignItems: 'center' })),
-    footer: buttonRows(drafts.slice(0, 4).map(({ video: v, platform }) => postback(`✓ ${nameOf(v)}`.slice(0, 20), data('public', { v: v.id, p: platform }), `${PLATFORM_NAME[platform]} is public now: ${nameOf(v)}`)), drafts.map(() => 'secondary')),
+    footer: buttonRows(drafts.slice(0, 4).map(({ video: v, platform }) => postback(`✓ ${nameOf(v)}`, data('public', { v: v.id, p: platform }), `${PLATFORM_NAME[platform]} is public now: ${nameOf(v)}`)), drafts.map(() => 'secondary')),
     web: '',
   }));
 }
@@ -634,7 +714,7 @@ export function infoMessage({ title, sub, lines = [], steps = [], buttons = [], 
           t(st.text, { size: 'sm', weight: st.cmd ? 'bold' : 'regular' }),
           st.hint ? t(st.hint, { size: 'xxs', color: C.muted }) : null,
         ], { flex: 1, margin: 'md' }),
-      ], { margin: 'sm', paddingAll: '8px', cornerRadius: 'md', ...(st.cmd ? { action: say(st.text.slice(0, 20), st.cmd), backgroundColor: C.panel2 } : {}) })),
+      ], { margin: 'sm', paddingAll: '8px', cornerRadius: 'md', ...(st.cmd ? { action: say(st.text, st.cmd), backgroundColor: C.panel2 } : {}) })),
     ],
     footer: buttons.length ? buttonRows(buttons.slice(0, 4)) : [],
     web,

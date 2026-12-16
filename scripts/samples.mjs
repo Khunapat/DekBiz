@@ -35,6 +35,17 @@ export function samples(base = 'https://example.com', name = process.env.BOT_NAM
     ],
   };
   const now = { day: today, time: '09:30' };
+  // A morning card the size of a real one: Thai post text of 1,500+ characters per video (a
+  // caption file without labels is read whole), one video to approve and five drafts. LINE
+  // refused such a card for a week (over 50 KB) before the card text was cut (16 Dec 2026).
+  const para = 'ร้านก๋วยเตี๋ยวขายชามละห้าสิบบาท แต่กำไรจริงเหลือเท่าไหร่ ลองแยกต้นทุนทีละส่วน ทั้งเส้น น้ำซุป ค่าแรง ค่าเช่า และค่าแก๊ส 🍜 ';
+  const longThai = { title: `${para.repeat(2)}`.slice(0, 98), caption: [para.repeat(4), para.repeat(4), para.repeat(3), 'เสียงบรรยาย: AI'].join('\n\n'), hashtags: '#ธุรกิจ #ต้นทุน #กำไร #MBA #story' };
+  const tiktokDraft = [results[0], results[1]];
+  const bigToday = F.reviewMessage([{ video: { ...v, ...longThai, plan_time: '13:00' }, ...o, logo: '/assets/logos/abc.png?v=1' }], {
+    today, now, skipped: 1,
+    needs: [1, 2, 3, 4, 5].map((i) => ({ video: { ...v, ...longThai, id: `d${i}`, status: 'posted', plan_date: '2026-11-30' }, ...o, results: tiktokDraft, platforms: ['youtube', 'tiktok'] })),
+    low: [{ name: 'Cat Facts', color: '#C2410C', waiting: 0, days: 0 }],
+  });
   const draftOnly = [results[0], results[1]];
   const held = { platform: 'youtube', status: 'held', error: 'The same video file was posted to YouTube before: "The door" (Night Tales) on 28 Nov. Check it; tap "Post anyway" only if it should go out again.' };
   const attention = [
@@ -54,6 +65,7 @@ export function samples(base = 'https://example.com', name = process.env.BOT_NAM
         low: [{ name: 'Cat Facts', color: '#C2410C', waiting: 1, days: 1 }],
       }),
     },
+    { title: 'today card (long Thai post text, 6 videos)', message: bigToday },
     { title: 'today card (nothing needs you)', message: F.reviewMessage([{ video: { ...v, status: 'posted' }, ...o, results: [results[0]], platforms: ['youtube'] }], { today, now }) },
     { title: 'draft delivered (video)', message: F.videoMessage({ ...v, status: 'posted' }, { ...o, now, results: draftOnly, platforms: ['youtube', 'tiktok'], accounts: { tiktok: 'nighttales' } }, 'Draft') },
     { title: 'held duplicate (video)', message: F.videoMessage({ ...v, status: 'failed' }, { ...o, now, results: [held], platforms: ['youtube'] }, 'Needs checking') },

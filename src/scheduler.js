@@ -18,7 +18,7 @@ import { scanSentence, logResets, logKids } from './actions.js';
 import { noteLast } from './health.js';
 import { quietActivity } from './activity.js';
 import { statusFrom, countedPlatforms } from './library.js';
-import { refused } from './line.js';
+import { refused, lineSaid } from './line.js';
 import { randomUUID } from 'node:crypto';
 
 const STUCK_MS = 70 * 60_000;
@@ -158,7 +158,7 @@ export class Scheduler {
       let sentSummary = false;
       if (summaryCard && (mode === 'always' || await this.worthAlerting(daily.needs))) {
         sentSummary = await this.line.push(group, summaryCard, { kind: 'summary' }).catch(async (err) => {
-          await this.activity.error('push_failed', `LINE did not accept the daily summary card, so it was not sent: ${err?.message || err}`, { chat: 'schedule' });
+          await this.activity.error('push_failed', `LINE did not accept the daily summary card, so it was not sent: ${this.activity.clean(lineSaid(err), 300)}`, { chat: 'schedule' });
           return false;
         });
       }
@@ -184,20 +184,32 @@ export class Scheduler {
       // no clear answer: the same push again, same key (LINE drops it if the first one arrived)
       try { sent = await this.line.push(group, [msg, summaryCard], { kind: 'review', retryKey }); err = null; } catch (e) { err = e; }
     }
+    let plain = false;
     if (err) {
       // LINE turned the pair down (it cannot have delivered it): the review card goes alone
-      if (!summaryCard || !refused(err)) throw err;
+      if (!refused(err)) throw err;
       withSummary = false;
-      await this.activity.error('push_failed', `LINE did not accept the review card together with the daily summary card (${this.activity.clean(err?.message || err, 200)}). The review card is sent again without the summary.`, { chat: 'schedule' });
-      sent = await this.line.push(group, msg, { kind: 'review' });
+      if (summaryCard) {
+        await this.activity.error('push_failed', `LINE did not accept the review card together with the daily summary card (${this.activity.clean(lineSaid(err), 300)}). The review card is sent again without the summary.`, { chat: 'schedule' });
+        try { sent = await this.line.push(group, msg, { kind: 'review' }); err = null; } catch (e) { err = e; }
+      }
+      if (err) {
+        // LINE turned the card itself down (a refused push is not delivered and costs nothing):
+        // a short text with the videos goes instead, so the team still hears about them and
+        // can approve on the web. Without it one bad card stopped every upload (Dec 2026).
+        if (!refused(err)) throw err;
+        await this.activity.error('push_failed', `LINE did not accept the review card (${this.activity.clean(lineSaid(err), 300)}). A short text message with the videos to approve is sent instead; they can be approved on the web.`, { chat: 'schedule' });
+        sent = await this.line.push(group, F.reviewText(waiting, { skipped }), { kind: 'review' });
+        plain = true;
+      }
     }
     if (sent) {
       if (daily?.needs && withSummary) await this.rememberAlerts(daily.needs);
-      await this.activity.info('review_sent', `Sent the review card to the LINE group with ${waiting.length} video${waiting.length === 1 ? '' : 's'} to approve: ${waiting.map((v) => `"${v.title || v.episode}" (${v.channel}, ${v.plan_time})`).join(', ')}.${withSummary ? ' The daily summary card went with it.' : ''}`, { chat: 'schedule' });
+      await this.activity.info('review_sent', `Sent the review ${plain ? 'text (the card was refused by LINE)' : 'card'} to the LINE group with ${waiting.length} video${waiting.length === 1 ? '' : 's'} to approve: ${waiting.map((v) => `"${v.title || v.episode}" (${v.channel}, ${v.plan_time})`).join(', ')}.${withSummary ? ' The daily summary card went with it.' : ''}`, { chat: 'schedule' });
     } else {
       await this.activity.warn('push_skipped', `The review card for ${waiting.length} video${waiting.length === 1 ? '' : 's'} was NOT sent: the month's LINE message allowance is nearly used up. The videos can still be approved on the web.`, { chat: 'schedule' });
     }
-    return { planned: today.length, waiting: waiting.length, sent, summary: sent && withSummary };
+    return { planned: today.length, waiting: waiting.length, sent, summary: sent && withSummary, ...(plain ? { plain: true } : {}) };
   }
 
   /** A stand-alone alert is worth a push only when something is new, or was last said 3+ days ago. */
@@ -247,8 +259,10 @@ export class Scheduler {
       // The uploads are done whatever happens to this card: a LINE problem here is logged, not thrown.
       const results = reports.map((r) => `"${r.video.title || r.video.episode}" ${r.video.status}`).join(', ');
       sent = await this.line.push(group, F.reportMessage(reports), { kind: 'report', essential: failed }).catch(async (err) => {
-        await Promise.resolve(this.activity.error('push_failed', `The upload report card could not be sent to LINE (${this.activity.clean(err?.message || err, 200)}). The uploads themselves are done: ${results}. See the web app for details.`, { chat: 'schedule' })).catch(() => {});
-        return null;
+        await Promise.resolve(this.activity.error('push_failed', `The upload report card could not be sent to LINE (${this.activity.clean(lineSaid(err), 300)}). The uploads themselves are done: ${results}. ${refused(err) ? 'A short text report is sent instead.' : 'See the web app for details.'}`, { chat: 'schedule' })).catch(() => {});
+        // LINE turned the card itself down (not delivered, costs nothing): the same news as a short text
+        if (!refused(err)) return null;
+        return this.line.push(group, F.reportText(reports), { kind: 'report', essential: failed }).catch(() => null);
       });
       if (sent === false) await this.activity.warn('push_skipped', `The upload report card was NOT sent to LINE (the month's message allowance is used up). Results: ${results}.`, { chat: 'schedule' });
       sent = !!sent;

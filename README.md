@@ -520,7 +520,10 @@ saying which columns are missing, and tries again on every start.
 
 - `npm test` runs every test offline: fake LINE, Drive, Sheet, AI and platforms.
 - `npm run validate-cards` checks every card against LINE's Flex rules offline, and asks
-  LINE itself when `LINE_CHANNEL_ACCESS_TOKEN` is set (as it is in Cloud Shell).
+  LINE itself when `LINE_CHANNEL_ACCESS_TOKEN` is set (as it is in Cloud Shell). One sample is a
+  morning card the size of a real Thai one (LINE refuses a carousel over 50 KB).
+- If LINE ever refuses the morning card or an upload report, the group gets a short text
+  instead (the videos, and the web app's address), and the Log row quotes LINE's reason.
 - `npm run preview` serves the web app with made-up channels on `http://localhost:8099/board`.
 - `npm run cards > cards.html` draws every sample card as a web page (close to LINE, not
   exact); add `-- --assets http://localhost:8099` while the preview runs to see the marks.

@@ -18,6 +18,17 @@ import { messagingApi } from '@line/bot-sdk';
 export const lineStatus = (err) => Number(err?.status ?? err?.statusCode ?? err?.originalError?.response?.status) || 0;
 /** LINE itself turned the message down (a 4xx other than "too many" and "already sent"): sending the same again cannot work. */
 export const refused = (err) => { const s = lineStatus(err); return s >= 400 && s < 500 && s !== 409 && s !== 429; };
+/**
+ * What LINE said, in its own words: "400 - Bad Request" alone does not say what is wrong,
+ * the answer's body does ("Too large flex message. The maximum size of JSON data that
+ * defines a carousel is 50 KB."). Falls back to the error's own message.
+ */
+export function lineSaid(err) {
+  let body = err?.body ?? err?.originalError?.response?.data;
+  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { return `${err?.message || err}: ${body}`.slice(0, 600); } }
+  const words = [body?.message, ...(Array.isArray(body?.details) ? body.details.map((d) => [d?.property, d?.message].filter(Boolean).join(': ')) : [])].filter(Boolean);
+  return words.length ? words.join(' ') : String(err?.message || err);
+}
 
 const LINE_COUNT_TTL_MS = 10 * 60_000;
 

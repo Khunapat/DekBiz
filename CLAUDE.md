@@ -111,6 +111,14 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Colour belongs to channels (`color` column, `src/colors.js`); the app's own frame stays
   neutral. Every LINE card has the channel's colour band and an "Open on the web" link,
   and must pass `npm run validate-cards`.
+- **Cards must fit LINE** (a carousel 50 KB, a bubble 30 KB, 12 bubbles): LINE refuses the whole
+  push otherwise. For a week in Dec 2026 the 08:00 card was refused (whole Thai captions plus
+  five draft reminders, about 73 KB), so nothing was approved or uploaded. Cards carry only a
+  piece of the post text (`CARD_TEXT`, `clip` by whole characters); `carousel()` keeps only the
+  bubbles that fit by `lineSize` (every non-ASCII character counted as 6 bytes), and the morning
+  card says how many videos are only on the web. If LINE still refuses the review or report card,
+  a short text goes instead (`reviewText` / `reportText`, same one push) and the log row has
+  LINE's own words (`lineSaid`). Tests: `test/cardsize.test.js`; `samples.mjs` has a Thai-sized card.
 - **Never touch Jai's other bots** (`norse-bot`, `delta-edu-bot`) or other Google Cloud
   projects: own folder `~/dekbiz`, own `.env`, own Cloud Run service `dekbiz-bot`, service
   account, LINE channel, Sheet.
@@ -177,6 +185,9 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Branch `claude/fb-length-plain-captions` (off `claude/dekbiz-publishing` at 68a39d5): Facebook has no
   length pre-check any more; caption files without labels are read as a whole; "Use new post text"
   for partly sent videos. No new pushes, no new columns.
+- Branch `claude/card-size-fix` (off `claude/dekbiz-publishing` at fd3686d): the morning card fits
+  LINE again (see "Cards must fit LINE"); a text goes instead of a refused review/report card.
+  No new pushes (the text replaces a card that LINE did not deliver), no new columns.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform
