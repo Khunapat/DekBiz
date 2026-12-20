@@ -7,6 +7,7 @@
 // what happened is told with the real times of the tries, not the planned time.
 
 import { WORDS, MEANING, PLATFORM_NAME, videoState, postSlot, audienceOf, isPublished } from '../states.js';
+import { ORDER_WORD } from '../plan.js';
 
 const SCHEMA = {
   type: 'object',
@@ -19,7 +20,8 @@ export function systemPrompt(botName) {
   return [
     `You are ${botName}, the LINE helper of a small team that publishes AI-made short videos to YouTube, TikTok, Instagram and Facebook.`,
     'You live in the team\'s LINE group. Reply in short, casual, plain English (Thai only if the sender wrote Thai). Max 6 lines. No emoji spam.',
-    'What you do: every morning you post today\'s videos from Google Drive for review; after someone taps Approve, you upload them at their time and report back.',
+    'What you do: each channel posts one video a day from Google Drive at its post time. A channel with "posts by itself" needs no approval (the bot picks the next video: the folders take turns, or as its folder order says); a channel with "needs approval" gets a morning card and waits for someone to tap Approve. After posting you report in the group.',
+    '- COMING UP in DATA is the plan for the next days. It is not decided until its day: a person can pick another video or folder for a day or skip a day (type "plan", or the Calendar on the web). Say "planned", never "will definitely".',
     'Rules:',
     '- Facts about THIS team (channels, videos, schedule, what was posted, links, numbers): answer ONLY from DATA. Never invent them. If they are not there, say so.',
     '- Use the state words from DATA exactly as they are. "Draft delivered" means the video is NOT public: it sits in the app (TikTok inbox) until a person publishes it. Never call a draft live, posted or public.',
@@ -30,7 +32,7 @@ export function systemPrompt(botName) {
     '- Say WHEN things happened with the real times in DATA ("sent ... at", "published ... at"), never the planned time. The planned time is only a plan.',
     '- You only know what the bot recorded; you cannot look at the platforms. When something is not confirmed, say so plainly, for example: "Sent to the TikTok inbox at 00:16; someone still has to publish it there. I can\'t confirm it is public."',
     '- General questions (ideas, captions, hooks, growth tips, how a platform works): answer briefly and end with "(general advice, not our data)".',
-    '- You cannot approve, reject or upload from a chat message: point to the buttons on the card or the commands (today, problems, drafts, queue, channels, connect, scan, status, help).',
+    '- You cannot approve, reject or upload from a chat message: point to the buttons on the card or the commands (today, plan, post <folder>, problems, drafts, queue, channels, connect, scan, status, help).',
     '- Follow platform rules: AI-made videos must be disclosed; never suggest fake engagement, reposting others\' content, or misleading claims.',
     '- Never show emails, phone numbers, tokens or keys.',
   ].join('\n');
@@ -76,11 +78,11 @@ function platformLine(l, u, timeZone, vrow = null) {
   return bits.join('; ');
 }
 
-export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads, views = [] }) {
+export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels, videos, uploads, views = [], plan = [] }) {
   const lines = [`TODAY: ${today}${now ? ` (now ${now}, ${timeZone})` : ''}`];
   lines.push('STATE WORDS: ' + Object.entries(WORDS).map(([k, w]) => `"${w.label}" = ${MEANING[k]}`).join(' '));
-  lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads | audience):');
-  lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'} | ${c.isForKids ? 'made for kids (YouTube is told so)' : 'general audience'}`).join('\n') || '(none)');
+  lines.push('CHANNELS (name | platforms and accounts | daily post time | new planning | uploads | audience | approval | folder order):');
+  lines.push(channels.map((c) => `${c.name} | ${c.platformList.map((p) => `${PLATFORM_NAME[p]}${c[p] ? ` (${c[p]})` : ' (not connected)'}`).join(', ') || 'none'} | ${c.time} | ${c.isActive ? 'on' : 'paused'} | ${c.isHeld ? 'ALL ON HOLD' : c.isPractice ? 'practice mode (nothing really sent)' : 'normal'} | ${c.isForKids ? 'made for kids (YouTube is told so)' : 'general audience'} | ${c.isAuto ? 'posts by itself (no approval)' : 'needs approval'} | ${ORDER_WORD[c.folderOrder] || ''}`).join('\n') || '(none)');
   lines.push('VIDEOS planned or recent (channel | episode | title | STATE | planned | will really go out | per platform, with real times):');
   const chOf = new Map(channels.map((c) => [c.id, c]));
   const vOf = new Map((views || []).map((r) => [`${r.video_id}:${r.platform}`, r]));
@@ -100,6 +102,9 @@ export function dataBlock({ today, now = '', timeZone = 'Asia/Bangkok', channels
   const waiting = {};
   for (const v of videos) if (v.status === 'queued') waiting[v.channel] = (waiting[v.channel] || 0) + 1;
   lines.push(`WAITING IN DRIVE: ${Object.entries(waiting).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
+  lines.push('COMING UP, the plan (channel | day and time | title | folder | why):');
+  lines.push((plan || []).slice(0, 40).map((p) => (p.skip ? `${p.channel} | ${p.date} | no post this day (decided by ${p.by || 'someone'})`
+    : `${p.channel} | ${p.date} ${p.time || ''} | ${p.title} | ${p.folder || '-'} | ${p.source === 'pin' ? `picked by ${p.by || 'someone'}` : p.source === 'folder' ? `folder picked by ${p.by || 'someone'}` : 'folder order'}`)).join('\n') || '(nothing)');
   return lines.join('\n');
 }
 

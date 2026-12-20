@@ -4,7 +4,8 @@
 //   - Care             gathers what needs attention (accounts, queues running low)
 //                      and the numbers for the daily summary
 
-import { PLATFORMS, PLATFORM_NAME } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, missedWords } from './library.js';
+import { folderOf, folderName } from './plan.js';
 import { tokenKey } from './tokens.js';
 import { addDays, formatDay } from './dates.js';
 import { videoState, isDraft, isPublished, nothingSent } from './states.js';
@@ -216,9 +217,29 @@ export class Care {
         if (a.state === 'broken' || a.state === 'expired') items.push({ key: `broken:${p}:${ch.id}`, level: 'error', channel: ch.name, channelId: ch.id, platform: p, text: `${ch.name}: the ${name} sign-in stopped working. Connect it again.` });
         if (a.state === 'expiring') items.push({ key: `expiring:${p}:${ch.id}`, level: 'warning', channel: ch.name, channelId: ch.id, platform: p, text: `${ch.name}: ${a.text.replace('the sign-in', `the ${name} sign-in`)}. Connect it again before then.` });
       }
-      const waiting = videos.filter((v) => v.channel_id === ch.id && v.status === 'queued').length;
+      const mine = videos.filter((v) => v.channel_id === ch.id);
+      const queued = mine.filter((v) => v.status === 'queued').length;
+      let waiting = queued;
+      if (ch.isAuto) {
+        // A channel that posts by itself: a day on which it posted nothing is said out loud
+        // (the one thing here that may cause a push), and so is what keeps a folder waiting.
+        const rec = await this.library.missed(ch).catch(() => null);
+        if (rec) {
+          items.push({ key: `missed:${ch.id}:${rec.day}`, kind: 'missed', level: 'error', channel: ch.name, channelId: ch.id, platform: '', text: `${ch.name} posted nothing ${rec.day === today ? 'today' : 'yesterday'}: ${missedWords(rec, ch, this.cfg.schedule.autoLateHours)}.` });
+        }
+        const { inOrder, waits } = this.library.autoOrder(ch, mine);
+        for (const w of waits.slice(0, 3)) {
+          const f = folderName(folderOf(w.video));
+          items.push({ key: `notready:${w.video.id}`, kind: 'notready', quiet: true, level: 'warning', channel: ch.name, channelId: ch.id, videoId: w.video.id, platform: '', text: w.why === 'copy'
+            ? `${ch.name}: "${w.video.title || w.video.episode}" looks like a second copy of an episode that was already sent, so "${f}" waits. Open it: pick a day for it, or tap "Don't post this one".`
+            : `${ch.name}: "${w.video.title || w.video.episode}" has no post text in Drive, so "${f}" waits: nothing after it is posted by itself. Add its post.txt.` });
+        }
+        // only what it can really post by itself counts as "left"
+        waiting = inOrder.length;
+        if (!waiting && queued) items.push({ key: `stuck:${ch.id}`, level: 'error', channel: ch.name, channelId: ch.id, platform: '', text: `${ch.name} has nothing it can post by itself: ${queued} video${queued === 1 ? ' waits' : 's wait'} in Drive, but none is ready.` });
+      }
       const days = Math.floor(waiting / per);
-      if (days <= this.cfg.care.lowQueueDays) {
+      if (days <= this.cfg.care.lowQueueDays && (waiting || !queued)) {
         items.push({
           key: waiting ? `low:${ch.id}` : `empty:${ch.id}`, level: waiting ? 'warning' : 'error', channel: ch.name, channelId: ch.id, platform: '',
           text: waiting ? `${ch.name} has only ${waiting} video${waiting === 1 ? '' : 's'} left in Drive (about ${days} day${days === 1 ? '' : 's'}).` : `${ch.name} has no videos left in Drive.`,

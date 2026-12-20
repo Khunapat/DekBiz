@@ -53,10 +53,10 @@ h1{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:0}p{margin:0}.mut
 const PRIVACY = (name) => `<h1>${esc(name)} privacy policy</h1>
 <p>${esc(name)} is a private tool used by one small team to publish its own videos to its own YouTube, TikTok, Instagram and Facebook accounts.</p>
 <p><b>What it stores:</b> the team's LINE user ids and display names, the team's video titles, captions and upload results, and a log of what the tool did (in the team's own Google Sheet), and the sign-in tokens of the team's own platform accounts (in Google Cloud Secret Manager). It does not collect data about anyone else, and it does not sell or share data.</p>
-<p><b>What it does with your platform account:</b> only uploads videos that a team member approved, to the account that was connected, reads the account name to show which account is connected, and reads the view, like, comment and share counts of the videos it posted there, to show them to the team (kept in the team's Google Sheet).</p>
+<p><b>What it does with your platform account:</b> only uploads the team's own videos from its Google Drive folder, on the daily schedule the team set or after a team member approved them, to the account that was connected, reads the account name to show which account is connected, and reads the view, like, comment and share counts of the videos it posted there, to show them to the team (kept in the team's Google Sheet).</p>
 <p><b>Removing access:</b> disconnect the account in the web app, or remove the app in your platform account settings (Google: myaccount.google.com/permissions; TikTok, Instagram and Facebook: Settings &gt; Apps), and the tokens stop working. Ask the team to delete the stored rows and tokens at any time.</p>`;
 const TERMS = (name) => `<h1>${esc(name)} terms</h1>
-<p>${esc(name)} is a private publishing tool for one team. Only members of the team's LINE group can use it. Every upload needs a team member's approval. Users are responsible for the content they publish and for following each platform's rules, including labelling AI-generated content. The tool is provided as is, without warranty.</p>`;
+<p>${esc(name)} is a private publishing tool for one team. Only members of the team's LINE group can use it. Videos are uploaded on the schedule the team set up (a team member can pick, skip or stop any of them) or after a team member's approval. Users are responsible for the content they publish and for following each platform's rules, including labelling AI-generated content. The tool is provided as is, without warranty.</p>`;
 
 /**
  * `shell({ preview })` gives the web app's page (from src/board/routes.js);
@@ -75,7 +75,7 @@ export function webRoutes({ cfg, init, library, drive, tokens, platforms, links,
   r.use('/assets', express.static(PUBLIC_DIR, { maxAge: '1h', index: false, fallthrough: true }));
   // The front door: a public page that says what this is and links on (the platform apps list it as the home page).
   r.get('/', (_req, res) => res.send(page('Home', `<h1>${esc(B.name)}</h1>
-    <p>A private tool one small team uses to publish its own short videos to YouTube, TikTok, Instagram and Facebook, after a team member approves each one in LINE.</p>
+    <p>A private tool one small team uses to publish its own short videos to YouTube, TikTok, Instagram and Facebook, on a daily schedule the team controls from LINE.</p>
     <p class="muted">Only members of the team's LINE group can sign in.</p>
     <p><a class="btn primary" href="/board">Open the web app</a></p>`)));
   r.get('/privacy', (_req, res) => res.send(page('Privacy', PRIVACY(B.name))));

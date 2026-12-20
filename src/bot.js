@@ -8,14 +8,16 @@
 import { AiOff, AiResting } from './ai/index.js';
 import { ask } from './ai/ask.js';
 import * as F from './flex.js';
-import { PLATFORMS, PLATFORM_NAME } from './library.js';
-import { isDraft } from './states.js';
+import { PLATFORMS, PLATFORM_NAME, blockedWord } from './library.js';
+import { isDraft, videoState } from './states.js';
 import { logoPath } from './logos.js';
 import { noteLast, LAST_KEY } from './health.js';
 import { DAY } from './links.js';
 import { makeBrand } from './brand.js';
 import { Actions, whyNot } from './actions.js';
 import { quietActivity } from './activity.js';
+import { folderName } from './plan.js';
+import { isDayKey, addDays, formatDay } from './dates.js';
 
 /** Commands (after the @mention). Returns { cmd, ...args } or null. */
 export function command(text) {
@@ -23,10 +25,14 @@ export function command(text) {
   let m;
   if ((m = /^use this group\s*(\S*)$/i.exec(s))) return { cmd: 'register', code: m[1] };
   if (/^(help|\?|menu|commands?)$/i.test(s)) return { cmd: 'help' };
-  if (/^(today|plan|review)$/i.test(s)) return { cmd: 'today' };
+  if (/^(today|review)$/i.test(s)) return { cmd: 'today' };
+  // the plan: the next days of every channel ("next" used to mean the queue, "plan" today's card)
+  if (/^(plan|next|week|calendar|schedule|coming up)$/i.test(s)) return { cmd: 'plan' };
+  // "post Story B": the next post comes from that folder
+  if ((m = /^post\b\s*(.*)$/i.exec(s))) return { cmd: 'post', rest: m[1] };
   if (/^(problems?|issues?|attention|todo)$/i.test(s)) return { cmd: 'problems' };
   if (/^drafts?$/i.test(s)) return { cmd: 'drafts' };
-  if (/^(queue|waiting|next)$/i.test(s)) return { cmd: 'queue' };
+  if (/^(queue|waiting)$/i.test(s)) return { cmd: 'queue' };
   if (/^channels?$/i.test(s)) return { cmd: 'channels' };
   if ((m = /^connect\b\s*(.*)$/i.exec(s))) return { cmd: 'connect', rest: m[1] };
   if (/^(scan|sync|refresh|check drive)$/i.test(s)) return { cmd: 'scan' };
@@ -72,7 +78,7 @@ export class Bot {
       if (c.isTeam) return this.reply(c, F.helpMessage());
       if (c.teamSet) return; // another group: stay quiet
       return this.reply(c, F.infoMessage({
-        title: `Hi, I'm ${this.name} 👋`, sub: 'I post your videos after you approve them',
+        title: `Hi, I'm ${this.name} 👋`, sub: this.cfg.autoPost ? 'I post your videos from Drive every day' : 'I post your videos after you approve them',
         steps: [{ text: `Type: @${this.name} use this group <code>` }, { text: 'The code is in Cloud Shell (end of setup)' }],
       }));
     }
@@ -126,8 +132,10 @@ export class Bot {
     await this.activity.info('register_group', `${c.name} made this LINE group the team group. Everyone in it can now approve uploads and use the web app.`, { who: c.name, chat: 'LINE' });
     return this.reply(c, [
       F.infoMessage({
-        title: `This is now the ${this.name} team group ✓`, sub: 'Everyone here can approve uploads',
-        lines: [`Every day at ${String(this.cfg.schedule.reviewHour).padStart(2, '0')}:00 I post the videos to review. Nothing is uploaded until someone taps Approve.`],
+        title: `This is now the ${this.name} team group ✓`, sub: this.cfg.autoPost ? 'Everyone here can change the plan' : 'Everyone here can approve uploads',
+        lines: [this.cfg.autoPost
+          ? `Each channel posts its next video by itself every day at its post time (${this.cfg.schedule.uploadTime} unless you change it), then I report here. Type "${this.brand.cmd('plan')}" to see what is next, pick another video or skip a day.`
+          : `Every day at ${String(this.cfg.schedule.reviewHour).padStart(2, '0')}:00 I post the videos to review. Nothing is uploaded until someone taps Approve.`],
         buttons: [F.say('Channels', `@${this.name} channels`), F.say('Help', `@${this.name} help`)],
       }),
     ]);
@@ -146,9 +154,13 @@ export class Bot {
     switch (cmd.cmd) {
       case 'help': return this.reply(c, F.helpMessage());
       case 'today': {
-        const msg = await this.todayMessage();
-        return this.reply(c, msg || F.textMsg(`Nothing planned for today and nothing needs you. Type "@${this.name} queue" to see what's waiting.`));
+        // today's videos and what needs a person, then what the auto-post channels post next
+        const [msg, next] = [await this.todayMessage(), await this.nextUpMessage().catch(() => null)];
+        if (msg || next) return this.reply(c, [msg, next]);
+        return this.reply(c, F.textMsg(`Nothing planned for today and nothing needs you. Type "@${this.name} queue" to see what's waiting.`));
       }
+      case 'plan': return this.reply(c, await this.planMessage());
+      case 'post': return this.postFrom(c, cmd.rest);
       case 'problems': {
         const items = this.care ? await this.care.attention() : [];
         return this.reply(c, F.problemsMessage(items));
@@ -221,8 +233,9 @@ export class Bot {
    * The Today card, from what is true now: today's videos, plus videos from other days
    * that still need a person (drafts to publish, uploads to check), plus channels low on videos.
    */
-  async todayMessage({ skipped = 0 } = {}) {
-    const list = await this.library.today();
+  async todayMessage({ skipped = 0, only = null } = {}) {
+    // `only`: which of today's videos to show (the morning card leaves out auto-post channels)
+    const list = (await this.library.today()).filter((v) => !only || only(v));
     const now = this.library.clock();
     const items = [];
     for (const video of list) items.push({ video, ...(await this.viewOf(video)) });
@@ -264,8 +277,17 @@ export class Bot {
   async queueMessage() {
     const [channels, videos] = await Promise.all([this.library.liveChannels(), this.library.videos()]);
     const { day } = this.library.clock();
+    const pins = await this.library.pins().catch(() => []);
+    const nextOf = async (channel) => {
+      const row = this.nextRow(await this.library.plan(channel, { days: 2, videos, pins }).catch(() => [{ picks: [] }, { picks: [] }]));
+      return row?.picks?.[0] ? { date: row.date, time: channel.time, video: row.picks[0].video } : null;
+    };
+    const nexts = new Map();
+    for (const channel of channels) nexts.set(channel.id, await nextOf(channel));
     return F.queueMessage(channels.map((channel) => ({
       channel,
+      // its folders (they take turns) and what the plan says goes out next
+      folders: this.library.folders(channel, videos.filter((v) => v.channel_id === channel.id)), next: nexts.get(channel.id),
       queued: videos.filter((v) => v.channel_id === channel.id && v.status === 'queued'),
       planned: videos.filter((v) => v.channel_id === channel.id && ['proposed', 'approved', 'uploading'].includes(v.status) && v.plan_date >= day),
     })), day);
@@ -303,6 +325,130 @@ export class Bot {
     if (!rows.length) return F.textMsg(`Pick platforms first: @${this.name} channels`);
     const open = rows.filter((r) => !r.connected || want);
     return F.connectMessage(open.map((r) => ({ ...r, ready: r.ready })));
+  }
+
+  // ---- the plan ---------------------------------------------------------------
+  /** The day a channel's next post is decided for: today while today can still get one, else tomorrow. */
+  nextRow(rows) {
+    const [today, tomorrow] = rows;
+    return today.open && (today.picks.length || today.skip) ? today : tomorrow || today;
+  }
+
+  /** Why a channel with videos waiting has nothing to post: its folders wait at a video that is not ready ('' otherwise). */
+  waitWord(ch, mine) {
+    const { inOrder, waits } = this.library.autoOrder(ch, mine);
+    if (inOrder.length || !waits[0]) return '';
+    const name = F.clip(waits[0].video.title || waits[0].video.episode || 'a video', 40);
+    return waits[0].why === 'copy' ? `Waiting: "${name}" looks like a second copy` : `Waiting: "${name}" has no post text`;
+  }
+
+  /** "Next up": what each channel in auto-post mode posts next (null when no channel is). */
+  async nextUpMessage() {
+    const [channels, videos, pins] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.pins()]);
+    const items = [];
+    // every channel that posts by itself, also one that cannot right now (paused, on hold): the card says so
+    for (const ch of channels.filter((c) => c.isAuto)) {
+      const row = this.nextRow(await this.library.plan(ch, { days: 2, videos, pins }));
+      const mine = videos.filter((v) => v.channel_id === ch.id);
+      const left = mine.filter((v) => this.library.pickable(v, ch)).length;
+      items.push({ channel: ch, date: row.date, row, blocked: blockedWord(ch), left, wait: this.waitWord(ch, mine) });
+    }
+    return F.nextUpMessage(items, { today: this.library.clock().day });
+  }
+
+  /** "@<name> plan": the next 7 days of every channel. */
+  async planMessage() {
+    const [channels, videos, pins] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.pins()]);
+    const list = [];
+    const ups = await this.library.uploads().catch(() => []);
+    for (const ch of channels) {
+      const rows = await this.library.plan(ch, { days: 7, videos, pins });
+      // the real state of a video already planned or posted for a day (a draft or a failure is never shown as done)
+      const states = {};
+      for (const v of rows.flatMap((r) => r.taken || [])) {
+        const st = videoState(v, ups.filter((u) => u.video_id === v.id), { platforms: ch.platformList, accounts: ch, hold: ch.isHeld });
+        states[v.id] = { key: st.key, label: st.label };
+      }
+      list.push({ channel: ch, rows, logo: logoPath(ch), blocked: ch.isActive ? blockedWord(ch) : '', wait: this.waitWord(ch, videos.filter((v) => v.channel_id === ch.id)), states });
+    }
+    return F.planMessage(list, { today: this.library.clock().day });
+  }
+
+  /** One day of one channel, with the buttons to change it. Today's video, once it is decided, is shown as it is. */
+  async dayMessage(channelId, date) {
+    const ch = await this.library.channel(channelId);
+    if (!ch) return F.textMsg('That channel is gone.');
+    if (ch.isRemoved) return F.textMsg(whyNot({ why: 'removed' }));
+    const { day } = this.library.clock();
+    if (!isDayKey(date)) return F.textMsg('Pick a day.');
+    if (date < day) return F.textMsg('That day has passed. Pick today or a later day.');
+    if (date > addDays(day, 180)) return F.textMsg('That is more than 180 days ahead. Pick a nearer day.');
+    const [row] = await this.library.plan(ch, { from: date, days: 1 });
+    if (!row.picks.length && !row.skip && row.taken.length) {
+      // a video is already planned or posted for that day: it is shown as it is
+      const v = row.taken[0];
+      return F.videoMessage(v, await this.viewOf(v), `${date === day ? 'Today' : formatDay(date, day)} on ${ch.name}`);
+    }
+    const v = row.picks[0]?.video || null;
+    const mine = (await this.library.videos()).filter((x) => x.channel_id === ch.id);
+    return F.dayMessage({ channel: ch, date, row, today: day, links: v ? this.mediaLinks(v) : null, logo: logoPath(ch), blocked: ch.isActive ? blockedWord(ch) : '', wait: this.waitWord(ch, mine) });
+  }
+
+  /** The folders and videos a channel can post on `date` (the pick list). */
+  async chooseMessage(channelId, date) {
+    const ch = await this.library.channel(channelId);
+    if (!ch) return F.textMsg('That channel is gone.');
+    if (ch.isRemoved) return F.textMsg(whyNot({ why: 'removed' }));
+    const { day } = this.library.clock();
+    const mine = (await this.library.videos()).filter((v) => v.channel_id === ch.id);
+    const pickable = mine.filter((v) => this.library.pickable(v, ch));
+    const folders = this.library.folders(ch, mine);
+    const [row] = isDayKey(date) && date >= day ? await this.library.plan(ch, { from: date, days: 1 }) : [null];
+    const cur = row?.picks?.[0]?.video?.id || '';
+    // the next video of each folder first, then the ones after them
+    const firsts = folders.map((f) => f.next);
+    const videos = [...firsts, ...pickable.filter((v) => !firsts.includes(v))].filter((v) => v.id !== cur);
+    return F.chooseMessage({ channel: ch, date, today: day, folders, videos, logo: logoPath(ch) });
+  }
+
+  /**
+   * "@<name> post <folder>": the channel's next post comes from that folder. The name must
+   * match one folder of one channel; otherwise the choices are shown as buttons (never a guess).
+   */
+  async postFrom(c, rest = '') {
+    const want = String(rest || '').trim().toLowerCase();
+    const [channels, videos, pins] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.pins()]);
+    const all = [];
+    for (const ch of channels.filter((x) => x.isActive)) {
+      for (const f of this.library.folders(ch, videos.filter((v) => v.channel_id === ch.id))) all.push({ ch, f });
+    }
+    if (!all.length) {
+      const active = channels.filter((x) => x.isActive);
+      const waits = active.map((ch) => this.waitWord(ch, videos.filter((v) => v.channel_id === ch.id))).filter(Boolean);
+      return this.reply(c, F.textMsg(!active.length && channels.length ? 'Every channel is paused, so there is nothing to pick.'
+        : waits.length ? `Nothing can be picked right now. ${waits[0]}. Add its post text in Drive, or pick a certain video on the Calendar on the web.`
+          : 'No videos are waiting in Drive, so there is nothing to pick.'));
+    }
+    const nameOf = (x) => folderName(x.f.name).toLowerCase();
+    const exact = all.filter((x) => want && (nameOf(x) === want || `${x.ch.name} ${folderName(x.f.name)}`.toLowerCase() === want));
+    // otherwise only a name that STARTS with what was typed, at a word's end ("story c" for "Story C part 2"); anything looser is asked, never guessed
+    const starts = (name) => name.startsWith(want) && (name.length === want.length || /\s/.test(name[want.length]));
+    const pool = exact.length ? exact : all.filter((x) => want && (starts(nameOf(x)) || starts(`${x.ch.name} ${folderName(x.f.name)}`.toLowerCase())));
+    const dayOf = async (ch) => this.nextRow(await this.library.plan(ch, { days: 2, videos, pins })).date;
+    if (pool.length === 1) {
+      const { ch, f } = pool[0];
+      const date = await dayOf(ch);
+      const r = await this.actions.pin(ch.id, date, { kind: 'folder', folder: f.name }, c.name || 'someone', 'LINE');
+      return r.ok ? this.reply(c, [F.textMsg(r.text), await this.dayMessage(ch.id, date)]) : this.reply(c, F.textMsg(r.text));
+    }
+    // none or several: the choices as buttons
+    const shown = (pool.length ? pool : all).slice(0, 12);
+    const buttons = [];
+    for (const { ch, f } of shown) {
+      buttons.push(F.postback(F.clip(channels.length > 1 ? `${ch.name}: ${folderName(f.name)}` : folderName(f.name), 20), F.data('pinf', { c: ch.id, d: await dayOf(ch), f: f.key }), `${ch.name}: post from ${folderName(f.name)}`));
+    }
+    const lead = !want ? 'Which folder should the next post come from?' : pool.length ? `More than one folder fits "${F.clip(rest.trim(), 40)}". Which one?` : `No folder is called "${F.clip(rest.trim(), 40)}". Which one did you mean?`;
+    return this.reply(c, F.textMsg(`${lead}\n${shown.map(({ ch, f }) => `• ${ch.name}: ${folderName(f.name)} (${f.waiting} waiting)`).join('\n')}`, F.quickReply(buttons)));
   }
 
   // ---- buttons -------------------------------------------------------------
@@ -372,6 +518,26 @@ export class Bot {
       case 'confirm': {
         const r = await A.confirmPosted(id, by, 'LINE', { checked: p.has('t') ? p.get('t') : null });
         return r.ok ? this.videoReply(c, r.video, r.text) : say(r);
+      }
+      // ---- the plan: open a day, pick a video or a folder for it, skip it, back to automatic
+      case 'day': return this.reply(c, await this.dayMessage(p.get('c'), String(params.date || p.get('d') || '')));
+      case 'choose': return this.reply(c, await this.chooseMessage(p.get('c'), String(p.get('d') || '')));
+      case 'pinv': case 'pinf': case 'skip': case 'unpin': {
+        const ch = p.get('c');
+        const date = String(p.get('d') || '');
+        let r;
+        if (a === 'unpin') r = await A.unpin(ch, date, by, 'LINE');
+        else if (a === 'skip') r = await A.pin(ch, date, { kind: 'skip' }, by, 'LINE');
+        else if (a === 'pinv') r = await A.pin(ch, date, { kind: 'video', video: p.get('v') }, by, 'LINE');
+        else {
+          // the button carries a short key of the folder's name (a Thai name would not fit)
+          const channel = await this.library.channel(ch);
+          const mine = channel ? (await this.library.videos()).filter((v) => v.channel_id === ch) : [];
+          const f = (channel ? this.library.folders(channel, mine) : []).find((x) => x.key === p.get('f'));
+          if (!f) return this.reply(c, F.textMsg('That folder has no videos waiting any more. Open the day again to see what can be picked.'));
+          r = await A.pin(ch, date, { kind: 'folder', folder: f.name }, by, 'LINE');
+        }
+        return r.ok ? this.reply(c, [F.textMsg(r.text), await this.dayMessage(ch, date)]) : say(r);
       }
       case 'plat': {
         const r = await A.togglePlatform(p.get('c'), p.get('p'), by, 'LINE');

@@ -1,10 +1,11 @@
 # Relay: a LINE bot and web app that publishes a team's videos
 
-Relay lives in the team's LINE group and on one web app. Each morning it shows the
-videos waiting in Google Drive. Someone taps **Approve** (in LINE or on the web), and
-at the planned time Relay uploads the video to the channel's platforms: **YouTube,
-TikTok, Instagram and Facebook**. Then it reports back with links, or with what failed
-and why.
+Relay lives in the team's LINE group and on one web app. Every day, at each channel's
+post time (08:00 unless changed), it posts the channel's next video from Google Drive to
+the channel's platforms: **YouTube, TikTok, Instagram and Facebook**. Then it reports
+back with links, or with what failed and why, and says what comes next. Nobody has to
+approve anything (**auto-post**); a channel can be switched back to "ask for an approval
+each morning" at any time.
 
 One bot serves **many channels**. A channel is one top-level folder in Drive (for
 example "DekBiz" or "Night Tales"), with its own accounts, post time and colour.
@@ -13,10 +14,48 @@ example "DekBiz" or "Night Tales"), with its own accounts, post time and colour.
 (`public/logo.svg`). Change either and every card and page follows. In this file
 `@Relay` means `@<BOT_NAME>`.
 
-Videos are made elsewhere (AI tools) and saved to Drive. Relay never makes videos, and
-it never uploads anything without an Approve.
+Videos are made elsewhere (AI tools) and saved to Drive. Relay never makes videos. On a
+channel with auto-post off it never uploads anything without an Approve.
 
-## How a day goes
+## Auto-post, folder order and the calendar
+
+- **Auto-post** (per channel; Channels column `auto_post` = `yes`): at the channel's post
+  time the bot approves the day's video itself (in the log: "auto-post") and it goes out
+  through the same pipeline as a video a person approved: never twice, hold, the last look
+  at Drive, the duplicate-file hold, all as before. One push per hour that uploaded
+  something: the **report card**, a **Next up** card (what each channel posts next, with
+  a Change button) and, in the morning, the daily summary, all in the same push.
+- **Folder order** (per channel; `folder_order`): a channel's videos sit in folders inside
+  its Drive folder (three kinds of content = three folders). `turns` (the default): the
+  folders take turns, A, B, C, A, B, C. `shuffle`: a different folder each day, as if by
+  chance. `order`: finish the first folder, then the next (how it was before). Inside a
+  folder the episodes always go in order.
+- **The calendar** (web: Calendar; LINE: `@Relay plan`): what every channel posts on each
+  day. Tap a day to pick **a certain video**, **the next video of a folder**, or **no post
+  this day**; "Back to automatic" takes the decision back. A video picked for a later day
+  is kept for that day (its folder goes on with the next episode meanwhile). Decisions are
+  rows of the **Plan** tab. `@Relay post Story B` = the next post comes from that folder.
+- **What auto-post will not post by itself**: a video with **no post text** (no `post.txt`
+  with a caption, hashtags or a title of its own), and an episode that looks like a second
+  copy of one already sent (same folder and episode name). Its **folder waits** there (the
+  other folders go on) and the web says so; nothing is skipped over. "Never post this one"
+  (Reject) on a queued video stops it for good; Undo brings it back.
+- **A day with nothing posted is said out loud**: when a channel's post window ends with
+  nothing sent and nobody chose that, one log row says why, and the next daily summary is
+  pushed because of it ("DekBiz posted nothing yesterday: ...").
+- **Late**: if the bot could not post at the post hour, it tries at the next
+  `AUTO_LATE_HOURS` (2) hourly checks; later than that the day is left out. A video that
+  came into Drive fewer than `AUTO_SETTLE_MINUTES` (30) ago waits one check.
+- **Not in practice mode**: a channel in practice mode is not auto-posted (it would use up
+  the queue without sending anything). **TikTok** still only gets a draft in the app's
+  inbox until TikTok audits the app: someone has to publish it there.
+- **Switching it on and off**: channel Settings > Auto-post on the web (an empty cell
+  means "needs approval"). `AUTO_POST=off` in `.env` switches it off for every channel.
+  The update that brought auto-post switched it on once for every channel that was
+  posting for real (planning on, an account connected, not in practice mode), moved the
+  old default 13:00 to 08:00, told the group with one message, and started the next day.
+
+## How a day goes (a channel that still needs an approval)
 
 1. **Every hour**: Relay re-reads the Drive folder and finds new episodes (no pushes).
 2. **08:00** (`REVIEW_HOUR`): each active channel gets its next episode (`PER_CHANNEL_PER_DAY`,
@@ -51,10 +90,12 @@ it never uploads anything without an Approve.
 | Type | What happens (no AI) |
 | --- | --- |
 | `@Relay use this group <code>` | Once: makes this the team group. The code is `GROUP_CODE`, shown at the end of `setup.sh`. Other groups are ignored. |
-| `@Relay today` | Today's card again (free reply): what needs the team first, then today's videos with one line per platform, then channels running low. |
+| `@Relay today` | Today's card again (free reply): what needs the team first, then today's videos with one line per platform, then channels running low; then the **Next up** card (what each auto-post channel posts next). |
+| `@Relay plan` (or `next`, `week`, `calendar`) | The next 7 days of every channel, one card per channel. Tap a day to open it: **Pick another** (a folder or a video), **No post this day**, **Back to automatic**, **Never post this**. The 📅 button opens any other day. |
+| `@Relay post <folder>` | The channel's next post comes from that folder ("post Story B"). An unclear name shows the choices as buttons; nothing is guessed. |
 | `@Relay problems` | Everything that needs a person: drafts to finish, tries to check, failures, holds, sign-ins, low queues. |
 | `@Relay drafts` | Every draft still to be published by hand, with an "It's public now" button each. |
-| `@Relay queue` | What's waiting in Drive per channel, and what's planned. An empty channel gets an **Open in Drive** button and the folder layout. |
+| `@Relay queue` | What's waiting in Drive per channel (per folder when a channel has several), what's planned and what the plan posts next. An empty channel gets an **Open in Drive** button and the folder layout. |
 | `@Relay channels` | One summary card per channel (platforms, accounts, post time, hold/paused) with **Manage on the web**. Settings are changed on the web. |
 | `@Relay connect` | Signed links (30 min) to connect each channel's accounts. They open in the phone's browser. |
 | `@Relay scan` | Re-read Drive now. |
@@ -69,6 +110,14 @@ display name only: no emails and no phone numbers.
 
 Every card has the channel's **colour band** with its name, a clear title, the status in
 plain words and an **Open on the web** link.
+
+## Going back to approvals
+
+Fastest, for every channel: add `AUTO_POST=off` to `~/dekbiz/.env` and run
+`./scripts/setup.sh` again. For one channel: its Settings on the web > Auto-post off.
+Post times stay where they are (08:00 after the update): change them per channel in
+Settings > Post time. Days picked on the calendar stay in the Plan tab and apply again
+when auto-post is switched back on.
 
 ## The web app (`/board`)
 
@@ -436,13 +485,17 @@ Read it on the web's Activity page, or in the Sheet.
 
 | What | Pushes | With 3 people in the group |
 | --- | --- | --- |
-| 08:00 review card + daily summary (only when there's something to review) | 1 a day | 3 a day ≈ **90 / month** |
-| Upload report (one card per upload hour) | 1 per upload hour | 3 a day ≈ **90 / month** |
+| Auto-post: upload report + Next up + (in the morning) the daily summary, all in ONE push per upload hour | 1 per upload hour | 3 a day ≈ **90 / month** |
+| Channels that need an approval: the 08:00 review card + daily summary (only when there's something to review) | 1 a day | 3 a day ≈ **90 / month** more |
+| ...and their own upload report when it is at another hour than the auto-post channels | 1 per upload hour | 3 a day ≈ **90 / month** more |
+| The one-time "now posts by itself" message at the update | once | 3, once |
 | Daily summary on its own (only on a day with no review card, and only when something new needs attention or it has waited 3 days) | 0–1 a day | usually a few a month, at most 3 each |
 | Taps, commands (also `problems` and `drafts`), questions, everything on the web | replies / none: free | 0 |
 
-About **180 a month** when all channels post at the same hour. Each extra upload hour
-in a day adds about 90 a month. `REPORT_MODE=failures` only pushes the report when
+About **90 a month** when every channel is on auto-post at the same hour (it was about
+180 with the morning card). Each extra upload hour in a day adds about 90 a month, and
+so does keeping channels on approval (the morning card). A day on which an auto-post
+channel posted nothing costs one summary push the next morning (3). `REPORT_MODE=failures` only pushes the report when
 something failed (≈ 90 a month in total). `DAILY_SUMMARY=always` would add up to one push
 per member on every day without a review card. The bot keeps its own count and LINE's,
 and stops daily posts at 90% of the month (270), so it never goes over. Failure reports
@@ -460,7 +513,11 @@ end**; existing columns and rows are never reordered or cleared.
   ("Hold all uploads": when and who; empty = not on hold), **practice** (`yes` = practice mode),
   then **for_kids** (`yes` = made for kids: YouTube is told so),
   then **removed_at** / **removed_by** (the channel was removed from the system: when and who;
-  empty = in use. The row stays as history; see "Removing a channel")
+  empty = in use. The row stays as history; see "Removing a channel"),
+  then **auto_post** (`yes` = the channel posts by itself; empty or `no` = it asks for an approval)
+  and **folder_order** (`turns`, `shuffle` or `order`; empty = `turns`)
+- **Plan**: the days decided by hand, one row per channel and day: id (`<channel>|<date>`), date,
+  channel_id, kind (`video`, `folder`, `skip`; empty = taken back), video_id, folder, by, at
 - **Videos**: one row per episode folder: Drive ids, channel, series, episode, title, caption,
   hashtags, ai, status, plan_date, plan_time, decided_by..., then (round 2) **md5**, **modified**,
   **duration** (the video file as Drive sees it), **approved_sig** (what was approved),
@@ -477,7 +534,9 @@ end**; existing columns and rows are never reordered or cleared.
   "gained in the last 7/30 days"), published_at. Read-only numbers; see [Views](#views)
 - **Kv**: team group, push counter, notices, account health, dismissed reminders, the scan and
   archive locks, `stats:last` (time of the last Drive check, hourly run and AI answer) and
-  `views:last` (time of the last views check and its problems per channel and platform)
+  `views:last` (time of the last views check and its problems per channel and platform),
+  `autopost:started` / `autopost:from` (when the update switched auto-post on, and the first
+  day it may post) and `autopost:missed:<channel>` (the last day a channel posted nothing, and why)
 - **Log**: time, who, chat, action, detail, **level, channel, video, platform**
 - **LogArchive**: the same columns; rows older than about a year
 
@@ -537,7 +596,8 @@ saying which columns are missing, and tries again on every start.
 - `src/logos.js`: channel logos (square PNG fitted for a round spot; served at `/assets/logos/`); `public/platforms/`: platform marks
 - `src/bot.js`: group handling, commands, buttons
 - `src/actions.js`: every action a person can take (approve, retry, settings...); LINE buttons and the web both call it
-- `src/scheduler.js`: hourly tick: Drive sync, 08:00 review + daily summary, uploads and reports, daily account check and log tidy
+- `src/plan.js`: the plan: which video a channel posts on which day (`planDays`: folder order, the days decided by hand); pure, no clock
+- `src/scheduler.js`: hourly tick: Drive sync, auto-post (the bot approves the day's pick), 08:00 review + daily summary for channels that need an approval, uploads and reports (with Next up), daily account check and log tidy
 - `src/library.js`: channels and videos in the Sheet; plan, approve, reject, swap, time;
   `liveChannels()` (every channel not removed: use it for lists) and `channel(id)` (also a removed one)
 - `src/drive.js`: Drive scan, `post.txt`, streaming

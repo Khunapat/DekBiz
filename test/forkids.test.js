@@ -125,7 +125,7 @@ test('the for_kids cell: only a clear yes is on; anything unclear is OFF and say
   assert.equal(forKidsNoteOf({ for_kids: 'no' }), '');
   assert.equal(forKidsNoteOf({ for_kids: 'yes' }), '');
   assert.match(forKidsNoteOf({ for_kids: 'y' }), /The Sheet's for_kids cell says "y": treated as OFF, so YouTube is told it is NOT made for kids/);
-  assert.deepEqual(SCHEMA.Channels.slice(SCHEMA.Channels.indexOf('practice')), ['practice', 'for_kids', 'removed_at', 'removed_by'], 'new columns only after the old ones');
+  assert.deepEqual(SCHEMA.Channels.slice(SCHEMA.Channels.indexOf('practice')), ['practice', 'for_kids', 'removed_at', 'removed_by', 'auto_post', 'folder_order'], 'new columns only after the old ones');
 });
 
 test('the approval fingerprint holds "Made for kids": switching it asks again; approvals from before count as off', () => {

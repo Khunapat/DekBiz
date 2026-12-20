@@ -116,7 +116,7 @@ ask LIFF_ID "LIFF ID (looks like 2001234567-AbCdEfGh), Enter to skip" "" optiona
 [ -n "$(getenv BOT_NAME)" ]       || setenv BOT_NAME "Relay"
 [ -n "$(getenv TIMEZONE)" ]       || setenv TIMEZONE "Asia/Bangkok"
 [ -n "$(getenv REVIEW_HOUR)" ]    || setenv REVIEW_HOUR "8"
-[ -n "$(getenv UPLOAD_TIME)" ]    || setenv UPLOAD_TIME "13:00"
+[ -n "$(getenv POST_TIME)" ]      || setenv POST_TIME "08:00"
 [ -n "$(getenv TIKTOK_MODE)" ]    || setenv TIKTOK_MODE "inbox"
 [ -n "$(getenv GEMINI_MODELS)" ]  || setenv GEMINI_MODELS "gemini-3.8-flash,gemini-3.6-flash,gemini-3-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
 [ -n "$(getenv CRON_SECRET)" ]    || setenv CRON_SECRET "$(rand 16)"
@@ -159,7 +159,7 @@ deploy() {
     const fs = require("fs");
     const keep = ["LINE_CHANNEL_SECRET","LINE_CHANNEL_ACCESS_TOKEN","SHEET_ID","DRIVE_FOLDER_ID","GROUP_CODE","GEMINI_API_KEY",
       "GEMINI_MODELS","ANTHROPIC_API_KEY","CLAUDE_MODEL","LLM_PROVIDER","BOT_NAME","TIMEZONE","CRON_SECRET","SESSION_SECRET",
-      "REVIEW_HOUR","UPLOAD_TIME","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
+      "REVIEW_HOUR","UPLOAD_TIME","POST_TIME","AUTO_POST","AUTO_LATE_HOURS","AUTO_SETTLE_MINUTES","PER_CHANNEL_PER_DAY","REPORT_MODE","PUSH_MONTHLY_LIMIT","PUBLIC_URL","SERVICE_NAME",
       "TOKEN_SECRET","GCP_PROJECT","YOUTUBE_CLIENT_ID","YOUTUBE_CLIENT_SECRET","YOUTUBE_PRIVACY","YOUTUBE_CATEGORY",
       "TIKTOK_CLIENT_KEY","TIKTOK_CLIENT_SECRET","TIKTOK_MODE","TIKTOK_PRIVACY",
       "META_APP_ID","META_APP_SECRET","META_LOGIN_CONFIG_ID","INSTAGRAM_LOGIN_CONFIG_ID","META_PAGE_IDS","META_GRAPH_VERSION","AI_CAPTION_NOTE","LIFF_ID","LINE_LOGIN_CHANNEL_ID","DRY_RUN",
@@ -186,7 +186,7 @@ else
   gcloud scheduler jobs create http "$JOB" --location "$REGION" --schedule "0 * * * *" --time-zone "Asia/Bangkok" \
     --uri "$URL/cron/tick" --http-method POST --headers "$HDR" --attempt-deadline 1800s >/dev/null
 fi
-note "$JOB: every hour on the hour (review card at $(getenv REVIEW_HOUR):00 Bangkok)"
+note "$JOB: every hour on the hour (channels post by themselves at their post time, $(getenv POST_TIME) unless changed; the card for channels that need an approval goes out at $(getenv REVIEW_HOUR):00 Bangkok)"
 
 bold "6/7  LINE webhook and card check"
 LINE_CHANNEL_ACCESS_TOKEN="$(getenv LINE_CHANNEL_ACCESS_TOKEN)" node scripts/set-webhook.js "$URL/webhook" || note "Set it by hand: $URL/webhook"

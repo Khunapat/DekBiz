@@ -5,8 +5,9 @@
 // Each method returns { ok, text, video? / channel? }: `text` is one plain
 // sentence saying what happened (shown in LINE and on the web).
 
-import { PLATFORMS, PLATFORM_NAME, dupOk, fileChangedNote, isFileChanged } from './library.js';
-import { roundUpHour, isDayKey, isTime, formatDay } from './dates.js';
+import { PLATFORMS, PLATFORM_NAME, dupOk, fileChangedNote, isFileChanged, resetNote } from './library.js';
+import { roundUpHour, isDayKey, isTime, formatDay, addDays } from './dates.js';
+import { ORDERS, ORDER_WORD, PIN_KINDS, folderOf, folderName } from './plan.js';
 import { sayChanges, isDraft, isPractice, nothingSent, isPublished, postSlot } from './states.js';
 import { tokenKey } from './tokens.js';
 import { normalizeColor } from './colors.js';
@@ -46,6 +47,7 @@ export function whyNot(r) {
   if (s === 'bad time') return 'Pick a date and time.';
   if (s === 'on hold') return 'All uploads for this channel are on hold. Release the hold on the channel\'s Settings first.';
   if (s === 'removed') return 'This channel was removed: nothing is planned or posted for it. It can be restored on the web (Help).';
+  if (s === 'no plan tab') return 'This could not be saved just now: the Sheet\'s "Plan" tab is busy or not there yet (the bot adds it at its next start). Try again in a minute.';
   return `Can't do that now (status: ${s}).`;
 }
 
@@ -96,8 +98,16 @@ export class Actions {
   // ---- videos ----------------------------------------------------------------
   /** `seen`: the version the person was shown (states.viewSig), from the card or the web page. */
   async approve(id, by, via = 'LINE', { seen } = {}) {
-    const gone = await this.removedNo(await this.library.video(id));
+    const v0 = await this.library.video(id);
+    const gone = await this.removedNo(v0);
     if (gone) return gone;
+    // A channel that posts by itself: an Approve from an old card on a video that is back in
+    // the queue would send a second video today, on top of the automatic one. Days are
+    // decided in the plan there.
+    const ch0 = v0 ? await this.library.channel(v0.channel_id) : null;
+    if (ch0?.isAuto && v0.status === 'queued') {
+      return { ok: false, why: 'auto', video: v0, text: `${ch0.name} posts by itself now, so this old Approve button does nothing. To post "${title(v0)}" on a certain day, open it on the web and tap "Pick a day", or type "${this.brand?.cmd?.('plan') || 'plan'}".` };
+    }
     const r = await this.library.approve(id, by, { seen });
     if (!r.ok && r.why === 'old card') {
       return { ok: false, why: 'changed', video: r.video, changes: [], text: via === 'LINE' ? 'Not approved: this button is from a card made before an update, so it cannot show which version you saw. Here is the video as it is now: approve it from this card if it looks right.' : 'Not approved: reload the page and look at the video again, then approve.' };
@@ -189,7 +199,7 @@ export class Actions {
       await this.activity.warn('approval_reset', `${by} tried to send "${title(v)}" again, but its video file in Drive was replaced after ${v.decided_by || 'someone'} approved it. Nothing was sent; it waits until someone approves the new file (or the approved file is put back).`, this.about(v, by, via));
       return { ok: false, why: 'changed', video: kept.video || v, text: `Nothing was sent: the video file in Drive was replaced after it was approved. ${via === 'LINE' ? 'Open the video on the web and tap "Approve the new file"' : 'Tap "Approve the new file"'} if the new file should go out, or put the approved file back.` };
     }
-    const back = await this.library.change(v.id, (cur) => (cur.status === from ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.` } : cur.status));
+    const back = await this.library.change(v.id, (cur) => (cur.status === from ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: resetNote(sayChanges(changes), cur.decided_by) } : cur.status));
     await logResets(this.activity, [{ video: back.video || v, changes, by: v.decided_by }], { who: by, chat: via, cause });
     return { ok: false, why: 'changed', video: back.video || v, text: `Nothing was sent: ${sayChanges(changes)} changed after it was approved. It is back to waiting for approval.` };
   }
@@ -479,6 +489,9 @@ export class Actions {
    *   practice true = nothing is really sent; results say "practice"
    *   forKids  true = "Made for kids": YouTube is told the videos are made for children
    *            (selfDeclaredMadeForKids). Approved videos of the channel must be approved again.
+   *   auto     true = auto-post: the channel posts the day's video by itself at its post time;
+   *            false = its videos wait for an approval (the morning card), as before auto-post.
+   *   folderOrder  'turns' | 'shuffle' | 'order': which of the channel's folders is next.
    */
   async updateChannel(channelId, patch, by, via = 'web') {
     const cur = await this.library.channel(channelId);
@@ -498,9 +511,9 @@ export class Actions {
     }
     if (patch.active !== undefined) {
       next.active = patch.active ? 'yes' : 'no';
-      if (!!patch.active !== cur.isActive) said.push(patch.active ? 'new planning switched back on' : 'new planning paused (no new videos are proposed; approved ones still go out)');
+      if (!!patch.active !== cur.isActive) said.push(patch.active ? 'new planning switched back on' : cur.isAuto ? 'paused (nothing is posted by itself until it is started again)' : 'new planning paused (no new videos are proposed; approved ones still go out)');
     }
-    const header = (patch.hold !== undefined || patch.practice !== undefined || patch.forKids !== undefined) ? await this.db.headerOf('Channels') : [];
+    const header = (patch.hold !== undefined || patch.practice !== undefined || patch.forKids !== undefined || patch.auto !== undefined || patch.folderOrder !== undefined) ? await this.db.headerOf('Channels') : [];
     if (patch.hold !== undefined && !!patch.hold !== cur.isHeld) {
       if (!header.includes('hold_at')) return { ok: false, status: 409, text: 'The hold cannot be saved yet: the Channels tab of the Sheet has no "hold_at" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
       Object.assign(next, patch.hold ? { hold_at: this.library.stamp(), hold_by: by } : { hold_at: '', hold_by: '' });
@@ -517,6 +530,21 @@ export class Actions {
       next.for_kids = patch.forKids ? 'yes' : '';
       said.push(patch.forKids ? 'made for kids ON (YouTube: no comments, no personalised ads)' : 'made for kids OFF (YouTube is told the videos are not for children)');
     }
+    if (patch.auto === true && !this.cfg?.autoPost) return { ok: false, status: 409, text: 'Auto-post is switched off for the whole system (AUTO_POST=off in the settings file). Remove that line and run the setup script again to use it.' };
+    if (patch.auto !== undefined && !!patch.auto !== !!cur.isAuto) {
+      if (!header.includes('auto_post')) return { ok: false, status: 409, text: 'Auto-post cannot be saved yet: the Channels tab of the Sheet has no "auto_post" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
+      next.auto_post = patch.auto ? 'yes' : 'no';
+      said.push(patch.auto ? `auto-post ON (it posts by itself every day at ${next.time || cur.time}; no approval is asked)` : 'auto-post OFF (its videos wait for an approval again)');
+    }
+    if (patch.folderOrder !== undefined) {
+      const order = String(patch.folderOrder || '').trim().toLowerCase();
+      if (!ORDERS.includes(order)) return { ok: false, status: 400, text: 'Folder order must be turns, shuffle or order.' };
+      if (order !== cur.folderOrder) {
+        if (!header.includes('folder_order')) return { ok: false, status: 409, text: 'The folder order cannot be saved yet: the Channels tab of the Sheet has no "folder_order" column. Add a few empty columns at the right end of that tab; the bot adds it at its next start.' };
+        next.folder_order = order;
+        said.push(`folder order: ${ORDER_WORD[order].toLowerCase()} (was: ${ORDER_WORD[cur.folderOrder].toLowerCase()})`);
+      }
+    }
     if (patch.color !== undefined) {
       const color = normalizeColor(patch.color);
       if (!color) return { ok: false, status: 400, text: 'Colour must look like #2F6A9E' };
@@ -530,7 +558,7 @@ export class Actions {
     const channel = await this.library.updateChannel(cur.id, next);
     // remembered at once, so the hourly check does not report it again as a Sheet edit
     if (kidsChanged) await this.library.seenKids([{ id: cur.id, isForKids: !!patch.forKids }]).catch(() => {});
-    if (said.length) await this.activity[next.hold_at || next.practice === '' || next.for_kids === '' ? 'warn' : 'info']('settings', `${by} changed ${cur.name}: ${said.join('; ')}.`, this.aboutCh(cur, by, via));
+    if (said.length) await this.activity[next.hold_at || next.practice === '' || next.for_kids === '' || next.auto_post === 'yes' ? 'warn' : 'info']('settings', `${by} changed ${cur.name}: ${said.join('; ')}.`, this.aboutCh(cur, by, via));
     if (next.platforms !== undefined && next.platforms !== cur.platformList.join(', ')) await this.recheck(cur.id, by, via, 'the platforms changed');
     // an approval was given for the setting as it was: approved videos are asked about again
     if (kidsChanged) await this.recheck(cur.id, by, via, '"Made for kids" was switched');
@@ -542,7 +570,7 @@ export class Actions {
     if (!isTime(time)) return { ok: false, text: 'Pick a time with the button.' };
     const r = await this.updateChannel(channelId, { time }, by, via);
     if (!r.ok) return { ok: false, why: r.why, text: r.why === 'removed' ? r.text : 'That channel is gone.' };
-    return { ok: true, channel: r.channel, text: `🕐 ${r.channel.name} now posts at ${time} (from the next review card).` };
+    return { ok: true, channel: r.channel, text: `🕐 ${r.channel.name} now posts at ${time}${r.channel.isAuto ? '' : ' (from the next review card)'}.` };
   }
 
   async toggleActive(channelId, by, via = 'LINE') {
@@ -551,7 +579,8 @@ export class Actions {
     const gone = this.chRemovedNo(cur);
     if (gone) return gone;
     const r = await this.updateChannel(cur.id, { active: !cur.isActive }, by, via);
-    return { ok: true, channel: r.channel, text: cur.isActive ? `⏸ New planning paused for ${cur.name}: no new videos are proposed. Approved ones still go out.` : `▶ New planning is back on for ${cur.name}.` };
+    const paused = cur.isAuto ? `⏸ ${cur.name} is paused: nothing is posted by itself until it is started again.` : `⏸ New planning paused for ${cur.name}: no new videos are proposed. Approved ones still go out.`;
+    return { ok: true, channel: r.channel, text: cur.isActive ? paused : `▶ New planning is back on for ${cur.name}.` };
   }
 
   /** An account was connected (called after the platform's sign-in came back). */
@@ -637,6 +666,8 @@ export class Actions {
     const m = await this.library.markRemoved(ch.id, by);
     if (!m.ok) return m.why === 'removed' ? { ok: false, status: 409, why: 'removed', text: `${ch.name} was already removed.` } : { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
     const moved = await this.library.requeueChannel(ch.id).catch(() => 0);
+    // the days decided by hand are a plan too: none of them is left for a removed channel
+    await this.library.clearPins(ch.id).catch(() => 0);
     const dropped = await this.dropTokens(ch.id);
     const had = PLATFORMS.filter((p) => ch[p]);
     await this.library.updateChannel(ch.id, Object.fromEntries(PLATFORMS.map((p) => [p, '']))).catch(() => null);
@@ -663,6 +694,7 @@ export class Actions {
     if (!r.ok) return r.why === 'not removed' ? { ok: false, status: 409, why: r.why, text: `${ch.name} is not removed.` } : { ok: false, status: 404, why: 'gone', text: 'No such channel.' };
     // nothing of it may be left planned or signed in from before (no write when there is nothing)
     await this.library.requeueChannel(ch.id).catch(() => 0);
+    await this.library.clearPins(ch.id).catch(() => 0);
     const dropped = await this.dropTokens(ch.id);
     if (PLATFORMS.some((p) => ch[p])) await this.library.updateChannel(ch.id, Object.fromEntries(PLATFORMS.map((p) => [p, '']))).catch(() => null);
     for (const p of PLATFORMS) await this.db.kvDel(healthKey(p, ch.id)).catch(() => {});
@@ -670,6 +702,98 @@ export class Actions {
     const left = dropped ? '' : ' Old saved sign-ins could not be deleted just now; connecting an account again replaces them.';
     await this.activity.info('channel_restored', `${by} restored the channel ${ch.name} (${where}). It is back in the lists, but paused: nothing is planned until someone starts planning again, and its accounts must be connected again before anything is posted.${left}`, this.aboutCh(ch, by, via));
     return { ok: true, channel: r.channel, text: `${ch.name} is back. It is paused and has no accounts connected: connect its accounts and start planning again in its Settings.${left}` };
+  }
+
+  // ---- the plan (which video on which day) -----------------------------------------
+  /** "today", "tomorrow" or "on Tue 22 Dec" for a day of the plan. */
+  dayWord(date) {
+    const f = formatDay(date, this.library.clock().day);
+    return /^(today|tomorrow)$/i.test(f) ? f.toLowerCase() : `on ${f || date}`;
+  }
+
+  /**
+   * Decide by hand what a channel posts on a day:
+   *   { kind: 'video', video }    that video (it must be waiting in the channel's queue)
+   *   { kind: 'folder', folder }  the next video of that folder (its name, as Drive has it)
+   *   { kind: 'skip' }            nothing that day
+   * `date` 'YYYY-MM-DD': today (only while today's video is not decided yet) up to 180
+   * days ahead. A new decision replaces the day's old one. Returns { ok, text, channel, date }.
+   */
+  async pin(channelId, date, { kind, video = '', folder = '' } = {}, by = 'someone', via = 'LINE') {
+    const ch = await this.library.channel(channelId);
+    if (!ch) return { ok: false, status: 404, why: 'gone', text: 'That channel is gone.' };
+    const gone = this.chRemovedNo(ch);
+    if (gone) return gone;
+    const { day } = this.library.clock();
+    if (!PIN_KINDS.includes(kind)) return { ok: false, status: 400, why: 'bad', text: 'Pick a video, a folder, or "skip this day".' };
+    if (!isDayKey(date)) return { ok: false, status: 400, why: 'bad day', text: 'Pick a day.' };
+    if (date < day) return { ok: false, status: 409, why: 'past', text: 'That day has passed. Pick today or a later day.' };
+    if (date > addDays(day, 180)) return { ok: false, status: 400, why: 'too far', text: 'That is more than 180 days ahead. Pick a nearer day.' };
+    // a day takes a decision only while it can still get a video: the channel is on, it is
+    // in time (today), and no video is already planned for that day
+    const [row] = await this.library.plan(ch, { from: date, days: 1 });
+    if (!row?.open) {
+      const has = row?.taken?.[0];
+      const text = !ch.isActive ? `${ch.name} is paused: nothing is planned for it. Start planning again in its settings first.`
+        : date === day ? (has ? `Today's video for ${ch.name} is already chosen. Pick tomorrow or a later day.` : `It is too late to change today for ${ch.name}. Pick tomorrow or a later day.`)
+          : `"${title(has)}" is already planned for ${ch.name} ${this.dayWord(date)}. Pick another day, or change that video's time first.`;
+      return { ok: false, status: 409, why: 'closed', text };
+    }
+    const mine = (await this.library.videos()).filter((v) => v.channel_id === ch.id);
+    const pickable = mine.filter((v) => this.library.pickable(v, ch));
+    let v = null;
+    let f = '';
+    if (kind === 'video') {
+      v = (await this.library.video(String(video))) || null;
+      if (!v || v.channel_id !== ch.id) return { ok: false, status: 404, why: 'gone', text: `That video is not in ${ch.name}'s list.` };
+      if (!pickable.some((x) => x.id === v.id)) {
+        const text = v.status === 'queued'
+          ? `"${title(v)}" has no post text in Drive yet, so auto-post will not post it. Add its post.txt first.`
+          : `"${title(v)}" is not waiting in the queue any more, so it cannot be picked for a day.`;
+        return { ok: false, status: 409, why: v.status === 'queued' ? 'no text' : v.status, video: v, text };
+      }
+    }
+    if (kind === 'folder') {
+      const hit = this.library.folders(ch, mine).find((x) => x.name === String(folder ?? ''));
+      if (!hit) return { ok: false, status: 409, why: 'no folder', text: `${ch.name} has no folder "${folderName(folder)}" with videos waiting.` };
+      f = hit.name;
+      v = hit.next;
+    }
+    const before = (await this.library.pinsOf(ch.id)).get(date) || null;
+    const saved = await this.library.setPin(ch.id, date, { kind, video_id: kind === 'video' ? v.id : '', folder: f }, by);
+    if (!saved) return this.no({ why: 'no plan tab' });
+    // a folder: name the video that day really gets (by then the folder may be further on than today's next one)
+    if (kind === 'folder') {
+      const [after] = await this.library.plan(ch, { from: date, days: 1 }).catch(() => []);
+      v = after?.picks?.find((p) => p.source === 'folder')?.video || null;
+    }
+    const when = this.dayWord(date);
+    const needsOk = ch.isAuto ? '' : ' It still needs an approval that morning.';
+    const instead = before ? ` (instead of ${before.kind === 'skip' ? 'skipping the day' : before.kind === 'folder' ? `the folder "${folderName(before.folder)}"` : 'the video picked before'})` : '';
+    const said = kind === 'skip' ? `${by} decided that ${ch.name} posts nothing ${when}${instead}.`
+      : kind === 'folder' ? `${by} decided that ${ch.name} posts from the folder "${folderName(f)}" ${when}${instead}${v ? `: by the plan that is "${title(v)}"` : ''}.`
+        : `${by} picked "${title(v)}" (${folderName(folderOf(v))}) to be posted ${when} for ${ch.name}${instead}.`;
+    await this.activity.info('plan', `${said}${kind === 'skip' ? '' : needsOk}`, kind === 'video' ? { ...this.about(v, by, via), channel: ch.name } : this.aboutCh(ch, by, via));
+    const text = kind === 'skip' ? `⏭ ${by}: ${ch.name} posts nothing ${when}.`
+      : kind === 'folder' ? `📌 ${by}: ${ch.name} posts from "${folderName(f)}" ${when}${v ? ` (by the plan: "${title(v)}")` : ''}.${needsOk}`
+        : `📌 ${by}: "${title(v)}" posts ${when} on ${ch.name}.${needsOk}`;
+    return { ok: true, channel: ch, date, kind, video: v, text };
+  }
+
+  /** Back to the automatic pick for that day (the channel's folder order). */
+  async unpin(channelId, date, by = 'someone', via = 'LINE') {
+    const ch = await this.library.channel(channelId);
+    if (!ch) return { ok: false, status: 404, why: 'gone', text: 'That channel is gone.' };
+    const gone = this.chRemovedNo(ch);
+    if (gone) return gone;
+    if (!isDayKey(date)) return { ok: false, status: 400, why: 'bad day', text: 'Pick a day.' };
+    let n;
+    // the Plan tab could not be read: say so, never "nothing was picked"
+    try { n = await this.library.clearPin(ch.id, date, by); } catch { return this.no({ why: 'no plan tab' }); }
+    const when = this.dayWord(date);
+    if (!n) return { ok: true, same: true, channel: ch, date, text: `Nothing was picked by hand for ${ch.name} ${when}: it already follows the folder order.` };
+    await this.activity.info('plan', `${by} put ${ch.name} back to the automatic pick ${when} (${ORDER_WORD[ch.folderOrder].toLowerCase()}).`, this.aboutCh(ch, by, via));
+    return { ok: true, channel: ch, date, text: `↩ ${by}: ${ch.name} is back to the automatic pick ${when}.` };
   }
 
   // ---- Drive -----------------------------------------------------------------
