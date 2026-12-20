@@ -9,7 +9,7 @@ import { AiOff, AiResting } from './ai/index.js';
 import { ask } from './ai/ask.js';
 import * as F from './flex.js';
 import { PLATFORMS, PLATFORM_NAME, blockedWord } from './library.js';
-import { isDraft } from './states.js';
+import { isDraft, videoState } from './states.js';
 import { logoPath } from './logos.js';
 import { noteLast, LAST_KEY } from './health.js';
 import { DAY } from './links.js';
@@ -17,7 +17,7 @@ import { makeBrand } from './brand.js';
 import { Actions, whyNot } from './actions.js';
 import { quietActivity } from './activity.js';
 import { folderName } from './plan.js';
-import { isDayKey, addDays } from './dates.js';
+import { isDayKey, addDays, formatDay } from './dates.js';
 
 /** Commands (after the @mention). Returns { cmd, ...args } or null. */
 export function command(text) {
@@ -334,6 +334,14 @@ export class Bot {
     return today.open && (today.picks.length || today.skip) ? today : tomorrow || today;
   }
 
+  /** Why a channel with videos waiting has nothing to post: its folders wait at a video that is not ready ('' otherwise). */
+  waitWord(ch, mine) {
+    const { inOrder, waits } = this.library.autoOrder(ch, mine);
+    if (inOrder.length || !waits[0]) return '';
+    const name = F.clip(waits[0].video.title || waits[0].video.episode || 'a video', 40);
+    return waits[0].why === 'copy' ? `Waiting: "${name}" looks like a second copy` : `Waiting: "${name}" has no post text`;
+  }
+
   /** "Next up": what each channel in auto-post mode posts next (null when no channel is). */
   async nextUpMessage() {
     const [channels, videos, pins] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.pins()]);
@@ -341,8 +349,9 @@ export class Bot {
     // every channel that posts by itself, also one that cannot right now (paused, on hold): the card says so
     for (const ch of channels.filter((c) => c.isAuto)) {
       const row = this.nextRow(await this.library.plan(ch, { days: 2, videos, pins }));
-      const left = videos.filter((v) => v.channel_id === ch.id && this.library.pickable(v, ch)).length;
-      items.push({ channel: ch, date: row.date, row, blocked: blockedWord(ch), left });
+      const mine = videos.filter((v) => v.channel_id === ch.id);
+      const left = mine.filter((v) => this.library.pickable(v, ch)).length;
+      items.push({ channel: ch, date: row.date, row, blocked: blockedWord(ch), left, wait: this.waitWord(ch, mine) });
     }
     return F.nextUpMessage(items, { today: this.library.clock().day });
   }
@@ -351,7 +360,17 @@ export class Bot {
   async planMessage() {
     const [channels, videos, pins] = await Promise.all([this.library.liveChannels(), this.library.videos(), this.library.pins()]);
     const list = [];
-    for (const ch of channels) list.push({ channel: ch, rows: await this.library.plan(ch, { days: 7, videos, pins }), logo: logoPath(ch) });
+    const ups = await this.library.uploads().catch(() => []);
+    for (const ch of channels) {
+      const rows = await this.library.plan(ch, { days: 7, videos, pins });
+      // the real state of a video already planned or posted for a day (a draft or a failure is never shown as done)
+      const states = {};
+      for (const v of rows.flatMap((r) => r.taken || [])) {
+        const st = videoState(v, ups.filter((u) => u.video_id === v.id), { platforms: ch.platformList, accounts: ch, hold: ch.isHeld });
+        states[v.id] = { key: st.key, label: st.label };
+      }
+      list.push({ channel: ch, rows, logo: logoPath(ch), blocked: ch.isActive ? blockedWord(ch) : '', wait: this.waitWord(ch, videos.filter((v) => v.channel_id === ch.id)), states });
+    }
     return F.planMessage(list, { today: this.library.clock().day });
   }
 
@@ -365,12 +384,14 @@ export class Bot {
     if (date < day) return F.textMsg('That day has passed. Pick today or a later day.');
     if (date > addDays(day, 180)) return F.textMsg('That is more than 180 days ahead. Pick a nearer day.');
     const [row] = await this.library.plan(ch, { from: date, days: 1 });
-    if (date === day && !row.picks.length && !row.skip && row.taken.length) {
+    if (!row.picks.length && !row.skip && row.taken.length) {
+      // a video is already planned or posted for that day: it is shown as it is
       const v = row.taken[0];
-      return F.videoMessage(v, await this.viewOf(v), `Today on ${ch.name}`);
+      return F.videoMessage(v, await this.viewOf(v), `${date === day ? 'Today' : formatDay(date, day)} on ${ch.name}`);
     }
     const v = row.picks[0]?.video || null;
-    return F.dayMessage({ channel: ch, date, row, today: day, links: v ? this.mediaLinks(v) : null, logo: logoPath(ch) });
+    const mine = (await this.library.videos()).filter((x) => x.channel_id === ch.id);
+    return F.dayMessage({ channel: ch, date, row, today: day, links: v ? this.mediaLinks(v) : null, logo: logoPath(ch), blocked: ch.isActive ? blockedWord(ch) : '', wait: this.waitWord(ch, mine) });
   }
 
   /** The folders and videos a channel can post on `date` (the pick list). */
@@ -401,10 +422,18 @@ export class Bot {
     for (const ch of channels.filter((x) => x.isActive)) {
       for (const f of this.library.folders(ch, videos.filter((v) => v.channel_id === ch.id))) all.push({ ch, f });
     }
-    if (!all.length) return this.reply(c, F.textMsg('No videos are waiting in Drive, so there is nothing to pick.'));
+    if (!all.length) {
+      const active = channels.filter((x) => x.isActive);
+      const waits = active.map((ch) => this.waitWord(ch, videos.filter((v) => v.channel_id === ch.id))).filter(Boolean);
+      return this.reply(c, F.textMsg(!active.length && channels.length ? 'Every channel is paused, so there is nothing to pick.'
+        : waits.length ? `Nothing can be picked right now. ${waits[0]}. Add its post text in Drive, or pick a certain video on the Calendar on the web.`
+          : 'No videos are waiting in Drive, so there is nothing to pick.'));
+    }
     const nameOf = (x) => folderName(x.f.name).toLowerCase();
     const exact = all.filter((x) => want && (nameOf(x) === want || `${x.ch.name} ${folderName(x.f.name)}`.toLowerCase() === want));
-    const pool = exact.length ? exact : all.filter((x) => want && `${x.ch.name} ${folderName(x.f.name)}`.toLowerCase().includes(want));
+    // otherwise only a name that STARTS with what was typed, at a word's end ("story c" for "Story C part 2"); anything looser is asked, never guessed
+    const starts = (name) => name.startsWith(want) && (name.length === want.length || /\s/.test(name[want.length]));
+    const pool = exact.length ? exact : all.filter((x) => want && (starts(nameOf(x)) || starts(`${x.ch.name} ${folderName(x.f.name)}`.toLowerCase())));
     const dayOf = async (ch) => this.nextRow(await this.library.plan(ch, { days: 2, videos, pins })).date;
     if (pool.length === 1) {
       const { ch, f } = pool[0];

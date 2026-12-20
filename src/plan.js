@@ -71,11 +71,18 @@ function lastAfter(videos, last = null) {
   const moments = new Map();
   for (const v of videos) {
     const k = `${v.plan_date} ${v.plan_time || ''}`;
-    if (!moments.has(k)) moments.set(k, new Set());
-    moments.get(k).add(folderOf(v));
+    if (!moments.has(k)) moments.set(k, []);
+    moments.get(k).push(v);
   }
   for (const k of [...moments.keys()].sort()) {
-    const folders = [...moments.get(k)].sort(byName);
+    const list = moments.get(k);
+    const folders = [...new Set(list.map(folderOf))].sort(byName);
+    // when the approvals of one moment have their own stamps (the bot approves one after the other), the last one decides
+    const stamps = new Set(list.map((v) => v.decided_at || ''));
+    if (folders.length > 1 && stamps.size === list.length && !stamps.has('')) {
+      last = folderOf([...list].sort((a, b) => String(a.decided_at).localeCompare(String(b.decided_at))).at(-1));
+      continue;
+    }
     // Several folders at one moment (more than one video a day, chosen by one hourly check):
     // they were taken in turn order after `last`, so the last of them is the one just
     // before the turn comes back to where it started.

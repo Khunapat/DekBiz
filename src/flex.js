@@ -730,12 +730,12 @@ function pickRow(main, sub, action, { right = 'Pick ›', first = false, color =
 export function nextUpMessage(items = [], { today } = {}) {
   if (!items.length) return null;
   const said = [];
-  const rows = items.slice(0, 8).map(({ channel: ch, date, row, blocked = '', left = 0 }, i) => {
+  const rows = items.slice(0, 8).map(({ channel: ch, date, row, blocked = '', left = 0, wait = '' }, i) => {
     const v = row?.picks?.[0]?.video || null;
     const when = `${formatDay(date, today)} ${ch.time}`;
     const [main, color] = blocked ? [blocked, C.bad]
       : row?.skip ? [`No post this day${row.pin?.by ? ` (${row.pin.by})` : ''}`, C.muted]
-        : v ? [nameOf(v), C.ink] : ['No videos left in Drive', C.bad];
+        : v ? [nameOf(v), C.ink] : [wait || 'No videos left in Drive', C.bad];
     const sub = v && !blocked ? [folderName(folderOf(v)), sourceWord(row, ch.folderOrder), left <= 3 ? `${plural(left, 'video')} left` : ''].filter(Boolean).join(' · ') : '';
     said.push(`${ch.name} ${when}: ${v && !blocked ? nameOf(v) : main}`);
     return pickRow(clip(main, 90), `${ch.name} · ${when}${sub ? ` · ${clip(sub, 90)}` : ''}`,
@@ -753,11 +753,12 @@ export function nextUpMessage(items = [], { today } = {}) {
  * One day of one channel: what posts, how it was chosen, and the buttons to change it
  * (pick another, skip the day, back to automatic). `links`: { thumb, watch } of its video.
  */
-export function dayMessage({ channel: ch, date, row, today, links = null, logo = '' }) {
+export function dayMessage({ channel: ch, date, row, today, links = null, logo = '', blocked = '', wait = '' }) {
   const v = row?.picks?.[0]?.video || null;
   const day = formatDay(date, today);
-  const closed = row && !row.open; // today, and today takes no more picks
-  const head = row?.skip ? 'Nothing is posted this day' : v ? nameOf(v) : closed ? 'Nothing more is planned for today' : 'No videos left in Drive';
+  const closed = row && !row.open; // the day takes no more picks (today when it is too late, a paused channel)
+  const head = row?.skip ? 'Nothing is posted this day' : v ? nameOf(v)
+    : !ch.isActive ? 'Paused: nothing is planned' : closed ? (date === today ? 'Nothing more is planned for today' : 'Nothing more can be planned for this day') : wait || 'No videos left in Drive';
   const word = sourceWord(row, ch.folderOrder);
   const body = [
     t(`${day} · ${ch.time}`, { size: 'xs', weight: 'bold', color: C.muted }),
@@ -767,6 +768,8 @@ export function dayMessage({ channel: ch, date, row, today, links = null, logo =
     word ? tags([tag(word.replace(/^./, (x) => x.toUpperCase()), row?.pin ? 'ink' : 'plain')], { margin: 'md' }) : null,
     row?.stale ? t(`What ${row.pin?.by || 'someone'} picked for this day cannot be used any more (it was posted, removed, or its folder has nothing left), so the folder order decides.`, { size: 'xxs', color: C.warn }) : null,
     v || row?.skip ? t(row?.skip ? 'The day after follows the plan as usual.' : ch.isAuto ? 'It is posted by itself at that time. Nobody has to approve it.' : 'This channel asks for an approval that morning.', { size: 'xxs', color: C.muted }) : null,
+    // what keeps the channel from posting at all (on hold, practice mode, no account): said in red, never a promise
+    v && blocked ? t(`${blocked}: nothing is posted until that is fixed.`, { size: 'xxs', color: C.bad }) : null,
   ];
   const where = { c: ch.id, d: date };
   const acts = closed ? [] : [
@@ -816,12 +819,14 @@ export function chooseMessage({ channel: ch, date, today, folders = [], videos =
  */
 export function planMessage(list = [], { today } = {}) {
   if (!list.length) return textMsg(`No channels yet. Make a folder per channel inside the Drive folder, then type "${BRAND.cmd('scan')}".`);
-  const bubbles = list.map(({ channel: ch, rows, logo = '' }) => {
+  const bubbles = list.map(({ channel: ch, rows, logo = '', blocked = '', wait = '', states = {} }) => {
     const lines = rows.map((r, i) => {
-      const done = r.date === today ? r.taken?.[0] : null; // today's video is already planned or posted
+      const done = r.picks.length ? null : r.taken?.[0] || null; // a video already planned or posted for that day
       const v = r.picks[0]?.video || done || null;
-      const word = r.skip ? 'No post' : v ? nameOf(v) : r.open ? 'No videos left' : 'Nothing more today';
-      const mark = r.skip ? '⏭' : done && !r.picks.length ? '✓' : r.pin && !r.stale ? '📌' : '';
+      const word = r.skip ? 'No post' : v ? nameOf(v) : !ch.isActive ? 'Paused' : r.open ? (wait || 'No videos left') : r.date === today ? 'Nothing more today' : 'Nothing';
+      // ✓ only for a video that is really published; anything else is named by its state word
+      const st = done ? states[done.id] || null : null;
+      const mark = r.skip ? '⏭' : done ? (st?.key === 'published' ? '✓' : clip(st?.label || (STATUS[done.status] || [done.status])[0], 22)) : r.pin && !r.stale ? '📌' : '';
       return box('horizontal', [
         t(formatDay(r.date, today), { size: 'xs', weight: 'bold', flex: 4, wrap: false }),
         t(clip(word, 40), { size: 'xs', flex: 7, maxLines: 1, wrap: false, color: v ? C.ink : r.skip ? C.muted : C.bad }),
@@ -832,7 +837,8 @@ export function planMessage(list = [], { today } = {}) {
     return bubble({
       header: band(ch.name, ch.color, ch.isAuto ? 'Auto-post' : 'Needs approval', logo),
       body: [
-        t(!ch.isActive ? 'Paused: nothing is planned.' : ch.isAuto ? `Posts by itself every day at ${ch.time}. Tap a day to change it.` : `Asks for an approval each morning, then posts at ${ch.time}. Tap a day to change it.`, { size: 'xxs', color: C.muted }),
+        blocked ? t(`${blocked}: nothing is posted until that is fixed.`, { size: 'xxs', color: C.bad })
+          : t(!ch.isActive ? 'Paused: nothing is planned.' : ch.isAuto ? `Posts by itself every day at ${ch.time}. Tap a day to change it.` : `Asks for an approval each morning, then posts at ${ch.time}. Tap a day to change it.`, { size: 'xxs', color: C.muted }),
         ...lines,
         t('📌 picked by hand · ⏭ no post · ✓ done', { size: 'xxs', color: C.faint, margin: 'md' }),
       ],
@@ -840,7 +846,11 @@ export function planMessage(list = [], { today } = {}) {
       web: '/calendar',
     });
   });
-  return flex(clip(`🗓 Plan · ${list.map((x) => x.channel.name).join(', ')}`, 380), carousel(bubbles));
+  // channels that do not fit one card are named, never dropped without a word
+  const n = fitting(bubbles);
+  const shown = bubbles.slice(0, n);
+  const msg = flex(clip(`🗓 Plan · ${list.slice(0, n).map((x) => x.channel.name).join(', ')}`, 380), carousel(shown));
+  return n < bubbles.length ? [msg, textMsg(`${plural(bubbles.length - n, 'more channel')} on the Calendar on the web: ${clip(list.slice(n).map((x) => x.channel.name).join(', '), 300)}.`)] : msg;
 }
 
 /**
@@ -902,6 +912,8 @@ export function helpMessage() {
     title: `Talk to ${b} like this`, sub: 'Tap a command below. Normal chat is ignored.',
     steps: [
       { text: `${b} today`, cmd: `${b} today`, hint: 'what needs you, then today\'s videos' },
+      { text: `${b} plan`, cmd: `${b} plan`, hint: 'the next days: pick a video or folder, or no post' },
+      { text: `${b} post <folder>`, hint: 'the next post comes from that folder' },
       { text: `${b} problems`, cmd: `${b} problems`, hint: 'only what needs a person' },
       { text: `${b} drafts`, cmd: `${b} drafts`, hint: 'drafts still to publish by hand' },
       { text: `${b} queue`, cmd: `${b} queue`, hint: 'what is waiting in Drive' },

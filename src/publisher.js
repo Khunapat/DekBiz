@@ -40,7 +40,7 @@
 //  12. A removed channel (Channels.removed_at) sends nothing: the claim refuses it, and a run
 //      that claimed just before the removal skips every platform and gives the video back.
 
-import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote, REMOVED_NOTE } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, statusFrom, countedPlatforms, dupOk, fileChangedNote, REMOVED_NOTE, resetNote } from './library.js';
 import { sayChanges, isDraft, isPractice, audienceOf } from './states.js';
 import { tokenKey } from './tokens.js';
 import { explain } from './health.js';
@@ -190,7 +190,7 @@ export class Publisher {
           return { busy: 'changed', video: back?.video || v };
         }
         if (changes.length) {
-          const back = await this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.`, updated: this.now().toISOString() } : null)).catch(() => null);
+          const back = await this.library.change(v.id, (cur) => (cur.status === 'uploading' && cur.updated === v.updated ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: resetNote(sayChanges(changes), cur.decided_by), updated: this.now().toISOString() } : null)).catch(() => null);
           await this.say('warn', 'approval_reset', `"${title(v)}" was not posted: ${sayChanges(changes)} changed in Drive after ${v.decided_by || 'someone'} approved it, so it went back to waiting for approval. Nothing was sent.`, this.about(v, ch, '', by));
           return { busy: 'changed', video: back?.video || v };
         }

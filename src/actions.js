@@ -5,7 +5,7 @@
 // Each method returns { ok, text, video? / channel? }: `text` is one plain
 // sentence saying what happened (shown in LINE and on the web).
 
-import { PLATFORMS, PLATFORM_NAME, dupOk, fileChangedNote, isFileChanged } from './library.js';
+import { PLATFORMS, PLATFORM_NAME, dupOk, fileChangedNote, isFileChanged, resetNote } from './library.js';
 import { roundUpHour, isDayKey, isTime, formatDay, addDays } from './dates.js';
 import { ORDERS, ORDER_WORD, PIN_KINDS, folderOf, folderName } from './plan.js';
 import { sayChanges, isDraft, isPractice, nothingSent, isPublished, postSlot } from './states.js';
@@ -199,7 +199,7 @@ export class Actions {
       await this.activity.warn('approval_reset', `${by} tried to send "${title(v)}" again, but its video file in Drive was replaced after ${v.decided_by || 'someone'} approved it. Nothing was sent; it waits until someone approves the new file (or the approved file is put back).`, this.about(v, by, via));
       return { ok: false, why: 'changed', video: kept.video || v, text: `Nothing was sent: the video file in Drive was replaced after it was approved. ${via === 'LINE' ? 'Open the video on the web and tap "Approve the new file"' : 'Tap "Approve the new file"'} if the new file should go out, or put the approved file back.` };
     }
-    const back = await this.library.change(v.id, (cur) => (cur.status === from ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: `Back to waiting for approval: ${sayChanges(changes)} changed after it was approved.` } : cur.status));
+    const back = await this.library.change(v.id, (cur) => (cur.status === from ? { status: 'proposed', approved_sig: '', decided_by: '', decided_at: '', note: resetNote(sayChanges(changes), cur.decided_by) } : cur.status));
     await logResets(this.activity, [{ video: back.video || v, changes, by: v.decided_by }], { who: by, chat: via, cause });
     return { ok: false, why: 'changed', video: back.video || v, text: `Nothing was sent: ${sayChanges(changes)} changed after it was approved. It is back to waiting for approval.` };
   }
@@ -762,15 +762,20 @@ export class Actions {
     const before = (await this.library.pinsOf(ch.id)).get(date) || null;
     const saved = await this.library.setPin(ch.id, date, { kind, video_id: kind === 'video' ? v.id : '', folder: f }, by);
     if (!saved) return this.no({ why: 'no plan tab' });
+    // a folder: name the video that day really gets (by then the folder may be further on than today's next one)
+    if (kind === 'folder') {
+      const [after] = await this.library.plan(ch, { from: date, days: 1 }).catch(() => []);
+      v = after?.picks?.find((p) => p.source === 'folder')?.video || null;
+    }
     const when = this.dayWord(date);
     const needsOk = ch.isAuto ? '' : ' It still needs an approval that morning.';
     const instead = before ? ` (instead of ${before.kind === 'skip' ? 'skipping the day' : before.kind === 'folder' ? `the folder "${folderName(before.folder)}"` : 'the video picked before'})` : '';
     const said = kind === 'skip' ? `${by} decided that ${ch.name} posts nothing ${when}${instead}.`
-      : kind === 'folder' ? `${by} decided that ${ch.name} posts from the folder "${folderName(f)}" ${when}${instead}: the next one there is "${title(v)}".`
+      : kind === 'folder' ? `${by} decided that ${ch.name} posts from the folder "${folderName(f)}" ${when}${instead}${v ? `: by the plan that is "${title(v)}"` : ''}.`
         : `${by} picked "${title(v)}" (${folderName(folderOf(v))}) to be posted ${when} for ${ch.name}${instead}.`;
     await this.activity.info('plan', `${said}${kind === 'skip' ? '' : needsOk}`, kind === 'video' ? { ...this.about(v, by, via), channel: ch.name } : this.aboutCh(ch, by, via));
     const text = kind === 'skip' ? `⏭ ${by}: ${ch.name} posts nothing ${when}.`
-      : kind === 'folder' ? `📌 ${by}: ${ch.name} posts from "${folderName(f)}" ${when} (next there: "${title(v)}").${needsOk}`
+      : kind === 'folder' ? `📌 ${by}: ${ch.name} posts from "${folderName(f)}" ${when}${v ? ` (by the plan: "${title(v)}")` : ''}.${needsOk}`
         : `📌 ${by}: "${title(v)}" posts ${when} on ${ch.name}.${needsOk}`;
     return { ok: true, channel: ch, date, kind, video: v, text };
   }
@@ -782,7 +787,9 @@ export class Actions {
     const gone = this.chRemovedNo(ch);
     if (gone) return gone;
     if (!isDayKey(date)) return { ok: false, status: 400, why: 'bad day', text: 'Pick a day.' };
-    const n = await this.library.clearPin(ch.id, date, by).catch(() => 0);
+    let n;
+    // the Plan tab could not be read: say so, never "nothing was picked"
+    try { n = await this.library.clearPin(ch.id, date, by); } catch { return this.no({ why: 'no plan tab' }); }
     const when = this.dayWord(date);
     if (!n) return { ok: true, same: true, channel: ch, date, text: `Nothing was picked by hand for ${ch.name} ${when}: it already follows the folder order.` };
     await this.activity.info('plan', `${by} put ${ch.name} back to the automatic pick ${when} (${ORDER_WORD[ch.folderOrder].toLowerCase()}).`, this.aboutCh(ch, by, via));

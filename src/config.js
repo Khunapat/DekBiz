@@ -75,7 +75,7 @@ export function loadConfig(env = process.env) {
       perChannelPerDay: num(env.PER_CHANNEL_PER_DAY, 1),
       // Auto-post: a post that could not be made at its hour is still made at one of the
       // next this-many hourly checks; after that the day is left out.
-      autoLateHours: Math.max(0, Math.min(12, num(env.AUTO_LATE_HOURS, 2))),
+      autoLateHours: Math.max(0, Math.min(12, Math.floor(num(env.AUTO_LATE_HOURS, 2)))),
       // Auto-post waits until a video has been in Drive this long (its folder may still be filling up).
       autoSettleMinutes: Math.max(0, num(env.AUTO_SETTLE_MINUTES, 30)),
     },

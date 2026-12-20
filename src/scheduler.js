@@ -184,7 +184,7 @@ export class Scheduler {
   async startAutoPost() {
     const r = await this.library.startAutoPost();
     if (!r) return null;
-    if (!r.on.length && !r.off.length) return null;
+    if (!r.on.length && !r.off.length) { await r.done(); return null; }
     const videos = await this.library.videos().catch(() => []);
     const foldersText = (ch) => {
       const fs = foldersOf(videos.filter((v) => v.channel_id === ch.id && v.status === 'queued')).filter((f) => f.name);
@@ -194,7 +194,7 @@ export class Scheduler {
     const onLines = r.on.map(({ channel: ch, was }) => `• ${ch.name}: every day at ${ch.time}${was ? ` (was ${was})` : ''} to ${where(ch)}${foldersText(ch)}${ch.isForKids ? ', made for kids' : ''}`);
     const offLines = r.off.map(({ channel: ch, why }) => `• ${ch.name}: still asks for an approval (${why})`);
     await Promise.resolve(this.activity.warn('settings', `Auto-post was switched on with this update. From ${r.from || 'now'} these channels post by themselves, with no approval: ${r.on.map(({ channel: ch, was }) => `${ch.name} at ${ch.time}${was ? ` (was ${was})` : ''}`).join(', ') || 'none'}.${r.off.length ? ` Left on approval: ${r.off.map(({ channel: ch, why }) => `${ch.name} (${why})`).join(', ')}.` : ''} Each channel has an Auto-post switch in its Settings on the web.`, { who: 'bot', chat: 'schedule' })).catch(() => {});
-    if (!r.on.length) return r;
+    if (!r.on.length) { await r.done(); return r; }
     const name = this.bot?.brand?.name || 'The bot';
     const cmd = (c) => this.bot?.brand?.cmd?.(c) || c;
     const text = [
@@ -209,6 +209,8 @@ export class Scheduler {
     const group = await this.members.teamGroup().catch(() => null);
     const sent = group ? await this.line.push(group, F.textMsg(text), { kind: 'notice' }).catch(() => false) : false;
     if (!sent) await Promise.resolve(this.bot?.queueNotice?.(text)).catch(() => {});
+    // only now is the step finished: cut short before this, it is done again at the next check
+    await r.done();
     return { ...r, told: !!sent };
   }
 
@@ -231,12 +233,13 @@ export class Scheduler {
         continue;
       }
       if (r.why === 'settling') out.waiting.push(ch.name);
-      // today's window is over and nothing went out, though nobody chose that: said once, in the log and (not quietly) in the next summary
-      if (['late', 'hold', 'no account'].includes(r.why)) {
-        const rec = await this.library.noteMissed(ch, r.why).catch(() => null);
+      // the day's window is over and nothing went out, though nobody chose that: said once, in the log and (not quietly) in the next summary
+      if (['late', 'not time'].includes(r.why)) {
+        const rec = await this.library.noteMissed(ch).catch(() => null);
         if (rec) {
           out.missed.push(ch.name);
-          await Promise.resolve(this.activity.warn('auto_post', `Nothing was posted for ${ch.name} today: ${missedWords(rec, ch, this.cfg.schedule.autoLateHours)}. Auto-post carries on tomorrow at ${ch.time}.`, { who: 'bot', chat: 'schedule', channel: ch.name })).catch(() => {});
+          const today = rec.day === this.library.clock().day;
+          await Promise.resolve(this.activity.warn('auto_post', `Nothing was posted for ${ch.name} ${today ? 'today' : 'yesterday'}: ${missedWords(rec, ch, this.cfg.schedule.autoLateHours)}. Auto-post carries on ${today ? 'tomorrow' : 'today'} at ${ch.time}.`, { who: 'bot', chat: 'schedule', channel: ch.name })).catch(() => {});
         }
       }
       for (const pick of r.picks) {

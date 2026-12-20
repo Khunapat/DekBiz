@@ -99,12 +99,14 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   `Scheduler.autoPost` approves the plan's pick as the bot (`library.approve(id, 'auto-post',
   { now: true })`, the same `approved_sig`), then `due()`, the claim and the publisher do
   everything as for a person's approval. Rules that must stay: the bot approves only (a) the
-  plan's pick for today and (b) a video IT sent back today (`decided_by` empty and the note
-  starts with "Back to waiting for approval:"); never a video a person parked (Undo, Swap, a
-  morning proposal); never more than `PER_CHANNEL_PER_DAY` a day (videos already planned for a
+  plan's pick for today and (b) a video whose reset approval was the BOT's own (the note ends
+  with `library.AUTO_AGAIN`; write reset notes only through `library.resetNote(what, by)`), and
+  then only with its post text and settled; never a video a person parked or approved (Undo,
+  Swap, a morning proposal, a person's approval reset by a change); never more than `PER_CHANNEL_PER_DAY` a day (videos already planned for a
   day take its places: `plan()` `taken`); never in practice mode, on hold, paused, removed, with
-  no connected account, before `autopost:from` (the day after the update switched it on) or
-  after the window (the post hour and the next `AUTO_LATE_HOURS` checks: `lateEnd`). A queued
+  no connected account, before `autopost:from` (the day after the update switched it on; a
+  failed read of it THROWS, and `Library.startAutoPost` writes it BEFORE it switches a channel
+  and is safe to run again: `autopost:starting`, `done()`) or after the window (the post hour and the next `AUTO_LATE_HOURS` checks: `lateEnd`). A queued
   video with no real post text (`hasPostText`) or that looks like a second copy of a sent
   episode (`notReady`) is never taken by itself: its FOLDER WAITS there (`autoOrder`), the other
   folders go on, nothing is skipped over. An old Approve button on a queued video of an auto

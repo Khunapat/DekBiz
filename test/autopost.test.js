@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { makeWorld, flat, postbacks, tapData } from './helpers.js';
 import { checkMessage } from '../scripts/flex-check.mjs';
 import { folderKey } from '../src/plan.js';
+import { resetNote } from '../src/library.js';
 
 const at = (hhmm, day = '2026-12-01') => new Date(`${day}T${hhmm}:00+07:00`);
 const ep = (title) => ({ 'video.mp4': 1000 + title.length, 'post.txt': `Title: ${title}\nCaption: About ${title}.\nHashtags: #story\nAI: yes` });
@@ -485,7 +486,7 @@ test('a video the bot itself sent back (it changed right before sending) is appr
   const w = await world();
   const a1 = await w.video('A1');
   // as the publisher's last look leaves it: waiting again, nobody's decision, the bot's own note
-  await w.db.update('Videos', 'id', a1.id, { status: 'proposed', plan_date: '2026-12-01', plan_time: '08:00', decided_by: '', note: 'Back to waiting for approval: the video file changed after it was approved.' });
+  await w.db.update('Videos', 'id', a1.id, { status: 'proposed', plan_date: '2026-12-01', plan_time: '08:00', decided_by: '', note: resetNote('the video file', 'auto-post') });
   await day(w, '2026-12-01', ['09:00']);
   assert.deepEqual(await sentTitles(w), ['A1']);
   assert.match((await actions(w, 'auto_post'))[0].detail, /it had changed just before it was sent/);
@@ -690,8 +691,11 @@ test('the plan cards fit LINE with long Thai names and many channels; every sett
   const w = await world({ tree });
   const size = (m) => F.lineSize(m.contents);
   const plan = await w.say('Jai', 'plan');
-  assert.equal(plan.length, 1);
   assert.deepEqual(checkMessage(plan[0]), []);
+  // seven channels with such names do not fit one card: the rest are named, never dropped without a word
+  const shown = plan[0].contents.contents.length;
+  if (shown < 7) assert.match(plan[1].text, new RegExp(`${7 - shown} more channels? on the Calendar on the web`));
+  else assert.equal(plan.length, 1);
   assert.ok(size(plan[0]) <= 50_000, `plan card ${size(plan[0])} bytes`);
   const ch = (await w.library.liveChannels())[0];
   for (const card of [await w.bot.chooseMessage(ch.id, '2026-12-02'), await w.bot.dayMessage(ch.id, '2026-12-02'), await w.bot.nextUpMessage(), await w.bot.queueMessage()]) {
@@ -718,4 +722,109 @@ test('the public pages no longer promise an approval for every upload', async ()
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/routes.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /Every upload needs a team member's approval|after a team member approves each one|only uploads videos that a team member approved/);
+});
+
+// ---- what the code review found ---------------------------------------------------------------
+test('a PERSON\'s approval that is reset by a change waits for a person: the bot does not approve it again', async () => {
+  const w = await world({ env: { POST_TIME: '10:00' } });
+  const a1 = await w.video('A1');
+  // Kiak approved it by hand for 20:00; then its post text changes
+  await w.library.approve(a1.id, 'Kiak');
+  await w.db.update('Videos', 'id', a1.id, { plan_date: '2026-12-01', plan_time: '20:00' });
+  w.drive.files.get(w.drive.idOf('DekBiz', 'Story A', 'Ep 1', 'post.txt')).content = 'Title: A1\nCaption: A new caption.';
+  await day(w, '2026-12-01', ['10:00', '11:00', '12:00']);
+  const now = await w.video('A1');
+  assert.equal(now.status, 'proposed', 'it waits for a person');
+  assert.doesNotMatch(now.note, /Auto-post looks at it again/);
+  assert.deepEqual(await sentTitles(w), [], 'and it keeps today\'s place: nothing else goes out');
+});
+
+test('a video the bot sent back is approved again only with its post text, and only once it has settled', async () => {
+  const w = await world();
+  const a1 = await w.video('A1');
+  await w.db.update('Videos', 'id', a1.id, { status: 'proposed', plan_date: '2026-12-01', plan_time: '08:00', decided_by: '', note: resetNote('the caption', 'auto-post'), caption: '', hashtags: '', title: a1.episode });
+  w.library.sync = async () => ({ skipped: 'test' });
+  await day(w, '2026-12-01', ['09:00']);
+  assert.deepEqual(await sentTitles(w), [], 'no post text any more: not sent');
+});
+
+test('the one-time switch-on survives a Sheet write that fails half way: still from tomorrow, still announced', async () => {
+  const w = await world();
+  for (const c of await w.library.liveChannels()) await w.library.updateChannel(c.id, { auto_post: '', time: '13:00' });
+  const real = w.db.kvSet.bind(w.db);
+  let fail = true;
+  w.db.kvSet = async (k, v) => { if (k === 'autopost:starting' && v?.on && Object.keys(v.on).length && fail) { fail = false; throw new Error('Quota exceeded'); } return real(k, v); };
+  await day(w, '2026-12-01', ['07:00']);
+  assert.equal(w.client.pushes.length, 0, 'not announced yet');
+  assert.equal(await w.db.kvGet('autopost:from', ''), '2026-12-02', 'the first day is written before anything is switched');
+  await day(w, '2026-12-01', ['08:00', '09:00']);
+  assert.deepEqual(await sentTitles(w), [], 'nothing is posted on the update day');
+  assert.equal(w.client.pushes.length, 1, 'the next check finishes the step and tells the group');
+  assert.match(w.client.pushes[0].messages[0].text, /DekBiz: every day at 08:00 \(was 13:00\)/);
+  await day(w, '2026-12-02');
+  assert.deepEqual(await sentTitles(w), ['A1']);
+  // and if "not before this day" cannot be read, nothing is posted at that check
+  const w2 = await world();
+  await w2.db.kvSet('autopost:from', '2026-12-02');
+  const get = w2.db.kvGet.bind(w2.db);
+  w2.db.kvGet = async (k, ...a) => { if (k === 'autopost:from') throw new Error('Quota exceeded'); return get(k, ...a); };
+  await day(w2, '2026-12-01');
+  assert.deepEqual(await sentTitles(w2), []);
+});
+
+test('on the update day today is closed in the plan: nothing is promised or picked for it', async () => {
+  const w = await world();
+  await w.db.kvSet('autopost:from', '2026-12-02');
+  const ch = await w.channel('DekBiz');
+  const rows = await w.library.plan(ch, { days: 2 });
+  assert.deepEqual(rows.map((r) => [r.open, r.picks[0]?.video.title || '-']), [[false, '-'], [true, 'A1']]);
+  assert.equal((await w.actions.pin(ch.id, '2026-12-01', { kind: 'skip' }, 'Jai', 'LINE')).ok, false);
+  assert.match(flat(await w.say('Jai', 'post story c')), /tomorrow/i);
+});
+
+test('a channel with no account, on hold or in practice mode is not reported as "posted nothing" every day; an evening channel is judged the next morning', async () => {
+  const w = await world({ connect: null });
+  await day(w, '2026-12-01', ['08:00', '11:00', '12:00']);
+  assert.equal((await actions(w, 'auto_post')).length, 0);
+  assert.ok(!(await w.care.attention()).some((x) => x.kind === 'missed'));
+  // 22:00: the window runs to the end of the day
+  const e = await world({ env: { POST_TIME: '22:00' }, tree: { DekBiz: { 'Story A': { 'Ep 1': { 'video.mp4': 900 } } } } });
+  await day(e, '2026-12-01', ['22:00', '23:00']);
+  assert.equal((await actions(e, 'auto_post')).length, 0, 'not yet: the window is still open');
+  await day(e, '2026-12-02', ['00:00', '01:00']);
+  const rows = await actions(e, 'auto_post');
+  assert.equal(rows.length, 1, 'said once');
+  assert.match(rows[0].detail, /Nothing was posted for DekBiz yesterday: "Ep 1" has no post text/);
+});
+
+test('a planned video whose folder vanished from Drive does not hold the day', async () => {
+  const w = await world();
+  const ch = await w.channel('DekBiz');
+  const c1 = await w.video('C1');
+  await w.db.update('Videos', 'id', c1.id, { status: 'missing', plan_date: '2026-12-01', plan_time: '08:00' });
+  const [row] = await w.library.plan(ch, { days: 1 });
+  assert.equal(row.picks[0]?.video.title, 'A1');
+});
+
+test('the plan card says what really happened to today\'s video (never "done" for a failure or a draft), and why a channel has nothing to post', async () => {
+  const w = await world();
+  w.platforms.youtube.fail = 'quota exceeded';
+  await day(w, '2026-12-01');
+  const failed = flat(await w.say('Jai', 'plan'));
+  assert.doesNotMatch(failed, /"text":"✓"/, 'a failed video is not marked done');
+  assert.match(failed, /Failed|Needs checking/);
+  // a channel whose only folder waits at an episode without post text
+  const t = await world({ tree: { DekBiz: { 'Story A': { 'Ep 1': { 'video.mp4': 900 }, 'Ep 2': ep('A2') } } } });
+  const plan = flat(await t.say('Jai', 'plan'));
+  assert.match(plan, /Waiting: \\"Ep 1\\" has no post text/);
+  assert.doesNotMatch(plan, /No videos left/);
+  assert.match(flat(await t.say('Jai', 'post story a')), /Nothing can be picked right now/);
+  // the help card names the new commands
+  const help = flat(await w.say('Jai', 'help'));
+  assert.match(help, /@Helper plan/);
+  assert.match(help, /post <folder>/);
+  // a loose part of a name is not a match: the choices are shown
+  const ask = await w.say('Jai', 'post b');
+  assert.match(flat(ask), /No folder is called/);
+  assert.equal((await w.library.pins({ fresh: true })).length, 0);
 });

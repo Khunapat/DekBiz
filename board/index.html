@@ -76,7 +76,7 @@ a.icon-btn{text-decoration:none}
 .me .who span{font-size:12px;color:var(--muted);white-space:nowrap}
 .avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;flex:none;background:var(--accent-soft);border:1px solid var(--line);color:var(--ink)}
 .content{padding:24px 28px 56px;display:grid;gap:20px;align-content:start;min-width:0}
-.view{display:grid;gap:20px;min-width:0}
+.view{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-width:0}
 .view.enter{animation:enter .14s ease-out}
 @keyframes enter{from{opacity:.35;transform:translateY(4px)}}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
@@ -620,7 +620,7 @@ function accountChips(c) {
 }
 /** "Next post" of a channel: a video already planned, or what the plan says comes next. */
 function nextPost(c, nv) {
-  if (!c.next) return `<span class="muted">${esc(!c.active ? 'New planning paused' : c.auto ? (c.blocked || (c.queued ? 'The videos in Drive have no post text yet' : 'No videos left in Drive')) : (c.queued ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'No videos left in Drive'))}</span>`;
+  if (!c.next) return `<span class="muted">${esc(!c.active ? 'New planning paused' : c.auto ? (c.blocked || (S.planError ? 'The plan could not be read just now' : c.noText > 0 && c.ready === 0 ? 'The videos in Drive have no post text yet' : c.queued ? 'Nothing in the next 7 days: see the calendar' : 'No videos left in Drive')) : (c.queued ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'No videos left in Drive'))}</span>`;
   if (c.next.plan) return `${esc(c.next.title)}<span class="l2">${esc(`${fmtDay(c.next.date)} ${c.next.time}`)} <span class="tag ${c.auto ? 'doing' : 'todo'}">${c.auto ? 'Auto-post' : 'Will ask for approval'}</span>${c.auto && c.blocked ? `<span class="tag warn">${esc(c.blocked)}</span>` : ''}</span>`;
   return `${esc(c.next.title)}<span class="l2">${esc(nv?.slot ? nv.slot.text : `${fmtDay(c.next.date)} ${c.next.time}`)} ${vstag(nv || c.next)}</span>`;
 }
@@ -726,7 +726,7 @@ function vChannel(r) {
     body = `<section class="card"><div class="card-head"><h2>Planned</h2><span class="meta">${planned.length ? 'in the order they go out' : ''}</span></div>
         ${planned.length ? `<ul class="list">${planned.map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : `<p class="empty">${!c.active ? 'This channel is paused, so nothing is planned.' : c.auto ? 'Nothing is being sent right now. What comes next is under "Coming up".' : `Nothing planned right now. The next video is planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00.`}</p>`}</section>
       <section class="card"><div class="card-head"><h2>Coming up</h2><span class="meta">${esc(String(c.orderWord || '').toLowerCase())} · <a data-link href="${BASE}/calendar?c=${encodeURIComponent(c.id)}">open the calendar</a></span></div>
-        ${comingUp ? `<ul class="list">${comingUp}</ul>` : `<p class="empty">${esc(!c.active ? 'This channel is paused.' : c.queued ? (c.auto ? 'The videos waiting in Drive have no post text, so nothing is posted by itself.' : 'Nothing to plan.') : 'No videos are waiting in Drive.')}</p>`}
+        ${comingUp ? `<ul class="list">${comingUp}</ul>` : `<p class="empty">${esc(!c.active ? 'This channel is paused.' : S.planError ? 'The plan could not be read from the Sheet just now.' : c.queued ? (c.auto && c.noText > 0 && c.ready === 0 ? 'The videos waiting in Drive have no post text, so nothing is posted by itself.' : 'Nothing is planned for the next 7 days. Open the calendar to see why.') : 'No videos are waiting in Drive.')}</p>`}
         ${c.auto && c.blocked && comingUp ? `<div class="note warn">${esc(c.blocked)}: nothing is posted until that is fixed in <a data-link data-keep href="${href}?tab=settings">Settings</a>.</div>` : ''}
         <p class="small muted">${c.auto ? `Posted by itself at ${esc(c.time)}, no approval asked.` : 'Each one is proposed on its morning and waits for an approval.'} To pick another video or folder for a day, or to skip a day, use the calendar.</p></section>
       <section class="card"><div class="card-head"><h2>Waiting in Drive</h2><span class="meta">${plural(queue.length, 'video')}${groups.size > 1 ? `, in ${plural(groups.size, 'folder')}` : ', next one first'}</span></div>
@@ -866,7 +866,7 @@ function videoSide() {
     actions = (D.pickable ? b('planday', mine ? 'Change the day' : 'Pick a day', 'cal', mine ? '' : 'primary') + (mine ? b('unplan', 'Back to automatic', 'undo') : '') : '')
       // the one way to stop a video for good on a channel that posts by itself ("Undo reject" brings it back)
       + b('reject', 'Never post this one', 'x');
-    say = !D.pickable && c?.auto ? 'Waiting in the queue, but it has no post text (post.txt) in Drive, so it is not posted by itself. Add the text file to its folder.'
+    say = D.noText ? 'Waiting in the queue, but it has no post text (post.txt) in Drive, so it is not posted by itself. Add the text file to its folder.'
       : pl ? `${mine ? `${pl.by || 'Someone'} picked it for ${fmtDay(pl.date)}` : `By the plan it goes out ${fmtDay(pl.date)}`}${c?.time ? ` at ${c.time}` : ''}${c?.auto ? ', by itself.' : ', after an approval that morning.'}`
         : 'Waiting in the queue. It gets planned when its turn comes.';
   }
@@ -1083,7 +1083,8 @@ function vCalendar(r) {
 function planDialog(c, date) {
   const pc = PLAN?.by?.[c.id]; const row = pc?.at?.[date];
   if (!pc || !row) return toast('The plan is still loading. Try again in a moment.');
-  const cur = row.pin?.kind || 'auto';
+  // a picked video that can no longer be posted is not the current choice: "Automatic" is what happens
+  const cur = row.pin?.kind === 'video' && row.stale ? 'auto' : (row.pin?.kind || 'auto');
   const opt = (value, title, sub, on) => `<label class="opt"><input type="radio" name="what" value="${esc(value)}" ${on ? 'checked' : ''}><span><b>${esc(title)}</b>${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ''}</span></label>`;
   // one folder with no name = the videos sit right in the channel: no folder choice then
   const folders = pc.folders.length > 1 || pc.folders[0]?.name ? pc.folders : [];

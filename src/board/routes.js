@@ -157,7 +157,8 @@ export function boardRouter({
   const FAR = 180; // how many days ahead a day can be decided (as src/actions.js pin)
 
   api.get('/state', signedIn, safe('read the data', async (req, res) => {
-    const [all, everyVideo, everyUpload, quota, pins] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null, library.pins().catch(() => [])]);
+    // pins: null when the Plan tab cannot be read just now (the page then says so instead of showing a plan without the picked days)
+    const [all, everyVideo, everyUpload, quota, pins] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null, library.pins().catch(() => null)]);
     // A removed channel is not shown anywhere but in `removed` (Help: who, when, Restore);
     // its videos stay reachable one by one (the video page, as history).
     const channels = all.filter((c) => !c.isRemoved);
@@ -182,7 +183,7 @@ export function boardRouter({
       const keys = done.map((v) => stateOut(v, upsOf.get(v.id) || [], c).key);
       const queued = mine.filter((v) => v.status === 'queued').length;
       // the next 7 days by the plan (the folder order and the days people decided by hand)
-      const upcoming = (await library.plan(c, { days: 7, videos: everyVideo, pins }).catch(() => [])).map(dayOut);
+      const upcoming = pins ? (await library.plan(c, { days: 7, videos: everyVideo, pins }).catch(() => [])).map(dayOut) : [];
       const first = upcoming.find((d) => d.picks.length && d.open);
       const pickable = mine.filter((v) => library.pickable(v, c));
       out.push({
@@ -213,7 +214,7 @@ export function boardRouter({
     res.set('Cache-Control', 'no-store').json({
       me: req.member, name: B.name, today: day, time, timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
       // auto-post: the post time new channels get, how long after it a post is still made, the last day that can be decided
-      postTime: cfg.schedule?.uploadTime || '', lateHours: cfg.schedule?.autoLateHours ?? 2, maxDay: addDays(day, FAR),
+      postTime: cfg.schedule?.uploadTime || '', lateHours: cfg.schedule?.autoLateHours ?? 2, maxDay: addDays(day, FAR), planError: !pins,
       channels: out,
       videos: videos.map((v) => {
         const ch = chOf.get(v.channel_id);
@@ -256,9 +257,16 @@ export function boardRouter({
     let plan = null;
     const canPick = !!(viewer && ch && !ch.isRemoved && v.status === 'queued' && library.pickable(v, ch));
     if (canPick) {
-      const hit = (await library.plan(ch, { days: 60 }).catch(() => [])).find((d) => d.picks.some((p) => p.video.id === v.id));
-      if (hit) { const p = hit.picks.find((x) => x.video.id === v.id); plan = { date: hit.date, source: p.source, by: p.source === 'auto' ? '' : hit.pin?.by || '' }; }
+      // a day someone picked for it (any day ahead), else where the next 60 days of the plan put it
+      const pin = [...(await library.pinsOf(ch.id).catch(() => new Map())).values()].find((p) => p.kind === 'video' && p.video_id === v.id);
+      if (pin) plan = { date: pin.date, source: 'pin', by: pin.by || '' };
+      else {
+        const hit = (await library.plan(ch, { days: 60 }).catch(() => [])).find((d) => d.picks.some((p) => p.video.id === v.id));
+        if (hit) { const p = hit.picks.find((x) => x.video.id === v.id); plan = { date: hit.date, source: p.source, by: p.source === 'auto' ? '' : hit.pin?.by || '' }; }
+      }
     }
+    // a fact, not a permission: also someone with only a signed link is told the truth about the post text
+    const noText = !!(ch?.isAuto && v.status === 'queued' && !library.pickable(v, ch));
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
@@ -266,7 +274,7 @@ export function boardRouter({
       // "Video 3 of 12": where it sits in the channel's list
       position: { n: i + 1, of: list.length },
       channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, forKids: !!ch.isForKids, auto: !!ch.isAuto, time: ch.time, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
-      plan, pickable: canPick, maxDay: addDays(day, FAR),
+      plan, pickable: canPick, noText, maxDay: addDays(day, FAR),
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -298,7 +306,11 @@ export function boardRouter({
     const want = String(req.query.from || '');
     const from = isDayKey(want) && want > day ? want : day;
     const days = Math.max(1, Math.min(62, Number(req.query.days) || 42));
-    const [channels, videos, pins] = await Promise.all([library.liveChannels(), library.videos(), library.pins().catch(() => [])]);
+    let channels; let videos; let pins;
+    // a Plan tab that cannot be read is an error on the page, never a plan without the days decided by hand
+    try { [channels, videos, pins] = await Promise.all([library.liveChannels(), library.videos(), library.pins()]); } catch {
+      return res.status(503).json({ error: 'The plan could not be read from the Sheet just now. Try again in a minute.' });
+    }
     const out = [];
     for (const c of channels) {
       const mine = videos.filter((v) => v.channel_id === c.id);
