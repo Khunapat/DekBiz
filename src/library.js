@@ -829,11 +829,14 @@ export class Library {
     // day; and what this step already switched is kept, so a step that was cut short (the
     // Sheet was busy) carries on at the next check with the same day and the same list.
     let doing = await this.db.kvGet(DOING, null, { fresh: true });
-    if (!doing?.from) {
-      doing = { from: addDays(this.clock().day, 1), on: {} };
+    const tomorrow = addDays(this.clock().day, 1);
+    // a new step, or one cut short on an earlier day: the first day is tomorrow, counted from now
+    if (!doing?.from || doing.from < tomorrow) {
+      doing = { ...(doing || {}), from: tomorrow, on: doing?.on || {} };
       await this.db.kvSet(DOING, doing);
-      await this.db.kvSet('autopost:from', doing.from);
     }
+    // written on every try (a lost write is never left behind), always before a channel is switched
+    if (String(await this.db.kvGet('autopost:from', '', { fresh: true }) || '') !== doing.from) await this.db.kvSet('autopost:from', doing.from);
     const on = [];
     const off = [];
     const raw = new Map((await this.db.all('Channels', { fresh: true })).map((c) => [c.id, c]));
@@ -858,7 +861,12 @@ export class Library {
     }
     // nothing was switched: no first day is needed
     if (!on.length) await this.db.kvSet('autopost:from', '');
-    return { on, off, from: on.length ? doing.from : '', done: () => this.db.kvSet(KEY, stamp) };
+    return {
+      on, off, from: on.length ? doing.from : '', told: !!doing.told,
+      // marked BEFORE the group is told, so a step cut short after the message never sends it twice
+      telling: async () => { doing.told = true; await this.db.kvSet(DOING, doing); },
+      done: () => this.db.kvSet(KEY, stamp),
+    };
   }
 
   // ---- decisions (buttons) ---------------------------------------------------
@@ -960,7 +968,10 @@ export class Library {
       if (!['proposed', 'approved'].includes(v.status)) return v.status;
       if (!isDayKey(date) || !isTime(time)) return 'bad time';
       if (date < day || (date === day && time < nowTime)) return 'past';
-      return { plan_date: date, plan_time: time, ...(String(v.note || '').startsWith('Goes out ') ? { note: '' } : {}) };
+      const note = String(v.note || '');
+      // a person set the time of a video the bot sent back: from now on it waits for a person (the bot does not take it again)
+      const mine = v.status === 'proposed' && note.endsWith(AUTO_AGAIN) ? { note: note.slice(0, -AUTO_AGAIN.length) } : {};
+      return { plan_date: date, plan_time: time, ...(note.startsWith('Goes out ') ? { note: '' } : {}), ...mine };
     });
   }
 

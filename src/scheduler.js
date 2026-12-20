@@ -193,6 +193,8 @@ export class Scheduler {
     const where = (ch) => ch.platformList.filter((p) => ch[p]).map((p) => PLATFORM_NAME[p]).join(', ');
     const onLines = r.on.map(({ channel: ch, was }) => `• ${ch.name}: every day at ${ch.time}${was ? ` (was ${was})` : ''} to ${where(ch)}${foldersText(ch)}${ch.isForKids ? ', made for kids' : ''}`);
     const offLines = r.off.map(({ channel: ch, why }) => `• ${ch.name}: still asks for an approval (${why})`);
+    // the group was already told by an earlier try of this step (only marking it finished failed then)
+    if (r.told) { await r.done(); return { ...r, told: true }; }
     await Promise.resolve(this.activity.warn('settings', `Auto-post was switched on with this update. From ${r.from || 'now'} these channels post by themselves, with no approval: ${r.on.map(({ channel: ch, was }) => `${ch.name} at ${ch.time}${was ? ` (was ${was})` : ''}`).join(', ') || 'none'}.${r.off.length ? ` Left on approval: ${r.off.map(({ channel: ch, why }) => `${ch.name} (${why})`).join(', ')}.` : ''} Each channel has an Auto-post switch in its Settings on the web.`, { who: 'bot', chat: 'schedule' })).catch(() => {});
     if (!r.on.length) { await r.done(); return r; }
     const name = this.bot?.brand?.name || 'The bot';
@@ -207,6 +209,7 @@ export class Scheduler {
       'To stop it for a channel: its Settings on the web > Auto-post. TikTok still arrives as a draft someone has to publish in the app.',
     ].join('\n').slice(0, 4500);
     const group = await this.members.teamGroup().catch(() => null);
+    await r.telling();
     const sent = group ? await this.line.push(group, F.textMsg(text), { kind: 'notice' }).catch(() => false) : false;
     if (!sent) await Promise.resolve(this.bot?.queueNotice?.(text)).catch(() => {});
     // only now is the step finished: cut short before this, it is done again at the next check

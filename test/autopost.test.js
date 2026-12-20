@@ -828,3 +828,64 @@ test('the plan card says what really happened to today\'s video (never "done" fo
   assert.match(flat(ask), /No folder is called/);
   assert.equal((await w.library.pins({ fresh: true })).length, 0);
 });
+
+// ---- what the check of the fixes found -------------------------------------------------------
+for (const [name, failOn] of [
+  ['the write of the first day', (k) => k === 'autopost:from'],
+  ['the first note of the step (it lands, then answers with an error)', (k, v, real) => (k === 'autopost:starting' && !Object.keys(v.on || {}).length ? real(k, v).then(() => { throw new Error('timeout'); }) : null)],
+]) {
+  test(`the one-time switch-on: when ${name} fails once, nothing is posted on the update day`, async () => {
+    const w = await world();
+    for (const c of await w.library.liveChannels()) await w.library.updateChannel(c.id, { auto_post: '', time: '13:00' });
+    const real = w.db.kvSet.bind(w.db);
+    let once = true;
+    w.db.kvSet = async (k, v) => {
+      if (once) {
+        const r = failOn(k, v, real);
+        if (r === true) { once = false; throw new Error('Quota exceeded'); }
+        if (r) { once = false; return r; }
+      }
+      return real(k, v);
+    };
+    await day(w, '2026-12-01', ['07:00', '08:00', '09:00']);
+    assert.deepEqual(await sentTitles(w), []);
+    assert.equal(await w.db.kvGet('autopost:from', ''), '2026-12-02');
+    assert.equal(w.client.pushes.length, 1, 'told once');
+    await day(w, '2026-12-02');
+    assert.deepEqual(await sentTitles(w), ['A1']);
+  });
+}
+
+test('the one-time switch-on resumed after midnight starts the day after, and the group is never told twice', async () => {
+  const w = await world();
+  for (const c of await w.library.liveChannels()) await w.library.updateChannel(c.id, { auto_post: '', time: '13:00' });
+  const real = w.db.update.bind(w.db);
+  let once = true;
+  w.db.update = async (tab, ...a) => { if (tab === 'Channels' && once) { once = false; throw new Error('Quota exceeded'); } return real(tab, ...a); };
+  await day(w, '2026-12-01', ['23:00']);
+  await day(w, '2026-12-02', ['00:00', '08:00', '09:00']);
+  assert.deepEqual(await sentTitles(w), [], 'switched on the 2nd: nothing that day');
+  assert.equal(await w.db.kvGet('autopost:from', ''), '2026-12-03');
+  await day(w, '2026-12-03');
+  assert.deepEqual(await sentTitles(w), ['A1']);
+  // marking the step finished fails once, after the message went out: not told again
+  const w2 = await world();
+  for (const c of await w2.library.liveChannels()) await w2.library.updateChannel(c.id, { auto_post: '', time: '13:00' });
+  const set = w2.db.kvSet.bind(w2.db);
+  let first = true;
+  w2.db.kvSet = async (k, v) => { if (k === 'autopost:started' && first) { first = false; throw new Error('Quota exceeded'); } return set(k, v); };
+  await day(w2, '2026-12-01', ['07:00', '08:00']);
+  assert.equal(w2.client.pushes.length, 1);
+  assert.equal((await actions(w2, 'settings')).filter((r) => /switched on with this update/.test(r.detail)).length, 1);
+});
+
+test('a person who sets the time of a video the bot sent back takes it over: the bot leaves it alone', async () => {
+  const w = await world();
+  const a1 = await w.video('A1');
+  await w.db.update('Videos', 'id', a1.id, { status: 'proposed', plan_date: '2026-12-01', plan_time: '08:00', decided_by: '', note: resetNote('the caption', 'auto-post') });
+  w.setNow(at('08:30'));
+  const r = await w.actions.setTime(a1.id, '2026-12-01', '20:00', 'Jai', 'web');
+  assert.equal(r.ok, true, r.text);
+  await day(w, '2026-12-01', ['09:00', '10:00']);
+  assert.deepEqual(await sentTitles(w), []);
+});
