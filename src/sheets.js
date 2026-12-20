@@ -32,8 +32,11 @@ export const SCHEMA = {
   // selfDeclaredMadeForKids true); removed_at / removed_by (the channel was removed from the
   // system: when and who; empty = not removed). Its row stays, so its videos keep their
   // history and its Drive folder is never added again as a new channel.
+  // Added with auto-post: auto_post ("yes" / "no": the channel posts by itself at its time,
+  // or waits for an approval; empty = the AUTO_POST setting) and folder_order ("turns",
+  // "shuffle" or "order": which of the channel's folders is next; empty = turns). See src/plan.js.
   Channels: ['id', 'name', 'platforms', 'time', 'active', 'youtube', 'tiktok', 'instagram', 'facebook', 'updated', 'color',
-    'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'for_kids', 'removed_at', 'removed_by'],
+    'logo', 'logo_v', 'hold_at', 'hold_by', 'practice', 'for_kids', 'removed_at', 'removed_by', 'auto_post', 'folder_order'],
   // One row per episode folder found in Drive.
   // Added in round 2: md5 / modified / duration (the video file as Drive sees it),
   // approved_sig (what an approval was for: a fingerprint, see src/states.js), dup_ok
@@ -59,6 +62,11 @@ export const SCHEMA = {
   // id found later; Uploads.remote_id is never changed). daily: {"YYYY-MM-DD": views}, the
   // last number seen on each day (35 days). note: why a number is missing, in plain words.
   Views: ['video_id', 'platform', 'channel_id', 'remote_id', 'views', 'likes', 'comments', 'shares', 'fetched_at', 'note', 'daily', 'published_at', 'tried_at'],
+  // The plan: a day a person decided by hand, one row per channel and day (src/plan.js).
+  // id: "<channel_id>|<date>". kind: "video" (video_id), "folder" (the next video of that
+  // folder) or "skip" (nothing that day). Days without a row follow the channel's folder
+  // order. Rows of days that have passed are removed by the hourly check.
+  Plan: ['id', 'date', 'channel_id', 'kind', 'video_id', 'folder', 'by', 'at'],
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

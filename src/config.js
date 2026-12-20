@@ -64,10 +64,26 @@ export function loadConfig(env = process.env) {
 
     cronSecret: env.CRON_SECRET || '',
     schedule: {
-      reviewHour: num(env.REVIEW_HOUR, 8),          // daily "today's uploads" card
-      uploadTime: hhmm(env.UPLOAD_TIME, '13:00'),   // default time for approved videos
+      // the daily jobs (account check, summary, log tidy) and the morning card of channels that still need an approval
+      reviewHour: num(env.REVIEW_HOUR, 8),
+      // A channel's post time when it has none of its own (new channels start with it).
+      // POST_TIME replaces UPLOAD_TIME, which is no longer read: its default was 13:00, the
+      // hour approved videos used to go out; `oldUploadTime` is only for the one-time move
+      // of channels still on that old default (Library.moveToPostTime).
+      uploadTime: hhmm(env.POST_TIME, '08:00'),
+      oldUploadTime: hhmm(env.UPLOAD_TIME, '13:00'),
       perChannelPerDay: num(env.PER_CHANNEL_PER_DAY, 1),
+      // Auto-post: a post that could not be made at its hour is still made at one of the
+      // next this-many hourly checks; after that the day is left out.
+      autoLateHours: Math.max(0, Math.min(12, num(env.AUTO_LATE_HOURS, 2))),
+      // Auto-post waits until a video has been in Drive this long (its folder may still be filling up).
+      autoSettleMinutes: Math.max(0, num(env.AUTO_SETTLE_MINUTES, 30)),
     },
+    // Auto-post: a channel posts the day's video by itself at its post time, without waiting
+    // for an approval. This is what a channel does while its own "auto_post" cell is empty;
+    // AUTO_POST=off makes channels wait for an approval unless their cell says yes.
+    // not set = on; a clear yes = on; anything else (off, no, a typo) = off, the careful side
+  autoPost: !String(env.AUTO_POST ?? '').trim() || /^(on|yes|true|1)$/i.test(String(env.AUTO_POST).trim()),
     // 'all': report every upload in the group (one push per upload hour);
     // 'failures': only push when something failed (saves pushes).
     reportMode: env.REPORT_MODE === 'failures' ? 'failures' : 'all',

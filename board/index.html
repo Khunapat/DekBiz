@@ -268,6 +268,38 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
 .gate svg.big{width:44px;height:44px}
 .gate .mark svg{width:52px;height:52px;display:block}
 
+/* calendar: one cell per day; a pill per post (a dot on phones) in the channel's colour */
+.cal-filter{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.cal-filter::-webkit-scrollbar{display:none}
+.cal-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cal-bar h2{font-size:20px;margin-right:auto}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal .dow{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);text-align:center;padding:2px 0}
+.cday{display:flex;flex-direction:column;gap:4px;min-height:96px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--panel);text-decoration:none;color:var(--ink);min-width:0;overflow:hidden}
+.cday:hover{border-color:var(--accent)}
+.cday.past{background:var(--panel-2)}
+.cday.out{opacity:.5}
+.cday.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.cnum{font-size:12.5px;font-weight:700;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none}
+.cday.today .cnum{background:var(--accent);color:var(--on-accent)}
+.cpills{display:flex;flex-direction:column;gap:3px;min-width:0}
+.cpill{display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;line-height:1.3;padding:2px 6px;border-radius:7px;min-width:0;color:var(--ink);
+  background:color-mix(in srgb,var(--c,var(--todo)) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--c,var(--todo)) 45%,var(--panel))}
+.cpill>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cpill .ic{width:11px;height:11px;stroke-width:2.4}
+.cpill.done{background:var(--c);border-color:var(--c);color:var(--on-c)}
+.cpill.ask{border-style:dashed}
+.cpill.bad{background:var(--blocked-soft);border-color:var(--blocked)}
+.cpill.skip{background:var(--panel-2);border-color:var(--line);color:var(--muted)}
+.cmore{font-size:11px;font-weight:700;color:var(--muted);padding:0 4px}
+.legend{display:flex;gap:8px 14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);align-items:center}
+.legend .cpill{display:inline-flex}
+.calch{display:grid;gap:10px;padding:12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);border-left:4px solid var(--c)}
+.calch-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.calch-h b{font-size:15px;overflow-wrap:anywhere}
+.calch .li{margin:0}
+.opt select{width:100%;margin-top:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px}
+
 @media (max-width:1180px){
   .kpis,.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .span2{grid-column:1/-1}
@@ -298,6 +330,15 @@ select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-ri
   .modal{max-height:calc(100dvh - 20px);overflow-y:auto}
 }
 @media (max-width:700px){
+  .cal{gap:3px}
+  .cal .dow{font-size:10px;letter-spacing:.02em}
+  .cday{min-height:60px;padding:4px 2px;align-items:center;border-radius:10px}
+  .cal .cpills{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:3px}
+  .cal .cpill{width:10px;height:10px;padding:0;border-radius:50%;gap:0}
+  .cal .cpill>span,.cal .cpill .ic{display:none}
+  .cal .cpill.pin{outline:1.5px solid var(--ink);outline-offset:1px}
+  .cal .cpill.skip{background:none;border-color:var(--muted)}
+  .cal .cmore{font-size:10px;padding:0;line-height:10px}
   .otable thead{display:none}
   .otable,.otable tbody,.otable tr,.otable td{display:block;width:100%}
   .otable tr{border-top:1px solid var(--line);padding:10px 8px;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
@@ -352,6 +393,9 @@ html.bg *,html.bg *::before,html.bg *::after{animation:none !important}
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h14l-3-3M20 16H6l3 3"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M3 10h11a5 5 0 0 1 0 10h-3"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21v-6.5M8.5 3.5h7l-1 6 3.5 5H6l3.5-5z"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5.5v13l9-6.5zM18.5 5.5v13"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -493,6 +537,7 @@ function route() {
   const p = location.pathname.replace(/^\/board\/?/, '').split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
   if (p[0] === 'channel' && p[1]) return { view: 'channel', id: p[1], tab: new URLSearchParams(location.search).get('tab') || 'queue' };
   if (p[0] === 'video' && p[1]) return { view: 'video', id: p[1] };
+  if (p[0] === 'calendar') { const q = new URLSearchParams(location.search); return { view: 'calendar', month: q.get('m') || '', day: q.get('d') || '', channel: q.get('c') || '' }; }
   if (p[0] === 'activity') return { view: 'activity' };
   if (p[0] === 'help') return { view: 'help' };
   return { view: 'overview' };
@@ -512,6 +557,7 @@ function frame() {
   } else {
     const att = S.attention.length;
     $('#nav').innerHTML = item(BASE, 'grid', 'Overview', r.view === 'overview', att ? `<span class="badge" title="Things that need attention">${att}</span>` : '')
+      + item(`${BASE}/calendar`, 'cal', 'Calendar', r.view === 'calendar')
       + item(`${BASE}/activity`, 'pulse', 'Activity', r.view === 'activity')
       + item(`${BASE}/help`, 'help', 'Help', r.view === 'help')
       + (S.channels.length ? '<span class="sep">Channels</span>' : '')
@@ -533,8 +579,10 @@ function show({ enter = false, top = false } = {}) {
   if (r.view === 'video' && (!D || D.video.id !== r.id)) { D = null; loadVideo(r.id); }
   if (r.view === 'activity' && !AROWS) loadActivity();
   if (r.view === 'help' && !STATUS && S) loadStatus();
+  // the calendar reads the plan when it is opened and when another month is shown
+  if (r.view === 'calendar' && S && (enter || !PLAN || PLAN.month !== calMonth(r))) loadPlan(calMonth(r));
   frame();
-  el.innerHTML = ({ overview: vOverview, channel: vChannel, video: vVideo, activity: vActivity, help: vHelp }[r.view])(r);
+  el.innerHTML = ({ overview: vOverview, channel: vChannel, video: vVideo, activity: vActivity, help: vHelp, calendar: vCalendar }[r.view])(r);
   document.title = `${titleOf(r)} · ${APP.name || ''}`;
   if (enter) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
   if (top) window.scrollTo(0, 0);
@@ -542,7 +590,7 @@ function show({ enter = false, top = false } = {}) {
 function titleOf(r) {
   if (r.view === 'channel') return chById(r.id)?.name || removedById(r.id)?.name || 'Channel';
   if (r.view === 'video') return D ? vTitle(D.video) : 'Video';
-  return { overview: 'Overview', activity: 'Activity', help: 'Help' }[r.view];
+  return { overview: 'Overview', activity: 'Activity', help: 'Help', calendar: 'Calendar' }[r.view];
 }
 
 // ---- Overview ---------------------------------------------------------------------------
@@ -570,6 +618,12 @@ function accountChips(c) {
   if (!on.length) return '<span class="muted small">No platforms chosen yet</span>';
   return on.map((p) => { const a = c.accounts[p] || {}; return `<span class="chip" title="${esc(a.text || '')}"><span class="sdot ${esc(a.state || '')}"></span>${pname(p)}</span>`; }).join('');
 }
+/** "Next post" of a channel: a video already planned, or what the plan says comes next. */
+function nextPost(c, nv) {
+  if (!c.next) return `<span class="muted">${esc(!c.active ? 'New planning paused' : c.auto ? (c.blocked || (c.queued ? 'The videos in Drive have no post text yet' : 'No videos left in Drive')) : (c.queued ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'No videos left in Drive'))}</span>`;
+  if (c.next.plan) return `${esc(c.next.title)}<span class="l2">${esc(`${fmtDay(c.next.date)} ${c.next.time}`)} <span class="tag ${c.auto ? 'doing' : 'todo'}">${c.auto ? 'Auto-post' : 'Will ask for approval'}</span>${c.auto && c.blocked ? `<span class="tag warn">${esc(c.blocked)}</span>` : ''}</span>`;
+  return `${esc(c.next.title)}<span class="l2">${esc(nv?.slot ? nv.slot.text : `${fmtDay(c.next.date)} ${c.next.time}`)} ${vstag(nv || c.next)}</span>`;
+}
 function vOverview() {
   if (!S) return '<p class="empty">Loading…</p>';
   const v = S.videos;
@@ -585,6 +639,9 @@ function vOverview() {
   const soon = v.filter((x) => ['proposed', 'approved', 'uploading'].includes(x.status) && x.plan_date >= S.today)
     .concat(v.filter((x) => x.plan_date === S.today && ['posted', 'partial', 'failed'].includes(x.status)))
     .sort((a, b) => `${a.plan_date} ${a.plan_time}`.localeCompare(`${b.plan_date} ${b.plan_time}`)).slice(0, 12);
+  // what the plan gives the next two days (not decided until the day comes), after what is already planned
+  const coming = S.channels.flatMap((c) => (c.upcoming || []).slice(0, 2).flatMap((d) => d.picks.filter((p) => !soon.some((x) => x.id === p.id)).map((p) => ({ c, date: d.date, p, pin: p.source === 'auto' ? null : d.pin }))))
+    .sort((a, b) => a.date.localeCompare(b.date));
   const cards = S.channels.map((c) => {
     const nv = c.next ? vById(c.next.id) : null;
     const lv = c.last ? vById(c.last.id) : null;
@@ -594,9 +651,9 @@ function vOverview() {
     return `<a class="chc ${c.active && !c.hold ? '' : 'off'}" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}" style="${cv(c.color)}">
       <div class="band"><span style="display:flex;gap:10px;align-items:center;min-width:0">${clogo(c)}<b>${esc(c.name)}</b></span><span>${c.hold ? 'ALL UPLOADS ON HOLD' : c.active ? `daily at ${esc(c.time)}` : 'New planning paused'}</span></div>
       <div class="chc-body">
-        <div class="tags">${accountChips(c)}${c.practice ? '<span class="tag todo">Practice mode</span>' : ''}</div>
+        <div class="tags">${accountChips(c)}<span class="tag ${c.auto ? 'doing' : 'todo'}">${c.auto ? 'Auto-post' : 'Needs approval'}</span>${c.practice ? '<span class="tag todo">Practice mode</span>' : ''}</div>
         <dl class="facts">
-          <dt>Next post</dt><dd>${c.next ? `${esc(c.next.title)}<span class="l2">${esc(nv?.slot ? nv.slot.text : `${fmtDay(c.next.date)} ${c.next.time}`)} ${vstag(nv || c.next)}</span>` : `<span class="muted">${c.active ? `Nothing planned yet (planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00)` : 'New planning paused'}</span>`}</dd>
+          <dt>Next post</dt><dd>${nextPost(c, nv)}</dd>
           <dt>In Drive</dt><dd>${c.queued ? `${plural(c.queued, 'video')} ` : ''}${leftTag}</dd>
           <dt>Last post</dt><dd>${c.last ? `${esc(c.last.title)}<span class="l2">${esc(fmtTime(c.last.at))} ${vstag(lv || c.last)}</span>` : '<span class="muted">Nothing posted yet</span>'}</dd>
           <dt>So far</dt><dd>${n.published || 0} published${n.drafts ? ` · <b>${n.drafts} draft${n.drafts === 1 ? '' : 's'} to finish</b>` : ''}${n.checking ? ` · <b>${n.checking} to check</b>` : ''}</dd>
@@ -618,7 +675,7 @@ function vOverview() {
         <dt>Left</dt><dd class="num">${esc(push.left)}</dd></dl>
       <p class="small muted">At 90% (${esc(push.stopAt)}) the bot stops its own messages; failure reports go on until 100%. Posting to the platforms never stops, and replies to taps are free.</p></section>` : '';
   return `<div class="page-head"><div><h1>Overview</h1><p>${esc(fmtDay(S.today))}, ${esc(dayDate(S.today).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }))} · every channel at a glance</p></div>
-      <div class="btns"><button class="btn" type="button" data-act="scan">${ic('refresh')}Re-read Drive</button></div></div>
+      <div class="btns"><a class="btn" data-link href="${BASE}/calendar">${ic('cal')}Calendar</a><button class="btn" type="button" data-act="scan">${ic('refresh')}Re-read Drive</button></div></div>
     ${held.map((c) => `<a class="loud" data-link href="${BASE}/channel/${encodeURIComponent(c.id)}?tab=settings">${esc(c.name)}: ALL UPLOADS ON HOLD<span>${c.hold.by ? `by ${esc(c.hold.by)}` : ''}${c.hold.at ? ` since ${esc(fmtTime(c.hold.at))}` : ''} · nothing is posted until someone releases it</span></a>`).join('')}
     <div class="kpis">
       <div class="kpi hero"><span class="label">Today</span><span class="value num">${today.length}</span><span class="hint">${today.length ? `${todayCount('published')} published · ${todayCount('draft')} draft${todayCount('draft') === 1 ? '' : 's'} · ${todayCount('checking') + todayCount('failed')} to check` : 'Nothing is planned for today'}</span></div>
@@ -630,8 +687,8 @@ function vOverview() {
     <section class="card" style="background:none;border:0;box-shadow:none;padding:0"><div class="card-head"><h2>Channels</h2><span class="meta">${plural(S.channels.length, 'channel')}</span></div>
       ${cards ? `<div class="ch-grid">${cards}</div>` : `<p class="empty">No channels yet. Add a folder for each channel in the Drive folder, then press "Re-read Drive".</p>`}</section>
     ${topCard}
-    <section class="card"><div class="card-head"><h2>Today and coming up</h2><span class="meta">tap a video to open it</span></div>
-      ${soon.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}</ul>` : '<p class="empty">Nothing is planned yet. The next videos are planned each morning.</p>'}</section>
+    <section class="card"><div class="card-head"><h2>Today and coming up</h2><span class="meta"><a data-link href="${BASE}/calendar">open the calendar</a></span></div>
+      ${soon.length || coming.length ? `<ul class="list">${soon.map((x) => videoRow(x)).join('')}${coming.map((x) => planRow(x.c, x.date, x.p, x.pin, { showDay: true, showChannel: true })).join('')}</ul>` : '<p class="empty">Nothing is planned yet. Add episode folders to a channel in Drive.</p>'}</section>
     ${forecast}`;
 }
 
@@ -657,10 +714,23 @@ function vChannel(r) {
   const att = S.attention.filter((a) => a.channelId === c.id);
   let body = '';
   if (tab === 'queue') {
+    // what the plan gives the next days: the folder order and the days people decided by hand
+    const days = (c.upcoming || []).filter((d) => d.skip || d.picks.length);
+    const comingUp = days.map((d) => (d.skip ? `<li class="li" style="grid-template-columns:34px minmax(0,1fr)"><span class="ico">${ic('skip')}</span><span><span class="t">No post</span><br><span class="d">${esc(fmtDay(d.date))} · decided by ${esc(d.pin?.by || 'someone')}</span></span></li>`
+      : d.picks.map((p) => planRow(c, d.date, p, p.source === 'auto' ? null : d.pin, { showDay: true })).join(''))).join('');
+    // the queue, folder by folder (the folders take turns; inside a folder the episodes go in order)
+    const groups = new Map();
+    for (const x of queue.slice(0, 60)) groups.set(x.folder || '', [...(groups.get(x.folder || '') || []), x]);
+    const qrow = (x, i) => `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" style="${cv(c.color)}"><span class="ico num">${i + 1}</span><span><span class="t">${esc(vTitle(x))}</span><br><span class="d">${esc([x.series, x.title ? x.episode : ''].filter(Boolean).join(' · '))}</span></span><span class="r">${c.auto && !x.hasText ? '<span class="tag warn">No post text: not posted by itself</span>' : ''}${x.note ? `<span class="chip">${esc(x.note)}</span>` : ''}</span></a></li>`;
+    const qlist = groups.size > 1 ? [...groups].map(([f, list]) => `<div class="day-h">${esc(f || 'No folder')} · ${plural(queue.filter((x) => (x.folder || '') === f).length, 'video')}</div><ul class="list">${list.map(qrow).join('')}</ul>`).join('') : `<ul class="list">${queue.slice(0, 60).map(qrow).join('')}</ul>`;
     body = `<section class="card"><div class="card-head"><h2>Planned</h2><span class="meta">${planned.length ? 'in the order they go out' : ''}</span></div>
-        ${planned.length ? `<ul class="list">${planned.map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : `<p class="empty">${c.active ? `Nothing planned right now. The next video is planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00.` : 'This channel is paused, so nothing is planned.'}</p>`}</section>
-      <section class="card"><div class="card-head"><h2>Waiting in Drive</h2><span class="meta">${plural(queue.length, 'video')}, next one first</span></div>
-        ${queue.length ? `<ul class="list">${queue.slice(0, 60).map((x, i) => `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(x.id)}" style="${cv(c.color)}"><span class="ico num">${i + 1}</span><span><span class="t">${esc(vTitle(x))}</span><br><span class="d">${esc([x.series, x.title ? x.episode : ''].filter(Boolean).join(' · '))}</span></span><span class="r">${x.note ? `<span class="chip">${esc(x.note)}</span>` : ''}</span></a></li>`).join('')}</ul>${queue.length > 60 ? `<p class="empty">and ${queue.length - 60} more.</p>` : ''}` : '<p class="empty">No videos are waiting. Add new episode folders to this channel in Drive.</p>'}</section>`;
+        ${planned.length ? `<ul class="list">${planned.map((x) => videoRow(x, { showChannel: false })).join('')}</ul>` : `<p class="empty">${!c.active ? 'This channel is paused, so nothing is planned.' : c.auto ? 'Nothing is being sent right now. What comes next is under "Coming up".' : `Nothing planned right now. The next video is planned each morning at ${String(S.reviewHour).padStart(2, '0')}:00.`}</p>`}</section>
+      <section class="card"><div class="card-head"><h2>Coming up</h2><span class="meta">${esc(String(c.orderWord || '').toLowerCase())} · <a data-link href="${BASE}/calendar?c=${encodeURIComponent(c.id)}">open the calendar</a></span></div>
+        ${comingUp ? `<ul class="list">${comingUp}</ul>` : `<p class="empty">${esc(!c.active ? 'This channel is paused.' : c.queued ? (c.auto ? 'The videos waiting in Drive have no post text, so nothing is posted by itself.' : 'Nothing to plan.') : 'No videos are waiting in Drive.')}</p>`}
+        ${c.auto && c.blocked && comingUp ? `<div class="note warn">${esc(c.blocked)}: nothing is posted until that is fixed in <a data-link data-keep href="${href}?tab=settings">Settings</a>.</div>` : ''}
+        <p class="small muted">${c.auto ? `Posted by itself at ${esc(c.time)}, no approval asked.` : 'Each one is proposed on its morning and waits for an approval.'} To pick another video or folder for a day, or to skip a day, use the calendar.</p></section>
+      <section class="card"><div class="card-head"><h2>Waiting in Drive</h2><span class="meta">${plural(queue.length, 'video')}${groups.size > 1 ? `, in ${plural(groups.size, 'folder')}` : ', next one first'}</span></div>
+        ${queue.length ? `${qlist}${queue.length > 60 ? `<p class="empty">and ${queue.length - 60} more.</p>` : ''}` : '<p class="empty">No videos are waiting. Add new episode folders to this channel in Drive.</p>'}</section>`;
   } else if (tab === 'posted') {
     body = `<section class="card"><div class="card-head"><h2>Past posts</h2><span class="meta">newest first</span></div>
       ${past.length ? `<ul class="list">${past.slice(0, 80).map((x) => videoRow(x, { showChannel: false, thumb: true })).join('')}</ul>` : '<p class="empty">Nothing has been posted from this channel yet.</p>'}</section>`;
@@ -693,12 +763,20 @@ function vChannel(r) {
     const pal = (APP.palette || []);
     const isCustom = !pal.some((x) => x.hex.toLowerCase() === String(c.color).toLowerCase());
     const real = !c.practice;
-    body = `${real ? '<div class="note warn"><b>Connected to real accounts: posts are public.</b> Whatever is approved here goes out to the accounts below for everyone to see.</div>' : '<div class="note">Practice mode is on: nothing is really sent from this channel.</div>'}
+    const fcount = (c.folders || []).length;
+    body = `${real ? `<div class="note warn"><b>Connected to real accounts: posts are public.</b> ${c.auto ? 'Auto-post is on: one video a day from this channel\'s Drive folder goes out by itself to the accounts below, for everyone to see.' : 'Whatever is approved here goes out to the accounts below for everyone to see.'}</div>` : '<div class="note">Practice mode is on: nothing is really sent from this channel.</div>'}
       <section class="card" style="${cv(c.color)}"><div class="card-head"><h2>Platforms and accounts</h2><span class="meta">where this channel's videos go</span></div>${plats}</section>
       <div class="grid">
+        <section class="card span2"><div class="card-head"><h2>Auto-post</h2><span class="tag ${c.auto ? 'done' : 'todo'}">${c.auto ? 'On' : 'Off'}</span></div>
+          <p class="small muted">${c.auto ? `On: every day at ${esc(c.time)} the next video is posted by itself. Nobody has to approve it. A card in LINE says what went out and what is next.` : 'Off: each morning a card in LINE asks the team to approve the next video. Nothing is posted without an OK.'} A video needs its post text (post.txt) in Drive to be posted by itself; a folder waits at an episode that has none.${c.tiktokDrafts ? ' TikTok only gets a draft: someone still has to publish it in the TikTok app.' : ''}</p>${c.autoNote ? `<div class="note warn">${esc(c.autoNote)}</div>` : ''}${c.auto && c.practice ? '<div class="note warn">Practice mode is on, so auto-post does nothing: it would use up the queue without sending anything. Switch practice mode off to start.</div>' : ''}
+          <div class="btns"><label class="switch"><input type="checkbox" data-act="auto" ${c.auto ? 'checked' : ''}><i></i><span class="small">${c.auto ? 'Posts by itself' : 'Asks for an approval'}</span></label></div></section>
         <section class="card span2"><div class="card-head"><h2>Post time</h2></div>
           <div class="field"><label for="ctime">One video a day at this time (${esc(TZ || 'local time')})</label><select id="ctime" data-act="ctime">${hours.map((h) => `<option ${h === c.time ? 'selected' : ''}>${h}</option>`).join('')}${hours.includes(c.time) ? '' : `<option selected>${esc(c.time)}</option>`}</select></div>
-          <p class="small muted">Videos already planned keep their time. Change one from its own page.</p></section>
+          <p class="small muted">${c.auto ? `If the bot cannot post at that hour, it still tries for ${plural(S.lateHours ?? 2, 'hour')} after it; later than that, the day is left out.` : 'Videos already planned keep their time. Change one from its own page.'}</p></section>
+        <section class="card span2"><div class="card-head"><h2>Folder order</h2><span class="meta">which folder is next</span></div>
+          <div class="field"><label for="forder">${fcount > 1 ? `${plural(fcount, 'folder')} have videos waiting` : 'The folders inside this channel\'s Drive folder'}</label><select id="forder" data-act="forder">${[['turns', 'Folders take turns (A, B, C, A, …)'], ['shuffle', 'Shuffle the folders'], ['order', 'One folder after the other']].map(([k, l]) => `<option value="${k}" ${k === c.folderOrder ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          ${fcount ? `<div class="tags">${c.folders.map((f) => `<span class="chip">${esc(f.label)} · ${esc(f.waiting)}</span>`).join('')}</div>` : ''}
+          <p class="small muted">Inside a folder the episodes go in order. To pick a certain video or folder for a day, or to skip a day, use the <a data-link href="${BASE}/calendar?c=${encodeURIComponent(c.id)}">calendar</a>.</p></section>
         <section class="card span2"><div class="card-head"><h2>Colour</h2><span class="meta">used on the web and on every LINE card</span></div>
           <div class="swatches">${pal.map((x) => `<button class="swatch ${x.hex.toLowerCase() === String(c.color).toLowerCase() ? 'on' : ''}" type="button" data-act="color" data-color="${esc(x.hex)}" style="--c:${esc(okHex(x.hex))}" title="${esc(x.name)}" aria-label="${esc(x.name)}" aria-pressed="${x.hex.toLowerCase() === String(c.color).toLowerCase()}"><i></i></button>`).join('')}</div>
           <label class="custom-color"><input type="color" value="${esc(okHex(c.color))}" data-act="color-custom" aria-label="Pick another colour">${isCustom ? `Own colour ${esc(c.color)}` : 'or pick another colour'}</label></section>
@@ -725,7 +803,7 @@ function vChannel(r) {
   const last = c.last ? lv?.state?.label || VSTATUS[c.last.status]?.[0] || c.last.status : 'None yet';
   return `${c.hold ? `<div class="loud">ALL UPLOADS ON HOLD<span>nothing is posted for ${esc(c.name)} until someone releases it in Settings</span></div>` : ''}
     <div class="ch-hero" style="${cv(c.color)}"><div style="position:relative;z-index:1;min-width:0;display:flex;gap:14px;align-items:center">${clogo(c, 'lg')}<div style="min-width:0"><h1>${esc(c.name)}</h1>
-        <p>${c.hold ? 'All uploads on hold' : c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}` : 'New planning paused: approved videos still go out'}${c.practice ? ' · practice mode' : ''}</p></div></div>
+        <p>${c.hold ? 'All uploads on hold' : c.active ? `One video a day at ${esc(c.time)}${c.platforms.length ? ` to ${esc(c.platforms.map((p) => P[p]).join(', '))}` : ' · no platforms chosen yet'}${c.auto ? ' · posts by itself' : ' · after an approval'}` : 'New planning paused: approved videos still go out'}${c.practice ? ' · practice mode' : ''}</p></div></div>
       <div class="ch-stats"><div class="ch-stat"><b class="num">${queue.length}</b><span>waiting in Drive${queue.length ? ` · about ${plural(c.daysLeft ?? queue.length, 'day')}` : ''}</span></div>
         <div class="ch-stat"><b>${c.next ? esc(nv?.slot ? nv.slot.text.replace(/, because.*$/, '') : `${fmtDay(c.next.date)} ${c.next.time}`) : 'Not planned'}</b><span>next post</span></div>
         <div class="ch-stat"><b>${esc(last)}</b><span>last post</span></div>
@@ -762,7 +840,10 @@ function videoSide() {
   const when = v.slot ? v.slot.text : v.plan_date ? `${fmtDay(v.plan_date)} ${v.plan_time}` : '';
   const b = (a, label, icon, cls = '') => `<button class="btn ${cls}" type="button" data-act="vid" data-a="${a}">${icon ? ic(icon) : ''}${label}</button>`;
   let actions = ''; let say = '';
-  if (v.status === 'proposed') { actions = b('approve', 'Approve', 'tick', 'primary') + b('reject', 'Reject', 'x') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : ''); say = c?.hold ? `ALL uploads for ${c?.name || "this channel"} are on hold: even if approved, it goes out only after the hold is released.` : `If approved now it goes out ${when}. Nothing is posted until someone approves it.`; }
+  if (v.status === 'proposed') { actions = b('approve', 'Approve', 'tick', 'primary') + b('reject', 'Reject', 'x') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : ''); say = c?.hold ? `ALL uploads for ${c?.name || "this channel"} are on hold: even if approved, it goes out only after the hold is released.`
+      // on a channel that posts by itself, the bot sent it back (it changed right before sending) and looks again by itself
+      : c?.auto && !v.decided_by && String(v.note || '').startsWith('Back to waiting for approval:') ? 'It changed in Drive just before it was sent. Auto-post looks at it again at the next hourly check and posts the new version; you can also approve it here now.'
+        : `If approved now it goes out ${when}. Nothing is posted until someone approves it.`; }
   else if (v.status === 'approved') { actions = b('now', 'Post now', 'bolt', 'primary') + b('time', 'Change time', 'clock') + (D.swap.length ? b('swap', 'Swap', 'swap') : '') + b('undo', 'Undo approve', 'undo'); say = c?.hold ? `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}, but ALL uploads for ${c?.name || "this channel"} are on hold: it goes out only after the hold is released.` : `Approved${v.decided_by ? ` by ${v.decided_by}` : ''}. Goes out ${when}.`; }
   else if (v.status === 'rejected') { actions = b('undo', 'Undo reject', 'undo'); say = `Rejected${v.decided_by ? ` by ${v.decided_by}` : ''}. It will not be posted unless someone undoes this.`; }
   else if (v.status === 'uploading') { say = 'Uploading right now. This page updates by itself.'; }
@@ -779,7 +860,16 @@ function videoSide() {
       + ((S?.attention || []).some((a) => a.videoId === v.id && (v.status !== 'posted' || a.kind === 'draft')) ? b('dismiss', 'Stop reminding', 'x') : '');
     say = (st.todo || []).length ? '' : st.key === 'published' ? 'Published everywhere it should go.' : st.key === 'practice' ? 'Practice mode: nothing was really sent.' : '';
   }
-  else if (v.status === 'queued') { say = 'Waiting in the queue. It gets planned when its turn comes.'; }
+  else if (v.status === 'queued') {
+    // the day the plan gives it (the folder order, or a day someone picked), and a button to pick one
+    const pl = D.plan; const mine = pl?.source === 'pin';
+    actions = (D.pickable ? b('planday', mine ? 'Change the day' : 'Pick a day', 'cal', mine ? '' : 'primary') + (mine ? b('unplan', 'Back to automatic', 'undo') : '') : '')
+      // the one way to stop a video for good on a channel that posts by itself ("Undo reject" brings it back)
+      + b('reject', 'Never post this one', 'x');
+    say = !D.pickable && c?.auto ? 'Waiting in the queue, but it has no post text (post.txt) in Drive, so it is not posted by itself. Add the text file to its folder.'
+      : pl ? `${mine ? `${pl.by || 'Someone'} picked it for ${fmtDay(pl.date)}` : `By the plan it goes out ${fmtDay(pl.date)}`}${c?.time ? ` at ${c.time}` : ''}${c?.auto ? ', by itself.' : ', after an approval that morning.'}`
+        : 'Waiting in the queue. It gets planned when its turn comes.';
+  }
   else if (v.status === 'missing') { say = 'Its folder is no longer in Drive.'; }
   if (gone) {
     actions = ['posted', 'partial', 'failed'].includes(v.status) && unsure.length ? b('confirm', 'It is there', 'tick') : '';
@@ -845,6 +935,186 @@ function vVideo(r) {
     </div>`;
 }
 
+// ---- Calendar ---------------------------------------------------------------------------
+// What every channel posts on each day. Days that have passed show what was planned for
+// them (the videos' own plan dates); today and later come from the plan (/api/board/plan):
+// the channel's folder order and the days people decided by hand.
+let PLAN = null;       // { month, by: { channelId: { ..., at: { 'YYYY-MM-DD': day } } } } or { month, error }
+let planBusy = '';     // the month being read right now
+const addD = (k, n) => new Date(dayDate(k).getTime() + n * 864e5).toISOString().slice(0, 10);
+const longDay = (k) => dayDate(k).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const calMonth = (r) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month || '') ? r.month : String(S?.today || TODAY).slice(0, 7));
+/** The weeks a month's page shows, Sunday first: { first, start, days, last }. */
+function monthGrid(month) {
+  const first = `${month}-01`;
+  const lead = dayDate(first).getUTCDay();
+  const [y, m] = month.split('-').map(Number);
+  const weeks = Math.ceil((lead + new Date(Date.UTC(y, m, 0)).getUTCDate()) / 7);
+  const start = addD(first, -lead);
+  return { first, start, days: weeks * 7, last: addD(start, weeks * 7 - 1) };
+}
+async function loadPlan(month) {
+  if (planBusy === month) return;
+  planBusy = month;
+  const g = monthGrid(month);
+  let next;
+  try {
+    const p = await api(`plan?from=${g.start}&days=${g.days}`);
+    next = { month, by: Object.fromEntries(p.channels.map((c) => [c.id, { ...c, at: Object.fromEntries(c.days.map((d) => [d.date, d])) }])) };
+  } catch (e) { next = { month, error: e.message, by: {} }; }
+  if (planBusy !== month) return;       // another month was asked for meanwhile
+  planBusy = ''; PLAN = next;
+  if (route().view === 'calendar') show();
+}
+/** What channel `c` has on `date`: the videos planned or posted that day, then what the plan adds. */
+function dayItems(c, date) {
+  const had = S.videos.filter((v) => v.channel_id === c.id && v.plan_date === date && !['queued', 'rejected', 'missing'].includes(v.status));
+  const items = had.map((v) => ({ kind: 'video', v }));
+  if (date < S.today) return items;
+  const row = PLAN?.by?.[c.id]?.at?.[date];
+  if (row?.skip) items.push({ kind: 'skip', pin: row.pin });
+  for (const p of row?.picks || []) if (!had.some((v) => v.id === p.id)) items.push({ kind: 'plan', p, pin: p.source === 'auto' ? null : row.pin });
+  return items;
+}
+function calPill(c, it) {
+  if (it.kind === 'skip') return `<span class="cpill skip" title="${esc(c.name)}: no post this day">${ic('skip')}<span>No post</span></span>`;
+  if (it.kind === 'video') {
+    const key = it.v.state?.key || '';
+    const cls = ['checking', 'failed'].includes(key) ? 'bad' : ['posted', 'partial', 'failed'].includes(it.v.status) ? 'done' : it.v.status === 'proposed' ? 'ask' : '';
+    return `<span class="cpill ${cls}" style="${cv(c.color)}" title="${esc([c.name, vTitle(it.v), it.v.state?.label || ''].filter(Boolean).join(' · '))}"><span>${esc(vTitle(it.v))}</span></span>`;
+  }
+  return `<span class="cpill ${c.auto ? '' : 'ask'} ${it.pin ? 'pin' : ''}" style="${cv(c.color)}" title="${esc([c.name, it.p.title, it.pin ? `picked by ${it.pin.by || 'someone'}` : ''].filter(Boolean).join(' · '))}">${it.pin ? ic('pin') : ''}<span>${esc(it.p.title)}</span></span>`;
+}
+/** How a channel posts, in a few words. */
+const modeWord = (c) => (c.hold ? 'ALL UPLOADS ON HOLD' : !c.active ? 'Paused' : c.auto ? `Posts by itself at ${c.time}` : `Asks for an approval, then posts at ${c.time}`);
+/** Why the plan picked this video: "picked by Jai", "next in Story B, picked by Jai", "folders take turns". */
+function whyWord(c, p, pin) {
+  if (p.source === 'pin') return `picked by ${pin?.by || 'someone'}`;
+  if (p.source === 'folder') return `next in ${pin?.folder || 'the folder'}, picked by ${pin?.by || 'someone'}`;
+  return String(c.orderWord || '').toLowerCase();
+}
+/** One row for a video the plan gives a day (not decided until that day comes). */
+function planRow(c, date, p, pin, { showDay = false, showChannel = false } = {}) {
+  const bits = [showChannel ? c.name : '', showDay ? `${fmtDay(date)} ${c.time}` : '', p.folder || '', whyWord(c, p, pin)].filter(Boolean);
+  return `<li><a class="li" data-link href="${BASE}/video/${encodeURIComponent(p.id)}" style="${cv(c.color)}"><span class="ico">${pin ? ic('pin') : '<i></i>'}</span>
+    <span><span class="t">${esc(p.title)}</span><br><span class="d">${esc(bits.join(' · '))}</span></span>
+    <span class="r"><span class="tag ${c.auto ? 'doing' : 'todo'}">${c.auto ? (showDay ? 'Auto-post' : `Posts at ${esc(c.time)}`) : 'Will ask for approval'}</span></span></a></li>`;
+}
+/** The selected day: what each channel has, and the buttons to change it. */
+function calDay(d, chans, loading) {
+  const past = d < S.today;
+  const far = S.maxDay && d > S.maxDay;
+  const blocks = chans.map((c) => {
+    const items = dayItems(c, d);
+    const pc = PLAN?.by?.[c.id] || null;
+    const row = pc?.at?.[d] || null;
+    const rows = items.map((it) => (it.kind === 'video' ? videoRow(it.v, { showChannel: false, thumb: past })
+      : it.kind === 'skip' ? `<li class="li" style="grid-template-columns:34px minmax(0,1fr)"><span class="ico">${ic('skip')}</span><span><span class="t">No post this day</span><br><span class="d">decided by ${esc(it.pin?.by || 'someone')}</span></span></li>`
+        : planRow(c, d, it.p, it.pin))).join('');
+    let none = '';
+    if (!items.length) {
+      none = past ? 'Nothing was planned for this day.'
+        : loading ? 'Loading…'
+          : PLAN?.error ? PLAN.error
+            : far ? 'Too far ahead to plan yet.'
+              : !c.active ? 'This channel is paused, so nothing is planned.'
+                : d === S.today && row && !row.open ? (c.auto ? `Nothing went out today, and it is too late for today (more than ${plural(S.lateHours ?? 2, 'hour')} after ${c.time}).` : 'Nothing was planned for today.')
+                  : c.auto && c.noText && !c.folders.length ? 'The videos waiting in Drive have no post text, so nothing can be posted by itself.'
+                    : 'No video is left for this day. Add new episode folders in Drive.';
+    }
+    const can = !past && !far && !loading && row && row.open;
+    const taken = !past && row && !row.open && row.taken.length && d !== S.today;
+    const btns = can ? `<div class="btns"><button class="btn sm primary" type="button" data-act="plan-open" data-c="${esc(c.id)}" data-d="${esc(d)}">${ic('swap', 'sm')}Change…</button>
+        ${row.skip ? '' : `<button class="btn sm" type="button" data-act="plan-set" data-kind="skip" data-c="${esc(c.id)}" data-d="${esc(d)}">${ic('skip', 'sm')}No post this day</button>`}
+        ${row.pin ? `<button class="btn sm" type="button" data-act="plan-set" data-kind="auto" data-c="${esc(c.id)}" data-d="${esc(d)}">${ic('undo', 'sm')}Back to automatic</button>` : ''}</div>` : '';
+    return `<div class="calch" style="${cv(c.color)}">
+      <div class="calch-h">${clogo(c, 'sm')}<b>${esc(c.name)}</b><span class="small muted">${esc(modeWord(c))}</span></div>
+      ${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${esc(none)}</p>`}
+      ${row?.stale && !past ? `<div class="note warn">What ${esc(row.pin?.by || 'someone')} picked for this day can no longer be used (it was posted, removed, or its folder has nothing left), so the folder order decides.</div>` : ''}
+      ${!past && c.auto && c.active && c.blocked && items.some((it) => it.kind === 'plan') ? `<div class="note warn">${esc(c.blocked)}: nothing is posted until that is fixed in <a data-link href="${BASE}/channel/${encodeURIComponent(c.id)}?tab=settings">Settings</a>.</div>` : ''}
+      ${taken ? '<p class="small muted">A video is already planned for this day. To move it, open it and change its time.</p>' : ''}
+      ${btns}</div>`;
+  }).join('');
+  return `<section class="card" id="cal-day"><div class="card-head"><h2>${esc(longDay(d))}</h2><span class="meta">${past ? 'what was planned for this day' : d === S.today ? 'today' : esc(fmtDay(d) === 'Tomorrow' ? 'tomorrow' : '')}</span></div>
+    ${blocks || '<p class="empty">No channels yet.</p>'}</section>`;
+}
+function vCalendar(r) {
+  if (!S) return '<p class="empty">Loading…</p>';
+  const month = calMonth(r);
+  const g = monthGrid(month);
+  const only = r.channel && chById(r.channel) ? r.channel : '';
+  const chans = S.channels.filter((c) => !only || c.id === only);
+  const sel = /^\d{4}-\d{2}-\d{2}$/.test(r.day || '') && r.day >= g.start && r.day <= g.last ? r.day : (S.today >= g.start && S.today <= g.last ? S.today : g.first);
+  const loading = !PLAN || PLAN.month !== month;
+  const url = (o = {}) => {
+    const p = new URLSearchParams();
+    const m = o.m ?? month; if (m !== S.today.slice(0, 7)) p.set('m', m);
+    const d = 'd' in o ? o.d : sel; if (d && d !== S.today) p.set('d', d);
+    const c = 'c' in o ? o.c : only; if (c) p.set('c', c);
+    const s = p.toString(); return `${BASE}/calendar${s ? `?${s}` : ''}`;
+  };
+  let cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((w) => `<span class="dow">${w}</span>`).join('');
+  for (let i = 0; i < g.days; i++) {
+    const d = addD(g.start, i);
+    const pills = chans.flatMap((c) => dayItems(c, d).map((it) => calPill(c, it)));
+    const more = pills.length > 3 ? pills.length - 2 : 0;
+    cells += `<a class="cday ${d.slice(0, 7) === month ? '' : 'out'} ${d < S.today ? 'past' : ''} ${d === S.today ? 'today' : ''} ${d === sel ? 'sel' : ''}" data-link data-keep data-calday href="${esc(url({ d }))}" aria-label="${esc(longDay(d))}${pills.length ? `, ${plural(pills.length, 'post')}` : ''}"${d === sel ? ' aria-current="date"' : ''}>
+      <span class="cnum num">${Number(d.slice(8))}</span><span class="cpills">${(more ? pills.slice(0, 2) : pills).join('')}${more ? `<span class="cmore">+${more}</span>` : ''}</span></a>`;
+  }
+  const title = dayDate(g.first).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const filter = S.channels.length > 1 ? `<div class="cal-filter"><div class="seg" role="tablist" aria-label="Channel">${[['', 'All'], ...S.channels.map((c) => [c.id, c.name])].map(([id, name]) => `<a role="tab" data-link data-keep href="${esc(url({ c: id }))}" class="${id === only ? 'on' : ''}" aria-selected="${id === only}">${esc(name)}</a>`).join('')}</div></div>` : '';
+  const sample = cv(only ? chById(only).color : '#55606E');
+  const autos = S.channels.filter((c) => c.auto && c.active);
+  const lead = !S.channels.length ? 'No channels yet.'
+    : autos.length === S.channels.length ? 'Every channel posts its next video by itself. Tap a day to pick another video or folder, or to post nothing that day.'
+      : autos.length ? 'Tap a day to pick another video or folder, or to post nothing that day. Channels without auto-post still ask for an approval that morning.'
+        : 'Tap a day to pick another video or folder, or to post nothing that day. Each video still needs an approval that morning.';
+  return `<div class="page-head"><div><h1>Calendar</h1><p>${esc(lead)}</p></div>${filter}</div>
+    <section class="card"><div class="cal-bar"><h2>${esc(title)}</h2>
+        <a class="icon-btn" data-link data-keep href="${esc(url({ m: addD(g.first, -1).slice(0, 7), d: '' }))}" aria-label="The month before">${ic('chev-l')}</a>
+        <a class="btn sm" data-link data-keep href="${esc(url({ m: S.today.slice(0, 7), d: '' }))}">Today</a>
+        <a class="icon-btn" data-link data-keep href="${esc(url({ m: addD(g.first, 31).slice(0, 7), d: '' }))}" aria-label="The month after">${ic('chev-r')}</a></div>
+      <div class="cal" role="grid" aria-label="${esc(title)}">${cells}</div>
+      <div class="legend"><span class="cpill done" style="${sample}"><span>Posted</span></span><span class="cpill" style="${sample}"><span>Planned</span></span><span class="cpill pin" style="${sample}">${ic('pin')}<span>Picked by hand</span></span><span class="cpill ask" style="${sample}"><span>Needs approval</span></span><span class="cpill skip">${ic('skip')}<span>No post</span></span><span class="cpill bad"><span>Needs checking</span></span>${loading ? '<span>Loading the plan…</span>' : PLAN.error ? `<span>${esc(PLAN.error)}</span>` : ''}</div>
+    </section>
+    ${calDay(sel, chans, loading)}`;
+}
+/** "Change…": what a channel posts on one day. */
+function planDialog(c, date) {
+  const pc = PLAN?.by?.[c.id]; const row = pc?.at?.[date];
+  if (!pc || !row) return toast('The plan is still loading. Try again in a moment.');
+  const cur = row.pin?.kind || 'auto';
+  const opt = (value, title, sub, on) => `<label class="opt"><input type="radio" name="what" value="${esc(value)}" ${on ? 'checked' : ''}><span><b>${esc(title)}</b>${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ''}</span></label>`;
+  // one folder with no name = the videos sit right in the channel: no folder choice then
+  const folders = pc.folders.length > 1 || pc.folders[0]?.name ? pc.folders : [];
+  const groups = new Map();
+  for (const v of pc.pickable) groups.set(v.folder, [...(groups.get(v.folder) || []), v]);
+  const picked = cur === 'video' ? row.pin.video_id : row.picks[0]?.id;
+  const list = `<select name="video" aria-label="Video">${[...groups].map(([f, vs]) => `${groups.size > 1 ? `<optgroup label="${esc(f || 'No folder')}">` : ''}${vs.map((v) => `<option value="${esc(v.id)}" ${v.id === picked ? 'selected' : ''}>${esc(v.title)}</option>`).join('')}${groups.size > 1 ? '</optgroup>' : ''}`).join('')}</select>`;
+  const rel = ['Today', 'Tomorrow'].includes(fmtDay(date)) ? `${fmtDay(date)}, ` : '';
+  modal([c.name, rel + dayDate(date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })].join(' · '), `<div class="list">
+      ${opt('auto', 'Automatic', `${pc.orderWord}${cur === 'auto' && row.picks[0] ? `: ${row.picks[0].title}` : ''}`, cur === 'auto')}
+      ${folders.map((f, i) => opt(`f${i}`, `Next in ${f.label}`, `${f.next.title} · ${plural(f.waiting, 'video')} waiting`, cur === 'folder' && row.pin.folder === f.name)).join('')}
+      ${pc.pickable.length ? `<label class="opt"><input type="radio" name="what" value="video" ${cur === 'video' ? 'checked' : ''}><span><b>This video</b>${list}${pc.more ? `<br><span class="small muted">and ${esc(pc.more)} more further down the queue</span>` : ''}</span></label>` : ''}
+      ${opt('skip', 'No post this day', 'Nothing is posted; the next day carries on as planned.', cur === 'skip')}
+    </div>
+    <p class="small muted">${c.auto ? `It is posted by itself at ${esc(c.time)}.` : 'It still needs an approval that morning.'}</p>`, 'Save', async (f) => {
+    const what = String(f.get('what') || 'auto');
+    const body = what === 'auto' ? { kind: 'auto' } : what === 'skip' ? { kind: 'skip' } : what === 'video' ? { kind: 'video', video: String(f.get('video') || '') } : { kind: 'folder', folder: folders[Number(what.slice(1))]?.name ?? '' };
+    await setPlan(c.id, date, body);
+  });
+  // choosing a video in the list ticks "This video"
+  $('#layer select[name=video]')?.addEventListener('change', () => { const b = $('#layer input[value=video]'); if (b) b.checked = true; });
+}
+/** Save one day's decision, then read everything again. */
+async function setPlan(channel, date, body) {
+  const out = await api('plan', { channel, date, ...body });
+  toast(out.text);
+  S = await api('state'); PLAN = null;
+  const r = route();
+  if (r.view === 'calendar') await loadPlan(calMonth(r)); else { if (r.view === 'video') await refresh(); else show(); }
+}
+
 // ---- Activity ---------------------------------------------------------------------------
 async function loadActivity() {
   const q = new URLSearchParams(Object.entries(AF).filter(([, v]) => v !== '' && v != null));
@@ -898,14 +1168,15 @@ async function loadStatus() {
 }
 function vHelp() {
   const at = esc(APP.at || '@bot');
-  const cmds = [['today', 'what needs you first, then today\'s videos'], ['problems', 'only what needs a person'], ['drafts', 'drafts still to publish by hand'], ['queue', 'what is planned and what is waiting'], ['channels', 'platforms, post time, on or off'], ['connect', 'sign-in links for the platform accounts'], ['scan', 're-read Drive now'], ['status', 'messages left this month, AI, Drive'], ['board', 'a link to this web app'], ['<any question>', 'ask about the videos in plain words']];
+  const cmds = [['today', 'what needs you first, then today\'s videos'], ['plan', 'the next days: pick another video or folder, or skip a day'], ['post <folder>', 'the next post comes from that folder'], ['problems', 'only what needs a person'], ['drafts', 'drafts still to publish by hand'], ['queue', 'what is planned and what is waiting'], ['channels', 'platforms, post time, on or off'], ['connect', 'sign-in links for the platform accounts'], ['scan', 're-read Drive now'], ['status', 'messages left this month, AI, Drive'], ['board', 'a link to this web app'], ['<any question>', 'ask about the videos in plain words']];
   const st = STATUS;
   const fact = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
   const status = !st ? '<p class="empty">Loading…</p>' : st.error ? `<p class="empty">${esc(st.error)}</p>` : `<dl class="facts">
       ${fact('LINE messages', st.push ? `${esc(st.push.used)} of ${esc(st.push.limit)} pushes used this month. At 90% the bot stops its own messages (posting carries on).` : '<span class="muted">could not ask LINE</span>')}
       ${st.last ? fact('Last checks', `Drive ${esc(st.last.scan || 'not yet')} · hourly run ${esc(st.last.tick || 'not yet')} · AI answer ${esc(st.last.ai || 'not yet')}`) : ''}
       ${fact('Team', st.members.length ? esc(st.members.join(', ')) : '<span class="muted">nobody yet</span>')}
-      ${fact('Morning card', `every day at ${String(st.reviewHour).padStart(2, '0')}:00 (${esc(st.timeZone)})`)}
+      ${fact('Auto-post', `${(S?.channels || []).filter((c) => c.auto).length ? esc(S.channels.filter((c) => c.auto).map((c) => [c.name, c.time].join(' at ')).join(' · ')) : '<span class="muted">off for every channel</span>'}`)}
+      ${fact('Morning card', `every day at ${String(st.reviewHour).padStart(2, '0')}:00 (${esc(st.timeZone)}), only for channels that need an approval`)}
       ${fact('Drive', esc(st.drive))}
       ${fact('AI', st.ai ? `${esc(st.ai.label)}${st.ai.resting ? ' (resting)' : ''}` : '<span class="muted">not set up</span>')}
       ${st.views ? fact('Views', `${st.views.at ? `last checked ${esc(st.views.at)}` : '<span class="muted">not checked yet</span>'}${(st.views.problems || []).map((x) => `<br><span class="small">${esc(x.channel)}: ${esc(x.text)}</span>`).join('')}`) : ''}
@@ -919,9 +1190,9 @@ function vHelp() {
       <section class="card span2"><div class="card-head"><h2>How a video gets posted</h2></div>
         <ul class="list">
           <li class="li"><span class="ico num">1</span><span><span class="t">A new episode folder appears in Drive</span><br><span class="d">The channel's Drive folder is read every hour. "Re-read Drive" does it now.</span></span></li>
-          <li class="li"><span class="ico num">2</span><span><span class="t">Each morning the next video is planned</span><br><span class="d">A card goes to the LINE group. Nothing is posted without an OK.</span></span></li>
-          <li class="li"><span class="ico num">3</span><span><span class="t">Someone approves it, in LINE or here</span><br><span class="d">You can also reject it, change the time, or swap it for another video.</span></span></li>
-          <li class="li"><span class="ico num">4</span><span><span class="t">It is posted at its time</span><br><span class="d">A report card says what worked. If a platform failed, it says why and offers a retry.</span></span></li>
+          <li class="li"><span class="ico num">2</span><span><span class="t">The plan says which video is next</span><br><span class="d">The folders inside a channel take turns (or shuffle, or go one after the other: the channel's "Folder order"). On the Calendar you can pick a video or folder for any day, or skip a day.</span></span></li>
+          <li class="li"><span class="ico num">3</span><span><span class="t">With auto-post on, it is posted by itself at the channel's post time</span><br><span class="d">Nobody has to approve it. It needs its post text (post.txt) in Drive. With auto-post off, a card each morning asks for an approval first, and nothing is posted without an OK.</span></span></li>
+          <li class="li"><span class="ico num">4</span><span><span class="t">A report card goes to the LINE group</span><br><span class="d">It says what worked and what is next. If a platform failed, it says why and offers a retry. A failed post is never sent again by itself.</span></span></li>
         </ul></section>
       <section class="card span2"><div class="card-head"><h2>In the LINE group</h2><span class="meta">normal chat is ignored</span></div>
         <ul class="list">${cmds.map(([c, d]) => `<li class="li" style="grid-template-columns:minmax(0,1fr)"><span><span class="cmd">${at} ${esc(c)}</span> <span class="d">${esc(d)}</span></span></li>`).join('')}</ul></section>
@@ -966,6 +1237,14 @@ function timeDialog() {
   modal('Change the time', `<div class="fields"><div class="field"><label for="tdate">Day</label><input id="tdate" name="date" type="date" required min="${esc(D.today)}" value="${esc(v.plan_date || D.today)}"></div>
       <div class="field"><label for="ttime">Time</label><select id="ttime" name="time">${hours.map((h) => `<option ${h === v.plan_time ? 'selected' : ''}>${h}</option>`).join('')}</select></div></div>
     <p class="small muted">Videos go out on the hour.</p>`, 'Save', (f) => act('time', { date: f.get('date'), time: f.get('time') }));
+}
+/** "Pick a day" on a video that waits in the queue: it is posted that day instead of when its turn comes. */
+function planDayDialog() {
+  const v = D.video; const c = D.channel;
+  const first = D.plan?.source === 'pin' ? D.plan.date : D.today;
+  modal('Pick a day for this video', `<div class="field"><label for="pday">Day</label><input id="pday" name="date" type="date" required min="${esc(D.today)}" ${D.maxDay ? `max="${esc(D.maxDay)}"` : ''} value="${esc(first)}"></div>
+    <p class="small muted">"${esc(vTitle(v))}" is posted on that day${c?.time ? ` at ${esc(c.time)}` : ''}${c?.auto ? ', by itself' : ' (it still needs an approval that morning)'}, instead of the video whose turn it was. Whatever was picked for that day before is replaced.</p>`,
+  'Save', (f) => setPlan(c.id, String(f.get('date') || ''), { kind: 'video', video: v.id }));
 }
 /** "Remove channel…": the person types the channel's name; OK stays off until it matches exactly. */
 function removeDialog(c) {
@@ -1033,6 +1312,7 @@ async function refresh({ quiet = true } = {}) {
       return;
     }
     if (r.view === 'activity') { frame(); if (!quiet) loadActivity(); return; }
+    if (r.view === 'calendar') { frame(); await loadPlan(calMonth(r)); return; }
     if ($('#layer').firstChild || document.activeElement?.matches?.('input,select,textarea')) { frame(); return; }
     show();
   } catch (e) { if (e.status === 401) location.reload(); else if (!quiet) toast(e.message); }
@@ -1068,7 +1348,10 @@ document.addEventListener('click', async (e) => {
   if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && link.getAttribute('href')) {
     e.preventDefault(); $('#q-list').hidden = true;
     if (PREVIEW) { location.href = link.href; return; }
-    go(link.getAttribute('href'), { keepScroll: link.hasAttribute('data-keep') }); return;
+    go(link.getAttribute('href'), { keepScroll: link.hasAttribute('data-keep') });
+    // a day of the calendar: its details are under the month (on a phone, below the fold)
+    if (link.hasAttribute('data-calday')) $('#cal-day')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
   }
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act;
@@ -1083,6 +1366,8 @@ document.addEventListener('click', async (e) => {
   if (a === 'signout') return busy(el, async () => { await api('logout', {}); try { if (window.liff?.isLoggedIn?.()) window.liff.logout(); } catch { /* not in LIFF */ } S = null; gate('You are signed out.', 'Open the web app from LINE again to sign in.'); });
   if (a === 'vid') {
     if (el.dataset.a === 'time') return timeDialog();
+    if (el.dataset.a === 'planday') return planDayDialog();
+    if (el.dataset.a === 'unplan') return busy(el, () => setPlan(D.channel.id, D.plan.date, { kind: 'auto' }));
     if (el.dataset.a === 'swap') return swapDialog();
     // "Post again" and "It is there" carry the tries shown on this page: a newer try since then is never re-sent or marked unchecked.
     if (el.dataset.a === 'again') return postAgain(el);
@@ -1110,6 +1395,8 @@ document.addEventListener('click', async (e) => {
     if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Tap again: restore'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = 'Restore'; } }, 4000); return; }
     return busy(el, async () => { const out = await api(`channel/${encodeURIComponent(el.dataset.id)}/restore`, {}); toast(out.text); S = await api('state'); show(); });
   }
+  if (a === 'plan-open') { const c = chById(el.dataset.c); if (c) planDialog(c, el.dataset.d); return; }
+  if (a === 'plan-set') return busy(el, () => setPlan(el.dataset.c, el.dataset.d, { kind: el.dataset.kind }));
   if (a === 'color') return saveChannel({ color: el.dataset.color }, el);
   if (a === 'active') return saveChannel({ active: el.dataset.on === '1' }, el);
   if (a === 'copy') { const ok = AROWS?.text ? await copyText(AROWS.text) : false; return toast(ok ? `Copied ${plural(AROWS.length, 'row')} as text.` : 'Nothing to copy.'); }
@@ -1122,6 +1409,15 @@ document.addEventListener('change', (e) => {
   if (el.dataset.f) { AF[el.dataset.f] = el.value; AF.limit = 300; AROWS = null; show(); return; }
   if (el.dataset.act === 'practice') return saveChannel({ practice: el.checked }, el);
   if (el.dataset.act === 'forkids') return saveChannel({ forKids: el.checked }, el);
+  if (el.dataset.act === 'forder') return saveChannel({ folderOrder: el.value }, el);
+  if (el.dataset.act === 'auto') {
+    if (!el.checked) return saveChannel({ auto: false }, el);
+    // switching it ON means videos go out with nobody looking first: ask once more
+    const c = chById(route().id);
+    el.checked = false;
+    return modal('Post without an approval?', `<div class="note warn">Every day at <b>${esc(c?.time || '')}</b> the next video of <b>${esc(c?.name || 'this channel')}</b> is posted by itself to its connected accounts. Nobody is asked first.</div>
+      <p class="small muted">A card in LINE says what went out and what is next. You can pick or skip any day on the Calendar, and switch this off again here.</p>`, 'Yes, post by itself', () => saveChannel({ auto: true }));
+  }
   if (el.dataset.act === 'plat') {
     const list = [...document.querySelectorAll('[data-act=plat]')].filter((i) => i.checked).map((i) => i.dataset.p);
     return saveChannel({ platforms: list }, el);

@@ -28,8 +28,9 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 
 ## Rules that don't change
 - Team only: only the team group (set once with `GROUP_CODE`) can use the bot and the
-  web app. Uploads happen only after someone on the team approves. No emails or phones
-  are stored, shown or sent to the AI.
+  web app. A channel with auto-post OFF uploads only after someone on the team approves; a
+  channel with auto-post ON (Jai's choice, 20 Dec 2026) posts its next video by itself (see
+  "Auto-post" below). No emails or phones are stored, shown or sent to the AI.
 - LINE free plan: 300 pushes a month; a group push costs one per member. Prefer replies;
   keep the push counter and limits (`src/line.js`). Tell Jai the monthly cost of any new push.
 - No AI for commands and buttons; the AI runs only on `@<name> <question>`.
@@ -92,6 +93,35 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
   **No new pushes:** attention items Round 2 added are `quiet` (never a push on their own);
   `scheduler.isFailure` decides the failure report exactly as before (a platform with no
   result of the run is a failure).
+- **Auto-post** (`Channels.auto_post` = yes, `library.isAutoCh`; ONLY a clear yes is on: an empty
+  cell, a missing column or `AUTO_POST=off` means the channel still needs an approval). It is a
+  thin layer IN FRONT of the pipeline above, never a way round it: at the channel's post time
+  `Scheduler.autoPost` approves the plan's pick as the bot (`library.approve(id, 'auto-post',
+  { now: true })`, the same `approved_sig`), then `due()`, the claim and the publisher do
+  everything as for a person's approval. Rules that must stay: the bot approves only (a) the
+  plan's pick for today and (b) a video IT sent back today (`decided_by` empty and the note
+  starts with "Back to waiting for approval:"); never a video a person parked (Undo, Swap, a
+  morning proposal); never more than `PER_CHANNEL_PER_DAY` a day (videos already planned for a
+  day take its places: `plan()` `taken`); never in practice mode, on hold, paused, removed, with
+  no connected account, before `autopost:from` (the day after the update switched it on) or
+  after the window (the post hour and the next `AUTO_LATE_HOURS` checks: `lateEnd`). A queued
+  video with no real post text (`hasPostText`) or that looks like a second copy of a sent
+  episode (`notReady`) is never taken by itself: its FOLDER WAITS there (`autoOrder`), the other
+  folders go on, nothing is skipped over. An old Approve button on a queued video of an auto
+  channel is refused (`Actions.approve`). If the Plan tab cannot be read the check posts
+  nothing for that channel (`pins()` throws; a "no post" day is never dropped) and tries again
+  next hour. A day with nothing posted writes one `auto_post` warning row and Kv
+  `autopost:missed:<channel>`; that item (`kind: 'missed'`) is NOT quiet, so the next summary is
+  pushed. Tests: `test/autopost.test.js`.
+- **The plan** (`src/plan.js`, pure: no clock, no chance): `planDays()` is the ONE place that
+  says which video goes out on which day; the hourly check, the LINE cards, the web calendar
+  and the AI all read it through `Library.plan()`, so what people see is what is posted. Folder
+  order per channel (`folder_order`: turns / shuffle / order); a video's folder is the first
+  part of `Videos.series`. Days decided by hand are rows of the **Plan** tab (`setPin`; kinds
+  video / folder / skip; a decision taken back keeps its row with an empty kind; rows are never
+  deleted). A video picked for a later day is kept for that day. Everything a person does to
+  the plan goes through `Actions.pin` / `unpin` (LINE postbacks `day`, `choose`, `pinv`, `pinf`,
+  `skip`, `unpin`; web `POST /api/board/plan`). Tests: `test/plan.test.js`.
 - **A removed channel** (`Channels.removed_at`) is never planned, posted or connected; its rows
   stay as history. List channels via `library.liveChannels()`, look one up via `channel()`
   (it still finds a removed one, so reconcile/settle/unstick/video pages keep working).
@@ -189,6 +219,23 @@ commit secrets, tokens, Drive/Sheet links, LINE IDs, emails or phone numbers.
 - Branch `claude/card-size-fix` (off `claude/dekbiz-publishing` at fd3686d): the morning card fits
   LINE again (see "Cards must fit LINE"); a text goes instead of a refused review/report card.
   No new pushes (the text replaces a card that LINE did not deliver), no new columns.
+- Branch `claude/autopost-calendar` (off `main` at aa7e003, 20 Dec 2026): **auto-post**, **folder
+  order**, the **Plan** tab and the **Calendar** page (see "Auto-post" and "The plan" above).
+  New: `src/plan.js`; Channels columns `auto_post`, `folder_order` (at the END); tab `Plan`; Kv
+  `autopost:started`, `autopost:from`, `autopost:missed:<channel>`; settings `AUTO_POST` (not
+  set = on), `POST_TIME` (08:00; replaces `UPLOAD_TIME`, which is now only "the old default"),
+  `AUTO_LATE_HOURS`, `AUTO_SETTLE_MINUTES`; LINE commands `plan` (also `next`, `week`,
+  `calendar`: "next" no longer means the queue) and `post <folder>`; cards Next up, day, pick,
+  plan; web `/board/calendar`, `GET`/`POST /api/board/plan`, channel Settings "Auto-post" and
+  "Folder order", "Pick a day" and "Never post this one" on a queued video. At the first hourly
+  check after the update `Library.startAutoPost` writes `yes` into every channel that posts for
+  real (planning on, connected, not practice), moves the old 13:00 to 08:00, and
+  `Scheduler.startAutoPost` tells the group with ONE text push (3 messages, once); auto-post
+  starts the next day. Pushes: the report push now carries Next up and (in the morning) the
+  summary, so all-auto is about 90 a month instead of 180; a channel kept on approval costs
+  about 90 more. Tests keep `AUTO_POST: 'off', POST_TIME: '13:00'` by default (`makeWorld`), so
+  the approval flow stays tested; `test/autopost.test.js` turns it on. Not checked against the
+  live services.
 - Not checked against the live services yet (only with fakes): archiving old Log rows
   in a real Sheet, the daily account checks against each platform, the LIFF deep links
   from cards, LINE's own validation of the new cards (runs in `setup.sh`). The platform

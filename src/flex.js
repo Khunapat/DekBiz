@@ -14,7 +14,8 @@
 // Each card ends with the system's name and an "Open on the web" link to the
 // matching page.
 
-import { formatDay } from './dates.js';
+import { formatDay, addDays } from './dates.js';
+import { folderOf, folderName } from './plan.js';
 import { PLATFORMS, PLATFORM_NAME, WORDS, videoState, postSlot, isDraft, platformState, platformLabel, viewSig, audienceOf } from './states.js';
 import { makeBrand } from './brand.js';
 import { textOn, normalizeColor } from './colors.js';
@@ -594,14 +595,17 @@ export function queueMessage(list, today) {
   return flex('Queue', bubble({
     header: plainHeader({ kicker: BRAND.kicker('queue'), title: 'Waiting in Drive', sub: plural(list.reduce((n, x) => n + x.queued.length, 0), 'video') }),
     body: [
-      ...list.flatMap(({ channel, queued, planned }, i) => [
+      ...list.flatMap(({ channel, queued, planned, folders = [], next = null }, i) => [
         box('horizontal', [
           dot(colorOf(channel.color)),
           t(channel.name, { weight: 'bold', flex: 1, margin: 'md' }),
           t(`${queued.length} waiting`, { size: 'xs', color: queued.length ? C.muted : C.bad, flex: 0 }),
         ], { margin: i ? 'xl' : undefined, alignItems: 'center' }),
         ...planned.map((v) => t(`• ${formatDay(v.plan_date, today)} ${v.plan_time} · ${nameOf(v)} (${(STATUS[v.status] || [v.status])[0]})`, { size: 'xs' })),
-        ...queued.slice(0, 3).map((v) => t(`• next: ${nameOf(v)}`, { size: 'xs', color: C.muted })),
+        // what the plan says goes out next (the folders take turns, so it is not simply the first in the list)
+        next ? t(`• next: ${formatDay(next.date, today)} ${next.time} · ${clip(nameOf(next.video), 60)}`, { size: 'xs', color: C.muted }) : null,
+        ...(folders.length > 1 ? folders.slice(0, 6).map((f) => t(`• ${clip(folderName(f.name), 40)}: ${f.waiting} waiting`, { size: 'xs', color: C.muted }))
+          : next ? [] : queued.slice(0, 3).map((v) => t(`• next: ${nameOf(v)}`, { size: 'xs', color: C.muted }))),
         !queued.length ? t('Nothing left: add episode folders to this channel in Drive.', { size: 'xs', color: C.bad }) : null,
       ]),
       empty.length ? t('In Drive: <Channel> / <Series, optional> / <Episode> / video.mp4 + post.txt (Title, Caption, Hashtags, AI).', { size: 'xxs', color: C.muted, margin: 'lg' }) : null,
@@ -683,6 +687,160 @@ export function draftsMessage(drafts, { when = (x) => x } = {}) {
     footer: buttonRows(drafts.slice(0, 4).map(({ video: v, platform }) => postback(`✓ ${nameOf(v)}`, data('public', { v: v.id, p: platform }), `${PLATFORM_NAME[platform]} is public now: ${nameOf(v)}`)), drafts.map(() => 'secondary')),
     web: '',
   }));
+}
+
+// ---- the plan: what posts next, and deciding a day by hand --------------------------------
+// `row` is one day of Library.plan(): { date, skip, picks: [{ video, source }], pin, stale, open, taken }.
+const lower = (dayWord) => (/^(Today|Tomorrow)$/.test(dayWord) ? dayWord.toLowerCase() : `on ${dayWord}`);
+const AUTO_WORD = { turns: 'automatic · folders take turns', shuffle: 'automatic · shuffled', order: 'automatic · in order' };
+/** How a day's video was chosen, in a few words. */
+export function sourceWord(row, order = 'turns') {
+  const by = row?.pin?.by ? ` by ${row.pin.by}` : '';
+  if (row?.skip) return `Skipped${by}`;
+  const p = row?.picks?.[0];
+  if (!p) return '';
+  if (p.source === 'pin') return `Picked${by}`;
+  if (p.source === 'folder') return `Folder picked${by}`;
+  return AUTO_WORD[order] || 'automatic';
+}
+/** A date picker button (LINE's own calendar): the day comes back in the postback's params.date. */
+export const datePicker = (label, d, { initial, min, max } = {}) => ({
+  type: 'datetimepicker', label: clip(label, 20), data: d, mode: 'date',
+  ...(initial ? { initial } : {}), ...(min ? { min } : {}), ...(max ? { max } : {}),
+});
+/** One tappable line: a main text, a small line under it, and a word on the right. */
+function pickRow(main, sub, action, { right = 'Pick ›', first = false, color = C.ink, lead = null } = {}) {
+  return box('horizontal', [
+    lead,
+    box('vertical', [
+      t(main, { size: 'sm', weight: 'bold', maxLines: 2, color }),
+      sub ? t(sub, { size: 'xxs', color: C.muted, maxLines: 2 }) : null,
+    ], { flex: 1, ...(lead ? { margin: 'md' } : {}) }),
+    right ? t(right, { size: 'xs', weight: 'bold', flex: 0, gravity: 'center' }) : null,
+  ], { ...(action ? { action } : {}), paddingAll: '10px', cornerRadius: 'md', backgroundColor: C.panel2, margin: first ? 'md' : 'sm', alignItems: 'center' });
+}
+
+/**
+ * "Next up": what each channel in auto-post mode posts next, one line per channel. It rides
+ * in the upload report's push (no extra cost) and follows "@<name> today". Tapping a line
+ * opens that day (a reply): pick another video, skip the day, or back to automatic.
+ * items: [{ channel, date, row, blocked, left }] (`blocked`: why nothing can go out, in
+ * words; `left`: how many of the channel's videos can still be picked).
+ */
+export function nextUpMessage(items = [], { today } = {}) {
+  if (!items.length) return null;
+  const said = [];
+  const rows = items.slice(0, 8).map(({ channel: ch, date, row, blocked = '', left = 0 }, i) => {
+    const v = row?.picks?.[0]?.video || null;
+    const when = `${formatDay(date, today)} ${ch.time}`;
+    const [main, color] = blocked ? [blocked, C.bad]
+      : row?.skip ? [`No post this day${row.pin?.by ? ` (${row.pin.by})` : ''}`, C.muted]
+        : v ? [nameOf(v), C.ink] : ['No videos left in Drive', C.bad];
+    const sub = v && !blocked ? [folderName(folderOf(v)), sourceWord(row, ch.folderOrder), left <= 3 ? `${plural(left, 'video')} left` : ''].filter(Boolean).join(' · ') : '';
+    said.push(`${ch.name} ${when}: ${v && !blocked ? nameOf(v) : main}`);
+    return pickRow(clip(main, 90), `${ch.name} · ${when}${sub ? ` · ${clip(sub, 90)}` : ''}`,
+      postback('Change', data('day', { c: ch.id, d: date }), `${ch.name}: ${formatDay(date, today)}`),
+      { right: 'Change ›', first: !i, color, lead: dot(colorOf(ch.color)) });
+  });
+  return flex(clip(`⏭ Next up · ${said.join(' · ')}`, 380), bubble({
+    header: plainHeader({ kicker: BRAND.kicker('next up'), title: 'Next up', sub: 'Posted by itself at that time. Tap a line to pick another video or skip the day.' }),
+    body: [...rows, items.length > 8 ? t(`…and ${items.length - 8} more channels on the web.`, { size: 'xxs', color: C.muted }) : null],
+    web: '/calendar',
+  }));
+}
+
+/**
+ * One day of one channel: what posts, how it was chosen, and the buttons to change it
+ * (pick another, skip the day, back to automatic). `links`: { thumb, watch } of its video.
+ */
+export function dayMessage({ channel: ch, date, row, today, links = null, logo = '' }) {
+  const v = row?.picks?.[0]?.video || null;
+  const day = formatDay(date, today);
+  const closed = row && !row.open; // today, and today takes no more picks
+  const head = row?.skip ? 'Nothing is posted this day' : v ? nameOf(v) : closed ? 'Nothing more is planned for today' : 'No videos left in Drive';
+  const word = sourceWord(row, ch.folderOrder);
+  const body = [
+    t(`${day} · ${ch.time}`, { size: 'xs', weight: 'bold', color: C.muted }),
+    t(head, { weight: 'bold', size: 'md', margin: 'sm', color: v || row?.skip ? C.ink : C.bad }),
+    v ? t(v.series ? `${v.series} · ${v.episode}` : v.episode, { size: 'xxs', color: C.muted }) : null,
+    v?.caption ? t(clip(v.caption, CARD_TEXT.caption), { size: 'xs', color: C.muted, maxLines: 3, margin: 'sm' }) : null,
+    word ? tags([tag(word.replace(/^./, (x) => x.toUpperCase()), row?.pin ? 'ink' : 'plain')], { margin: 'md' }) : null,
+    row?.stale ? t(`What ${row.pin?.by || 'someone'} picked for this day cannot be used any more (it was posted, removed, or its folder has nothing left), so the folder order decides.`, { size: 'xxs', color: C.warn }) : null,
+    v || row?.skip ? t(row?.skip ? 'The day after follows the plan as usual.' : ch.isAuto ? 'It is posted by itself at that time. Nobody has to approve it.' : 'This channel asks for an approval that morning.', { size: 'xxs', color: C.muted }) : null,
+  ];
+  const where = { c: ch.id, d: date };
+  const acts = closed ? [] : [
+    postback('⇄ Pick another', data('choose', where), `Pick another: ${ch.name} ${lower(day)}`),
+    row?.skip ? null : postback('⏭ No post this day', data('skip', where), `No post: ${ch.name} ${lower(day)}`),
+    row?.pin ? postback('↩ Back to automatic', data('unpin', where), `Back to automatic: ${ch.name} ${lower(day)}`) : null,
+    // the one way to stop a video for good on a channel that posts by itself (Undo brings it back)
+    v ? postback('✕ Never post this', data('reject', { v: v.id }), `Never post: ${clip(nameOf(v), 60)}`) : null,
+  ].filter(Boolean);
+  if (v && links?.watch) acts.push(link('▶ Watch', links.watch));
+  const image = v && links?.thumb ? { type: 'image', url: links.thumb, size: 'full', aspectRatio: '4:3', aspectMode: 'cover', ...(links.watch ? { action: link('Watch', links.watch) } : {}) } : undefined;
+  return flex(clip(`${ch.name} · ${day} ${ch.time}: ${v ? nameOf(v) : head}`, 380), bubble({
+    header: band(ch.name, ch.color, day, logo), image, body,
+    footer: acts.length ? buttonRows(acts, acts.map(() => 'secondary')) : [], web: '/calendar',
+  }));
+}
+
+/**
+ * Pick what a channel posts on a day: one of its folders (the folder's next video) or one
+ * video. folders: [{ name, key, waiting, next }] (plan.foldersOf); videos: the ones offered.
+ */
+export function chooseMessage({ channel: ch, date, today, folders = [], videos = [], logo = '' }) {
+  if (!folders.length && !videos.length) return textMsg(`No ${ch.name} videos are waiting in Drive, so there is nothing to pick.`);
+  const day = formatDay(date, today);
+  const where = { c: ch.id, d: date };
+  const folderRows = folders.length > 1 ? folders.slice(0, 6).map((f, i) => pickRow(clip(folderName(f.name), 70), `${plural(f.waiting, 'video')} waiting · next: ${clip(nameOf(f.next), 60)}`,
+    postback('Pick', data('pinf', { ...where, f: f.key }), `${folderName(f.name)}: ${ch.name} ${lower(day)}`), { first: !i })) : [];
+  const videoRows = videos.slice(0, 6).map((v, i) => pickRow(clip(nameOf(v), 90), [folderName(folderOf(v)), v.episode].filter(Boolean).join(' · '),
+    postback('Pick', data('pinv', { ...where, v: v.id }), `${nameOf(v)}: ${ch.name} ${lower(day)}`), { first: !i }));
+  return flex(clip(`Pick what ${ch.name} posts ${lower(day)}`, 380), bubble({
+    header: band(ch.name, ch.color, 'Pick', logo),
+    body: [
+      t(`What should ${ch.name} post ${lower(day)}?`, { weight: 'bold', size: 'md' }),
+      folderRows.length ? t('A folder (its next video)', { size: 'xxs', weight: 'bold', color: C.muted, margin: 'lg' }) : null,
+      ...folderRows,
+      videoRows.length ? t(folderRows.length ? 'Or one video' : 'One video', { size: 'xxs', weight: 'bold', color: C.muted, margin: 'lg' }) : null,
+      ...videoRows,
+      t('More videos and other days: the Calendar on the web.', { size: 'xxs', color: C.muted, margin: 'lg' }),
+    ],
+    web: '/calendar',
+  }));
+}
+
+/**
+ * "@<name> plan": the next days of every channel, one bubble per channel. Tapping a day opens
+ * it (dayMessage); the date button opens any other day. list: [{ channel, rows, logo }].
+ */
+export function planMessage(list = [], { today } = {}) {
+  if (!list.length) return textMsg(`No channels yet. Make a folder per channel inside the Drive folder, then type "${BRAND.cmd('scan')}".`);
+  const bubbles = list.map(({ channel: ch, rows, logo = '' }) => {
+    const lines = rows.map((r, i) => {
+      const done = r.date === today ? r.taken?.[0] : null; // today's video is already planned or posted
+      const v = r.picks[0]?.video || done || null;
+      const word = r.skip ? 'No post' : v ? nameOf(v) : r.open ? 'No videos left' : 'Nothing more today';
+      const mark = r.skip ? '⏭' : done && !r.picks.length ? '✓' : r.pin && !r.stale ? '📌' : '';
+      return box('horizontal', [
+        t(formatDay(r.date, today), { size: 'xs', weight: 'bold', flex: 4, wrap: false }),
+        t(clip(word, 40), { size: 'xs', flex: 7, maxLines: 1, wrap: false, color: v ? C.ink : r.skip ? C.muted : C.bad }),
+        mark ? t(mark, { size: 'xs', flex: 0, wrap: false }) : null,
+      ], { margin: i ? 'sm' : 'md', paddingTop: '6px', paddingBottom: '6px', spacing: 'md', alignItems: 'center',
+        action: postback('Open', data('day', { c: ch.id, d: r.date }), `${ch.name}: ${formatDay(r.date, today)}`) });
+    });
+    return bubble({
+      header: band(ch.name, ch.color, ch.isAuto ? 'Auto-post' : 'Needs approval', logo),
+      body: [
+        t(!ch.isActive ? 'Paused: nothing is planned.' : ch.isAuto ? `Posts by itself every day at ${ch.time}. Tap a day to change it.` : `Asks for an approval each morning, then posts at ${ch.time}. Tap a day to change it.`, { size: 'xxs', color: C.muted }),
+        ...lines,
+        t('📌 picked by hand · ⏭ no post · ✓ done', { size: 'xxs', color: C.faint, margin: 'md' }),
+      ],
+      footer: buttonRows([datePicker('📅 Another day', data('day', { c: ch.id }), { min: today, max: addDays(today, 180) })], ['secondary']),
+      web: '/calendar',
+    });
+  });
+  return flex(clip(`🗓 Plan · ${list.map((x) => x.channel.name).join(', ')}`, 380), carousel(bubbles));
 }
 
 /**

@@ -155,7 +155,10 @@ export async function makeWorld({ now = '2026-12-01T00:30:00Z', tree = TREE, reg
   const cfg = loadConfig({
     // The system's name is a setting: tests use their own, so a hardcoded name would show up.
     BOT_NAME: 'Helper', CRON_SECRET: 's', GROUP_CODE: 'abc123', DRIVE_FOLDER_ID: 'root', SESSION_SECRET: 'sess',
-    PUBLIC_URL: 'https://bot.example', CLAIM_PAUSE_MS: '0', UPLOAD_RETRY_WAIT: '0', LIFF_ID: '2000000000-testliff', ...env,
+    PUBLIC_URL: 'https://bot.example', CLAIM_PAUSE_MS: '0', UPLOAD_RETRY_WAIT: '0', LIFF_ID: '2000000000-testliff',
+    // Auto-post has its own tests (test/autopost.test.js: env AUTO_POST 'on'). Everywhere else
+    // channels wait for an approval and post at 13:00, as before, so the approval flow stays tested.
+    AUTO_POST: 'off', POST_TIME: '13:00', ...env,
   });
   let clock = new Date(now).getTime();
   const nowFn = () => new Date(clock);

@@ -56,12 +56,38 @@ const TREE = {
     },
   },
   'Lo-fi Loops': { 'Loop 1': ep('Rain on a tin roof', 'One hour, no ads.', 'lofi') },
+  // three kinds of content in one channel, each in its own folder: the folders take turns,
+  // and the channel posts by itself (auto-post) at 08:00
+  'Tiny Kitchen': {
+    Breakfast: {
+      'Episode 1': ep('Eggs in a cloud', 'Whisk the whites first.', 'cooking, breakfast'),
+      'Episode 2': ep('Two-minute rice porridge', 'Yesterday\'s rice, today\'s breakfast.', 'cooking, breakfast'),
+      'Episode 3': ep('Toast three ways', 'Sweet, salty, and both.', 'cooking, breakfast'),
+      'Episode 4': ep('The fluffiest omelette', 'Low heat, no hurry.', 'cooking, breakfast'),
+      'Episode 5': ep('Overnight oats', 'Made while you sleep.', 'cooking, breakfast'),
+    },
+    Noodles: {
+      'Episode 1': ep('Three-minute sesame noodles', 'One bowl, one pan.', 'cooking, noodles'),
+      'Episode 2': ep('Garlic butter noodles', 'Five things from the cupboard.', 'cooking, noodles'),
+      'Episode 3': ep('Cold noodles for hot days', 'No stove after step one.', 'cooking, noodles'),
+      'Episode 4': ep('Midnight instant noodles, upgraded', 'An egg changes everything.', 'cooking, noodles'),
+    },
+    Sweets: {
+      'Episode 1': ep('Mango sticky rice, small', 'A dessert for one.', 'cooking, sweets'),
+      'Episode 2': ep('Banana in coconut milk', 'Ten minutes, start to finish.', 'cooking, sweets'),
+      'Episode 3': ep('Mug cake', 'Ninety seconds in the microwave.', 'cooking, sweets'),
+      'Episode 4': { 'video.mp4': 4000 }, // no post.txt yet: auto-post leaves it out and says so
+    },
+  },
   // removed from the system on 1 Dec (Help lists it, with Restore)
   'Old Quiz': { 'Quiz 1': ep('Guess the capital', 'Ten seconds each.', 'quiz') },
 };
 
 const at = (day, time) => `2026-${day}T${time}:00+07:00`;
-const w = await makeWorld({ now: at('11-30', '07:10'), tree: TREE, env: { BOT_NAME: process.env.BOT_NAME || '', LIFF_ID: '', K_REVISION: 'preview-00001' } });
+// AUTO_POST is on as it is live, but the made-up channels keep asking for an approval (their
+// story below needs it); only Tiny Kitchen posts by itself.
+const w = await makeWorld({ now: at('11-30', '07:10'), tree: TREE, env: { BOT_NAME: process.env.BOT_NAME || '', LIFF_ID: '', K_REVISION: 'preview-00001', AUTO_POST: 'on' } });
+for (const c of await w.library.liveChannels()) await w.library.updateChannel(c.id, { auto_post: 'no' });
 const { library, scheduler, actions, care, tokens, platforms } = w;
 w.client.lineQuota = { limit: 300, used: 41 };
 // TikTok is in inbox mode (as it is live until TikTok's audit): every TikTok upload is a DRAFT someone finishes in the app
@@ -97,6 +123,10 @@ const history = await w.channel('Pocket History'); const lofi = await w.channel(
 await actions.updateChannel(cats.id, { time: '18:00' }, 'Jai', 'web');
 await actions.updateChannel(history.id, { time: '20:00' }, 'Kiak', 'web');
 await actions.updateChannel(lofi.id, { active: false }, 'Jai', 'web');
+// Tiny Kitchen posts by itself at 08:00; the other channels still ask for an approval each morning
+await w.connect('Tiny Kitchen', ['youtube', 'facebook']);
+const kitchen = await w.channel('Tiny Kitchen');
+await actions.updateChannel(kitchen.id, { time: '08:00', auto: true }, 'Jai', 'web');
 const quiz = await w.channel('Old Quiz');
 w.setNow(at('11-30', '07:20')); await actions.removeChannel(quiz.id, { confirm: 'Old Quiz' }, 'Kiak', 'web');
 await library.ensureColors();
@@ -136,6 +166,11 @@ w.setNow(at('12-03', '08:00')); await scheduler.tick();
 w.setNow(at('12-03', '09:15'));
 for (const v of await proposed()) if (v.channel === 'Night Tales') await actions.approve(v.id, 'Kiak', 'LINE');
 w.setNow(at('12-03', '10:20'));
+// days decided by hand on the calendar: a certain video, a day off, a folder
+const byTitle = async (t) => (await library.videos()).find((v) => v.title === t);
+await actions.pin(kitchen.id, '2026-12-05', { kind: 'video', video: (await byTitle('Mug cake')).id }, 'Jai', 'LINE');
+await actions.pin(kitchen.id, '2026-12-07', { kind: 'skip' }, 'Kiak', 'web');
+await actions.pin(kitchen.id, '2026-12-09', { kind: 'folder', folder: 'Noodles' }, 'Best', 'web');
 
 const signedOut = (req) => /(?:^|;\s*)out=1/.test(req.headers.cookie || '');
 const auth = {

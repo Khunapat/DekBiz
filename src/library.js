@@ -9,6 +9,13 @@
 //   rejected   a team member tapped Reject (never proposed again unless Undo)
 //   missing    the folder is no longer in Drive
 // A proposed video nobody approved goes back to queued the next morning.
+//
+// Auto-post (Channels.auto_post = yes; an empty cell means the channel still needs an
+// approval): at the channel's post time the bot approves the day's video itself
+// (decided_by "auto-post") and it goes out like any approved video. Which video that is comes from the plan (src/plan.js): the
+// channel's folder order (Channels.folder_order) and the days people decided by hand
+// (the Plan tab). Channels that still need an approval get their morning proposal from
+// the same plan.
 // What people READ is worked out from these and the upload rows in src/states.js
 // (Waiting for approval, Scheduled, Draft delivered, Published, Needs checking, ...).
 //
@@ -19,7 +26,8 @@
 
 import { randomBytes } from 'node:crypto';
 import { scanLibrary, parsePost, pickText } from './drive.js';
-import { zonedClock, isDayKey, isTime, todayKey, formatDay, addDays } from './dates.js';
+import { zonedClock, isDayKey, isTime, todayKey, formatDay, addDays, diffDays } from './dates.js';
+import { planDays, lastFolder, orderOf, folderOf, foldersOf, PIN_KINDS } from './plan.js';
 import { withLock } from './lock.js';
 import { assignColors, normalizeColor, nextColor } from './colors.js';
 import { PLATFORMS, PLATFORM_NAME, sigOf, sigChanges, sayChanges, viewChanges, isDraft, isSent, isPractice } from './states.js';
@@ -64,6 +72,56 @@ export const forKidsNoteOf = (ch) => {
   const raw = String(ch?.for_kids || '').trim();
   if (!raw || isForKidsCh(ch) || /^(no|false|0|off)$/i.test(raw)) return '';
   return `The Sheet's for_kids cell says "${raw.slice(0, 20)}": treated as OFF, so YouTube is told it is NOT made for kids (only "yes" turns it on).`;
+};
+/**
+ * Auto-post: the channel posts the day's video by itself at its post time, without waiting
+ * for an approval. Only a clear yes turns it on, like practice and for_kids: an empty cell,
+ * a missing column or anything unclear is OFF, the careful side (videos wait for an
+ * approval), and the web says so (`autoNoteOf`). The AUTO_POST setting decides what a
+ * channel gets when it is made, and what the channels that exist get once at the update
+ * (Library.startAutoPost).
+ */
+export const isAutoCh = (ch) => /^(yes|true|1|on)$/i.test(String(ch?.auto_post || '').trim());
+/** The bot's own "sent back" note: a video it approved changed right before sending (unapprove). */
+const SENT_BACK = 'Back to waiting for approval:';
+/** Has `v` a post text worth posting unseen? A text file with a caption, hashtags or a title of its own (not just the folder's name). */
+export const hasPostText = (v) => !!String(v?.text_file_id || '').trim()
+  && !!(String(v.caption || '').trim() || String(v.hashtags || '').trim() || (String(v.title || '').trim() && String(v.title).trim() !== String(v.episode || '').trim()));
+export const autoNoteOf = (ch) => {
+  const raw = String(ch?.auto_post || '').trim();
+  if (!raw || /^(yes|true|1|on|no|false|0|off)$/i.test(raw)) return '';
+  return `The Sheet's auto_post cell says "${raw.slice(0, 20)}": treated as OFF, so this channel's videos wait for an approval (only "yes" turns auto-post on).`;
+};
+/** Why nothing can be posted for a channel right now, in a few words ('' = nothing is in the way). */
+export const blockedWord = (ch) => {
+  if (!ch) return '';
+  if (ch.isHeld) return 'All uploads are on hold';
+  if (ch.isAuto && !ch.isActive) return 'Paused: nothing is posted';
+  if (ch.isAuto && ch.isPractice) return 'Practice mode: not posting by itself';
+  if (!ch.platformList?.length) return 'No platforms chosen yet';
+  if (!ch.platformList.some((p) => ch[p])) return 'No account connected yet';
+  return '';
+};
+/** Why an auto-post channel posted nothing on a day, in plain words. `rec`: { why, title, folder }; `ch`: the channel; `hours`: AUTO_LATE_HOURS. */
+export const missedWords = (rec, ch, hours = 2) => {
+  const t = rec?.title ? `"${rec.title}"` : 'its next video';
+  switch (rec?.why) {
+    case 'hold': return 'all its uploads are on hold';
+    case 'no account': return 'no account is connected';
+    case 'empty': return 'no videos are left in Drive';
+    case 'no text': return `${t} has no post text in Drive, and nothing after it is posted by itself until it has one`;
+    case 'copy': return `${t} looks like a second copy of an episode that was already sent, so it waits for a person (pick it for a day, or tap "Don't post this one")`;
+    default: return `the hourly check at ${ch?.time || 'the post time'} and the ${hours} after it did not run or could not finish`;
+  }
+};
+/**
+ * The end of the time in which a post planned for `time` ('HH:MM') is still made today: the
+ * hourly check at that hour and the `hours` checks after it. A check reaches the pick a few
+ * minutes past the hour (it reads Drive first), so the whole last hour counts.
+ */
+export const lateEnd = (time, hours = 0) => {
+  const h = Number(String(time).slice(0, 2)) + Math.max(0, Number(hours) || 0);
+  return `${String(Math.min(h, 23)).padStart(2, '0')}:59`;
 };
 /** Platforms a person allowed to get a file that was posted there before. */
 /**
@@ -149,7 +207,17 @@ export class Library {
     const gone = new Set(all.filter((c) => c.isRemoved).map((c) => c.id));
     const vids = videos.filter((v) => !gone.has(v.channel_id));
     const ids = new Set(vids.map((v) => v.id));
-    return { today: day, now: time, timeZone: this.tz, channels: all.filter((c) => !c.isRemoved), videos: vids, uploads: uploads.filter((u) => ids.has(u.video_id)), views: views.filter((r) => ids.has(r.video_id)) };
+    // what the plan gives the next 7 days (the folder order and the days people decided by hand)
+    const live = all.filter((c) => !c.isRemoved);
+    const pins = await this.pins().catch(() => []);
+    const plan = [];
+    for (const c of live) {
+      for (const d of await this.plan(c, { days: 7, videos, pins }).catch(() => [])) {
+        if (d.skip) plan.push({ channel: c.name, date: d.date, skip: true, by: d.pin?.by || '' });
+        for (const p of d.picks) plan.push({ channel: c.name, date: d.date, time: c.time, title: p.video.title || p.video.episode, folder: folderOf(p.video), source: p.source, by: p.source === 'auto' ? '' : d.pin?.by || '' });
+      }
+    }
+    return { today: day, now: time, timeZone: this.tz, channels: live, videos: vids, uploads: uploads.filter((u) => ids.has(u.video_id)), views: views.filter((r) => ids.has(r.video_id)), plan };
   }
 
   // ---- reading ---------------------------------------------------------------
@@ -163,6 +231,8 @@ export class Library {
       ...c, platformList: platformsOf(c), isActive: isActive(c), time: isTime(c.time) ? c.time : this.cfg.schedule.uploadTime,
       color: colors.get(c.id), isHeld: isHeld(c), isPractice: isPracticeCh(c), practiceNote: practiceNoteOf(c), isRemoved: isRemoved(c),
       isForKids: isForKidsCh(c), forKidsNote: forKidsNoteOf(c),
+      // AUTO_POST=off in .env switches auto-post off for every channel, whatever its cell says
+      isAuto: !!this.cfg.autoPost && isAutoCh(c), autoNote: autoNoteOf(c), folderOrder: orderOf(c),
     })).sort((a, b) => natural(a.name, b.name));
   }
   /**
@@ -250,7 +320,8 @@ export class Library {
       const rows = newCh.map((c) => {
         const color = nextColor(used);
         used.push(color);
-        return { id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp, color };
+        // a new channel posts by itself when AUTO_POST is on (nothing goes out before its platforms are chosen and connected)
+        return { id: c.id, name: c.name, platforms: '', time: this.cfg.schedule.uploadTime, active: 'yes', updated: stamp, color, ...(this.cfg.autoPost ? { auto_post: 'yes' } : {}) };
       });
       // Look once more right before writing: a channel that got a row in the meantime is not added again.
       const now = new Set((await this.db.all('Channels', { fresh: true })).map((c) => c.id));
@@ -420,20 +491,27 @@ export class Library {
   // ---- the daily plan --------------------------------------------------------
   /**
    * Morning: yesterday's unanswered proposals go back to the queue, then each active
-   * channel gets its next episode(s) for today (up to PER_CHANNEL_PER_DAY, counting
-   * ones already planned or posted today). Returns today's videos to review.
+   * channel that needs an approval gets its next episode(s) for today (up to
+   * PER_CHANNEL_PER_DAY, counting ones already planned or posted today), picked by the
+   * plan (its folder order and the days people decided by hand). A channel in auto-post
+   * mode gets no proposal: the bot approves its video itself at its post time
+   * (autoPicks). Returns today's videos to review.
    */
   async planToday() {
     const { day } = this.clock();
     const stamp = this.stamp();
     let skipped = 0;
     const gone = await this.removedIds();
+    const auto = new Set((await this.liveChannels()).filter((c) => c.isAuto).map((c) => c.id));
     for (const v of await this.videos()) {
       if (gone.has(v.channel_id)) continue; // a removed channel: nothing of it is planned or moved
       // Each change is decided on the row as it is NOW, so a tap a moment ago is not undone.
       if (v.status === 'proposed' && v.plan_date < day) {
-        const r = await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'proposed' && cur.plan_date < day ? { status: 'queued', plan_date: '', plan_time: '', note: 'skipped: not approved', updated: stamp } : null));
-        if (r?.status === 'queued') skipped++;
+        // an auto-post channel's video that waited for a new look (it changed right before
+        // sending) and was not approved again that day: back to the queue, without a count
+        const note = auto.has(v.channel_id) ? 'not posted: it changed just before it was sent and was not approved again that day' : 'skipped: not approved';
+        const r = await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'proposed' && cur.plan_date < day ? { status: 'queued', plan_date: '', plan_time: '', note, updated: stamp } : null));
+        if (r?.status === 'queued' && !auto.has(v.channel_id)) skipped++;
       }
       if (v.status === 'approved' && v.plan_date < day) {
         // approved for a day that has passed without uploading (bot was down): post today
@@ -441,12 +519,13 @@ export class Library {
       }
     }
     const videos = await this.videos();
-    const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
-    for (const ch of (await this.liveChannels()).filter((c) => c.isActive)) {
-      const mine = videos.filter((v) => v.channel_id === ch.id);
-      const taken = mine.filter((v) => v.plan_date === day && v.status !== 'rejected' && v.status !== 'queued').length;
-      const next = mine.filter((v) => v.status === 'queued').slice(0, Math.max(0, per - taken));
-      for (const v of next) {
+    // a channel that needs an approval: if the picked days cannot be read just now, the usual
+    // order is proposed (a person still looks at it)
+    const pins = await this.pins().catch(() => []);
+    for (const ch of (await this.liveChannels()).filter((c) => c.isActive && !c.isAuto)) {
+      // `open`: this IS the morning's planning (the Kv mark that it ran is already set)
+      const [row] = await this.plan(ch, { days: 1, open: true, videos, pins });
+      for (const { video: v } of row?.picks || []) {
         await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'queued' ? { status: 'proposed', plan_date: day, plan_time: ch.time, proposed_at: stamp, note: '', updated: stamp } : null));
       }
     }
@@ -458,6 +537,282 @@ export class Library {
     const { day } = this.clock();
     const gone = await this.removedIds();
     return (await this.videos()).filter((v) => v.plan_date === day && v.status !== 'queued' && !gone.has(v.channel_id));
+  }
+
+  // ---- the plan: which video on which day (src/plan.js) -----------------------------
+  /**
+   * The days people decided by hand (the Plan tab), from today on. [] when the tab is not
+   * there yet (an older Sheet). A read that fails for another reason THROWS: a "no post" day
+   * or a picked video must never be dropped because the Sheet was busy (the hourly check
+   * then posts nothing for that channel and tries again at the next one).
+   */
+  async pins(opts) {
+    let rows;
+    try { rows = await this.db.all('Plan', opts); } catch (err) {
+      if (/unable to parse range|no such tab|not found/i.test(String(err?.message || err))) return [];
+      throw err;
+    }
+    const { day } = this.clock();
+    return rows.filter((p) => p.id && p.channel_id && isDayKey(p.date) && p.date >= day && PIN_KINDS.includes(p.kind));
+  }
+  /** One channel's pins: Map 'YYYY-MM-DD' -> { kind, video_id, folder, by, at }. */
+  async pinsOf(channelId, opts) {
+    const m = new Map();
+    for (const p of await this.pins(opts)) if (p.channel_id === channelId && !m.has(p.date)) m.set(p.date, p);
+    return m;
+  }
+  /**
+   * Decide a day by hand: `kind` 'video' (video_id), 'folder' (folder) or 'skip'. One row per
+   * channel and day (a new decision replaces the old one), and a video is pinned to one day
+   * only (pinning it again moves it). Rows are never deleted: a decision taken back keeps its
+   * row with an empty kind (it is used again for that day), and days that passed are ignored.
+   * Returns the row, or null when it could not be saved (no Plan tab yet, or the Sheet was busy).
+   */
+  async setPin(channelId, date, { kind, video_id = '', folder = '' } = {}, by = '') {
+    const row = {
+      id: `${channelId}|${date}`, date, channel_id: channelId, kind,
+      video_id: kind === 'video' ? video_id : '', folder: kind === 'folder' ? folder : '', by, at: this.stamp(),
+    };
+    const rows = [row];
+    if (kind === 'video') {
+      for (const p of await this.pins({ fresh: true })) {
+        if (p.kind === 'video' && p.video_id === video_id && p.id !== row.id) rows.push({ ...p, kind: '', video_id: '', folder: '', by, at: row.at });
+      }
+    }
+    const r = await this.db.upsertMany('Plan', (o) => o.id, rows);
+    return r.skipped ? null : row;
+  }
+  /** Back to the automatic pick for that day. Returns how many decisions were taken back (0 or 1). */
+  async clearPin(channelId, date, by = '') {
+    const p = (await this.pinsOf(channelId, { fresh: true })).get(date);
+    if (!p) return 0;
+    const r = await this.db.upsertMany('Plan', (o) => o.id, [{ ...p, kind: '', video_id: '', folder: '', by, at: this.stamp() }]);
+    return r.skipped ? 0 : 1;
+  }
+  /** Take back every day decided by hand for one channel (it was removed or restored). Returns how many. */
+  async clearPins(channelId) {
+    const mine = (await this.pins({ fresh: true })).filter((p) => p.channel_id === channelId);
+    if (!mine.length) return 0;
+    const at = this.stamp();
+    const r = await this.db.upsertMany('Plan', (o) => o.id, mine.map((p) => ({ ...p, kind: '', video_id: '', folder: '', at })));
+    return r.skipped ? 0 : mine.length;
+  }
+
+  /**
+   * Can today still get a pick for `ch`? A channel in auto-post mode: until its post time
+   * plus AUTO_LATE_HOURS. A channel that needs an approval: until the morning card was made
+   * (Kv `ran:review:<day>`, or two hours after REVIEW_HOUR). Never when paused or removed.
+   */
+  async todayOpen(ch) {
+    if (!ch || !ch.isActive || ch.isRemoved) return false;
+    const { day, time } = this.clock();
+    if (ch.isAuto) return time <= lateEnd(ch.time, this.cfg.schedule.autoLateHours);
+    if (Number(time.slice(0, 2)) > (this.cfg.schedule.reviewHour ?? 8) + 2) return false;
+    return !(await this.db.kvGet(`ran:review:${day}`, false).catch(() => false));
+  }
+
+  /** May `v` be picked for `ch`? Waiting in the queue; auto-post also needs its post text (it is posted unseen). */
+  pickable(v, ch) {
+    return v.status === 'queued' && (!ch?.isAuto || hasPostText(v));
+  }
+  /**
+   * Why auto-post does not take the queued video `v` by itself ('' = it does): 'no text' (no
+   * post text in Drive) or 'copy' (the same folder and episode name was sent before: the
+   * episode was put into Drive a second time). `mine`: the channel's videos.
+   */
+  notReady(v, mine = []) {
+    if (!hasPostText(v)) return 'no text';
+    const sent = (o) => o.id !== v.id && ['uploading', 'posted', 'partial', 'failed'].includes(o.status) && o.series === v.series && o.episode === v.episode;
+    return mine.some(sent) ? 'copy' : '';
+  }
+  /** The folders of `ch` that have a video the order can take, in turn order: [{ name, key, waiting, next }]. `mine`: the channel's videos. */
+  folders(ch, mine) {
+    return foldersOf(this.autoOrder(ch, mine).inOrder);
+  }
+  /**
+   * What the folder order may take by itself for `ch`, and what keeps folders waiting:
+   * { inOrder: [videos], waits: [{ video, why }] }. A channel that needs an approval: every
+   * queued video (a person looks at each). Auto-post: episodes go in order, so a folder
+   * waits at its first video that is not ready (`notReady`) while the other folders go on.
+   */
+  autoOrder(ch, mine) {
+    const queued = mine.filter((v) => v.status === 'queued');
+    if (!ch?.isAuto) return { inOrder: queued, waits: [] };
+    const stopped = new Set();
+    const inOrder = [];
+    const waits = [];
+    for (const v of queued) {
+      const f = folderOf(v);
+      if (stopped.has(f)) continue;
+      const why = this.notReady(v, mine);
+      if (why) { stopped.add(f); waits.push({ video: v, why }); } else inOrder.push(v);
+    }
+    return { inOrder, waits };
+  }
+
+  /**
+   * What `ch` posts on each of `days` days from `from` (today when left out or past): the
+   * rows of planDays() ({ date, skip, picks: [{ video, source }], pin, stale, taken }), each
+   * with `open`: false for a day that takes no more picks (today when it is too late, any
+   * day whose places are taken). `taken`: the videos already planned or posted that day. A paused or removed channel has rows without picks.
+   * `open`: say that today is open (the morning's planning). `videos` / `pins`: lists the
+   * caller already read.
+   */
+  async plan(ch, { from = null, days = 7, open = null, videos = null, pins = null } = {}) {
+    const { day } = this.clock();
+    const mine = (videos || await this.videos()).filter((v) => v.channel_id === ch.id);
+    const pinMap = new Map();
+    for (const p of (pins || await this.pins())) if (p.channel_id === ch.id && !pinMap.has(p.date)) pinMap.set(p.date, p);
+    const per = Math.max(1, this.cfg.schedule.perChannelPerDay || 1);
+    const on = !!ch.isActive && !ch.isRemoved;
+    // the videos already planned or posted on each day from today on (someone approved one
+    // for a later day, or today's is chosen): they use up that day's places
+    const takenOn = new Map();
+    for (const v of mine) {
+      if (!isDayKey(v.plan_date) || v.status === 'rejected' || v.status === 'queued') continue;
+      // approved for a day that passed and still to go out (the bot was down): it goes out today
+      const d = v.plan_date < day && ['approved', 'uploading'].includes(v.status) ? day : v.plan_date;
+      if (d < day) continue;
+      takenOn.set(d, [...(takenOn.get(d) || []), v]);
+    }
+    const todayOpen = on && (open ?? await this.todayOpen(ch));
+    const first = isDayKey(from) && from > day ? from : day;
+    // worked out from today on, whatever day is asked for: each day depends on the ones before it
+    const rows = planDays({
+      order: ch.folderOrder, pickable: on ? mine.filter((v) => this.pickable(v, ch)) : [], inOrder: this.autoOrder(ch, mine).inOrder, pins: pinMap,
+      last: lastFolder(mine.filter((v) => v.plan_date < day)), taken: takenOn,
+      start: day, days: diffDays(day, first) + Math.max(1, days), seed: ch.id,
+      slots: (d) => (d === day && !todayOpen ? 0 : per),
+    });
+    // a day is open while it can still get a pick: in time (today), and not every place taken
+    return rows.filter((r) => r.date >= first).map((r) => ({ ...r, open: (r.date > day ? on : todayOpen) && r.taken.length < per }));
+  }
+
+  /** The first day auto-post may post ('' = no such limit): the day after it was switched on by an update (startAutoPost). */
+  async autoFrom() {
+    return String(await this.db.kvGet('autopost:from', '').catch(() => '') || '');
+  }
+
+  /**
+   * What auto-post approves for `ch` at this hourly check: { picks: [{ video, source, pin }], why }.
+   * `why` says why there is nothing: 'off', 'paused', 'hold', 'practice' (practice mode would
+   * use up the queue without sending anything), 'not yet' (auto-post starts the day after
+   * the update that brought it), 'not time', 'late', 'no account', 'skip', 'settling' (the
+   * video came into Drive only a moment ago), 'done', 'waiting' (every folder waits at a
+   * video that is not ready) or 'empty'.
+   * The picks are today's picks of the plan, and the channel's own videos the bot itself
+   * sent back today (`source` 'again': it changed right before sending). A video a person
+   * parked (Undo approve, Swap) is never approved by the bot.
+   */
+  async autoPicks(ch) {
+    const none = (why, more = {}) => ({ picks: [], why, ...more });
+    if (!ch?.isAuto || ch.isRemoved) return none('off');
+    if (!ch.isActive) return none('paused');
+    if (ch.isHeld) return none('hold');
+    if (ch.isPractice) return none('practice');
+    const { day, time } = this.clock();
+    const from = await this.autoFrom();
+    if (isDayKey(from) && day < from) return none('not yet');
+    if (time < ch.time) return none('not time');
+    if (time > lateEnd(ch.time, this.cfg.schedule.autoLateHours)) return none('late');
+    // nothing to post to: the videos stay in the queue instead of failing one a day
+    if (!ch.platformList.some((p) => ch[p])) return none('no account');
+    const [row] = await this.plan(ch, { days: 1 });
+    if (row.skip) return none('skip', { pin: row.pin });
+    const again = row.taken.filter((v) => v.status === 'proposed' && !v.decided_by && String(v.note || '').startsWith(SENT_BACK))
+      .map((video) => ({ video, source: 'again', pin: null }));
+    // a video (or a new file for it) that came into Drive a moment ago may still be half copied
+    const settleMs = Math.max(0, this.cfg.schedule.autoSettleMinutes ?? 30) * 60_000;
+    const nowMs = this.now().getTime();
+    const settled = (v) => [v.found_at, v.modified].every((iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) || nowMs - t >= settleMs; });
+    const ready = row.picks.filter((p) => settled(p.video)).map((p) => ({ ...p, pin: p.source === 'auto' ? null : row.pin }));
+    const picks = [...again, ...ready];
+    let why = '';
+    if (!picks.length) {
+      why = row.picks.length ? 'settling' : row.taken.length ? 'done'
+        : (await this.videos()).some((v) => v.channel_id === ch.id && v.status === 'queued') ? 'waiting' : 'empty';
+    }
+    return { picks, why, stale: row.stale ? row.pin : null };
+  }
+
+  /**
+   * After today's post window of an auto-post channel: when nothing was posted or tried
+   * today and nobody chose that (no "no post" for today), the reason is written down once
+   * (Kv `autopost:missed:<channel>` = { day, why, title }) and returned; otherwise null.
+   * `why0`: what autoPicks answered ('late', 'hold', 'no account').
+   */
+  async noteMissed(ch, why0 = 'late') {
+    const { day, time } = this.clock();
+    if (!ch?.isAuto || !ch.isActive || ch.isPractice || time <= lateEnd(ch.time, this.cfg.schedule.autoLateHours)) return null;
+    const from = await this.autoFrom();
+    if (isDayKey(from) && day < from) return null;
+    const key = `autopost:missed:${ch.id}`;
+    if ((await this.db.kvGet(key, null).catch(() => null))?.day === day) return null;
+    const mine = (await this.videos()).filter((v) => v.channel_id === ch.id);
+    const [row] = await this.plan(ch, { days: 1, open: true, videos: mine });
+    if (row.skip || row.taken.length) return null;
+    const wait = this.autoOrder(ch, mine).waits[0] || null;
+    const why = ['hold', 'no account'].includes(why0) ? why0 : !mine.some((v) => v.status === 'queued') ? 'empty' : !row.picks.length && wait ? wait.why : 'late';
+    const rec = { day, why, title: ['no text', 'copy'].includes(why) ? wait.video.title || wait.video.episode || '' : '' };
+    await this.db.kvSet(key, rec);
+    return rec;
+  }
+  /** What noteMissed wrote for `ch`, while it is still news (today or yesterday); else null. */
+  async missed(ch) {
+    const rec = await this.db.kvGet(`autopost:missed:${ch.id}`, null).catch(() => null);
+    return rec && isDayKey(rec.day) && rec.day >= addDays(this.clock().day, -1) ? rec : null;
+  }
+
+  /**
+   * Auto-post channels only, every hourly check, before the bot picks: a video that waited
+   * for a new look on a day that has passed (the bot sent it back, or a person parked it)
+   * goes back to the queue, so the order does not jump over it. Returns how many.
+   */
+  async autoTidy() {
+    const { day } = this.clock();
+    const stamp = this.stamp();
+    const auto = new Set((await this.liveChannels()).filter((c) => c.isAuto).map((c) => c.id));
+    let n = 0;
+    for (const v of await this.videos()) {
+      if (!auto.has(v.channel_id) || v.status !== 'proposed' || !(v.plan_date < day)) continue;
+      const r = await this.db.update('Videos', 'id', v.id, (cur) => (cur.status === 'proposed' && cur.plan_date < day ? { status: 'queued', plan_date: '', plan_time: '', note: 'not posted: it was not approved again on its day', updated: stamp } : null));
+      if (r?.status === 'queued') n++;
+    }
+    return n;
+  }
+
+  /**
+   * Once, when auto-post arrives with an update (AUTO_POST not off): every channel that
+   * posts for real today (planning on, not in practice mode, an account connected) and
+   * whose auto_post cell nobody filled gets "yes"; if its post time is still the old default
+   * (UPLOAD_TIME's 13:00, the hour approved videos went out) it moves to POST_TIME (08:00).
+   * A time someone chose is left alone. Auto-post then starts the NEXT day (`autopost:from`),
+   * so nothing goes out before the team has read about it. Returns
+   * { on: [{ channel, was }], off: [{ channel, why }], from } or null (done before, switched
+   * off, or the Sheet has no auto_post column yet: tried again at the next check).
+   */
+  async startAutoPost() {
+    const KEY = 'autopost:started';
+    if (!this.cfg.autoPost || await this.db.kvGet(KEY, null)) return null;
+    if (!(await this.db.headerOf('Channels')).includes('auto_post')) return null;
+    const old = this.cfg.schedule.oldUploadTime;
+    const to = this.cfg.schedule.uploadTime;
+    const stamp = this.stamp();
+    const on = [];
+    const off = [];
+    const raw = new Map((await this.db.all('Channels', { fresh: true })).map((c) => [c.id, c]));
+    for (const ch of await this.liveChannels({ fresh: true })) {
+      if (String(raw.get(ch.id)?.auto_post || '').trim()) continue; // someone already decided
+      const why = !ch.isActive ? 'it is paused' : ch.isPractice ? 'it is in practice mode' : !ch.platformList.some((p) => ch[p]) ? 'no account is connected' : '';
+      if (why) { off.push({ channel: ch, why }); continue; }
+      const next = await this.db.update('Channels', 'id', ch.id, (cur) => (String(cur.auto_post || '').trim() ? null
+        : { auto_post: 'yes', ...(old && to && old !== to && String(cur.time || '').trim() === old ? { time: to } : {}), updated: stamp }));
+      if (isAutoCh(next)) on.push({ channel: { ...ch, auto_post: 'yes', isAuto: true, time: isTime(next.time) ? next.time : ch.time }, was: next.time !== ch.time ? ch.time : '' });
+    }
+    const from = on.length ? addDays(this.clock().day, 1) : '';
+    if (from) await this.db.kvSet('autopost:from', from);
+    await this.db.kvSet(KEY, stamp);
+    return { on, off, from };
   }
 
   // ---- decisions (buttons) ---------------------------------------------------
@@ -490,8 +845,10 @@ export class Library {
    * `seen` null: a button without one (a card or page from before this check): nothing is
    * approved either, { why: 'old card' }, and the person is shown the video as it is now.
    * `seen` left out: code that approves on purpose (scripts, tests), no check.
+   * `now`: the approval is for right now (auto-post at the channel's post time): planned
+   * for today at this minute, so the same hourly check uploads it.
    */
-  async approve(id, by, { seen } = {}) {
+  async approve(id, by, { seen, now = false } = {}) {
     const { day, time } = this.clock();
     const v0 = await this.video(id);
     const ch = v0 ? await this.channel(v0.channel_id) : null;
@@ -514,11 +871,11 @@ export class Library {
       }
       const fill = Object.fromEntries(Object.entries(facts).filter(([k]) => !v[k]));
       v = { ...v, ...fill };
-      const plan_date = isDayKey(v.plan_date) && v.plan_date >= day ? v.plan_date : day;
+      const plan_date = now ? day : isDayKey(v.plan_date) && v.plan_date >= day ? v.plan_date : day;
       const planned = isTime(v.plan_time) ? v.plan_time : this.cfg.schedule.uploadTime;
-      let plan_time = planned;
+      let plan_time = now ? time : planned;
       let note = '';
-      if (plan_date === day && plan_time < time) { // the planned time has passed: the next hourly check
+      if (!now && plan_date === day && plan_time < time) { // the planned time has passed: the next hourly check
         const h = Number(time.slice(0, 2)) + 1;
         // After 23:00 the next check is midnight: the day stays today (23:59) so tomorrow's
         // own video still gets planned; due() picks it up at 00:00 (plan_date < day).

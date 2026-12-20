@@ -12,7 +12,11 @@
 //   GET  /api/board/video/:id          one video: text, per-platform results (and views), signed media links
 //   POST /api/board/video/:id/act      { action: approve|reject|undo|time|swap|now|retry|again|confirm|public|dupok, ... }
 //                                      "again" without confirmed:true answers 409 { confirm: text, checked }
-//   POST /api/board/channel            { id, platforms?, time?, active?, color?, hold?, practice? }
+//   POST /api/board/channel            { id, platforms?, time?, active?, color?, hold?, practice?, forKids?, auto?, folderOrder? }
+//   GET  /api/board/plan?from=&days=   the calendar: what each channel posts on each day from today on
+//                                      (the plan, src/plan.js), its folders and the videos that can be picked
+//   POST /api/board/plan               { channel, date, kind: video|folder|skip|auto, video?, folder? }
+//                                      decide a day by hand ("auto": back to the folder order)
 //   POST /api/board/channel/:id/connect     { platform } -> { url } (a 30-minute sign-in link)
 //   POST /api/board/channel/:id/disconnect  { platform }
 //   POST /api/board/channel/:id/remove      { confirm: the channel's name } remove it from the system (reversible)
@@ -31,7 +35,9 @@ import express from 'express';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { PLATFORMS, PLATFORM_NAME } from '../library.js';
+import { PLATFORMS, PLATFORM_NAME, blockedWord } from '../library.js';
+import { ORDER_WORD, folderOf, folderName } from '../plan.js';
+import { isDayKey, addDays, diffDays } from '../dates.js';
 import { makeBrand } from '../brand.js';
 import { Actions } from '../actions.js';
 import { quietActivity, KINDS, rowText } from '../activity.js';
@@ -138,10 +144,20 @@ export function boardRouter({
     id: v.id, channel_id: v.channel_id, channel: v.channel, series: v.series, episode: v.episode, title: v.title, status: v.status,
     plan_date: v.plan_date, plan_time: v.plan_time, decided_by: v.decided_by, note: tidy(v.note, 200), ai: v.ai, updated: v.updated,
     duration: Number(v.duration) || 0,
+    // its folder inside the channel (the folders take turns), and whether it has a post text (auto-post needs one)
+    folder: folderOf(v), hasText: !!String(v.text_file_id || '').trim(),
   });
+  // ---- the plan: what goes out on which day (src/plan.js) ----
+  const briefOf = (v) => ({ id: v.id, title: v.title || v.episode, folder: folderOf(v), episode: v.episode || '' });
+  const pinOut = (p) => (p ? { kind: p.kind, by: p.by || '', folder: p.kind === 'folder' ? p.folder || '' : '', video_id: p.kind === 'video' ? p.video_id || '' : '' } : null);
+  const dayOut = (row) => ({
+    date: row.date, open: !!row.open, skip: !!row.skip, stale: !!row.stale, pin: pinOut(row.pin),
+    picks: row.picks.map((p) => ({ ...briefOf(p.video), source: p.source })), taken: (row.taken || []).map((v) => v.id),
+  });
+  const FAR = 180; // how many days ahead a day can be decided (as src/actions.js pin)
 
   api.get('/state', signedIn, safe('read the data', async (req, res) => {
-    const [all, everyVideo, everyUpload, quota] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null]);
+    const [all, everyVideo, everyUpload, quota, pins] = await Promise.all([library.channels(), library.videos(), library.uploads(), line ? line.quota().catch(() => null) : null, library.pins().catch(() => [])]);
     // A removed channel is not shown anywhere but in `removed` (Help: who, when, Restore);
     // its videos stay reachable one by one (the video page, as history).
     const channels = all.filter((c) => !c.isRemoved);
@@ -165,23 +181,39 @@ export function boardRouter({
       const accounts = care ? await care.accountsOf(c) : Object.fromEntries(PLATFORMS.map((p) => [p, { state: c[p] ? 'ok' : 'none', text: c[p] ? 'working' : 'not connected', account: c[p] || '', on: c.platformList.includes(p) }]));
       const keys = done.map((v) => stateOut(v, upsOf.get(v.id) || [], c).key);
       const queued = mine.filter((v) => v.status === 'queued').length;
+      // the next 7 days by the plan (the folder order and the days people decided by hand)
+      const upcoming = (await library.plan(c, { days: 7, videos: everyVideo, pins }).catch(() => [])).map(dayOut);
+      const first = upcoming.find((d) => d.picks.length && d.open);
+      const pickable = mine.filter((v) => library.pickable(v, c));
       out.push({
         id: c.id, name: c.name, color: c.color, platforms: c.platformList, time: c.time, active: c.isActive,
+        // auto-post: it posts by itself at its post time; otherwise each video waits for an approval
+        auto: !!c.isAuto, autoNote: c.autoNote || '', folderOrder: c.folderOrder, orderWord: ORDER_WORD[c.folderOrder], blocked: blockedWord(c),
+        folders: library.folders(c, mine).map((f) => ({ name: f.name, label: folderName(f.name), waiting: f.waiting })),
+        // queued videos auto-post cannot post: they have no post text in Drive
+        noText: c.isAuto ? mine.filter((v) => v.status === 'queued' && !library.pickable(v, c)).length : 0,
+        // how many videos it can post by itself (on auto-post a folder waits at a video that is not ready)
+        ready: library.autoOrder(c, mine).inOrder.length, tiktokDrafts: c.platformList.includes('tiktok') && (cfg.platforms?.tiktok?.mode || 'inbox') === 'inbox',
+        upcoming,
         hold: c.isHeld ? { at: c.hold_at, by: c.hold_by || '' } : null, practice: !!c.isPractice, practiceNote: c.practiceNote || '', forKids: !!c.isForKids, forKidsNote: c.forKidsNote || '', logo: logoPath(c),
         // days of videos left in Drive at this channel's pace (the web warns at 3, more strongly at 1)
-        daysLeft: Math.floor(queued / perDay),
+        daysLeft: Math.floor((c.isAuto ? library.autoOrder(c, mine).inOrder.length : queued) / perDay),
         counts: { published: keys.filter((k) => k === 'published').length, drafts: keys.filter((k) => k === 'draft').length, checking: keys.filter((k) => k === 'checking' || k === 'failed').length },
         connected: Object.fromEntries(PLATFORMS.map((p) => [p, c[p] || ''])),
         accounts,
         queued,
         waitingOk: mine.filter((v) => v.status === 'proposed').length,
-        next: planned[0] ? { id: planned[0].id, title: planned[0].title || planned[0].episode, date: planned[0].plan_date, time: planned[0].plan_time, status: planned[0].status } : null,
+        next: planned[0] ? { id: planned[0].id, title: planned[0].title || planned[0].episode, date: planned[0].plan_date, time: planned[0].plan_time, status: planned[0].status }
+          // nothing planned yet: what the plan says comes next (not decided until its day)
+          : first ? { id: first.picks[0].id, title: first.picks[0].title, date: first.date, time: c.time, status: 'queued', plan: true, auto: !!c.isAuto, source: first.picks[0].source } : null,
         last: done[0] ? { id: done[0].id, title: done[0].title || done[0].episode, status: done[0].status, at: done[0].updated } : null,
         attention: attention.filter((a) => a.channelId === c.id).length,
       });
     }
     res.set('Cache-Control', 'no-store').json({
       me: req.member, name: B.name, today: day, time, timeZone: cfg.timeZone || '', reviewHour: cfg.schedule?.reviewHour ?? 8,
+      // auto-post: the post time new channels get, how long after it a post is still made, the last day that can be decided
+      postTime: cfg.schedule?.uploadTime || '', lateHours: cfg.schedule?.autoLateHours ?? 2, maxDay: addDays(day, FAR),
       channels: out,
       videos: videos.map((v) => {
         const ch = chOf.get(v.channel_id);
@@ -220,13 +252,21 @@ export function boardRouter({
     const vd = await viewsData({ uploads: raw, videos: [v], channels: ch ? [ch] : [] });
     const vw = vd.videos[v.id] || null;
     if (vw && !viewer) for (const x of Object.values(vw.platforms)) x.note = '';
+    // a video that waits in the queue: the day the plan gives it (the next 60 days), and whether it can be picked for a day
+    let plan = null;
+    const canPick = !!(viewer && ch && !ch.isRemoved && v.status === 'queued' && library.pickable(v, ch));
+    if (canPick) {
+      const hit = (await library.plan(ch, { days: 60 }).catch(() => [])).find((d) => d.picks.some((p) => p.video.id === v.id));
+      if (hit) { const p = hit.picks.find((x) => x.video.id === v.id); plan = { date: hit.date, source: p.source, by: p.source === 'auto' ? '' : hit.pin?.by || '' }; }
+    }
     const swap = viewer && ['proposed', 'approved'].includes(v.status)
       ? list.filter((x) => x.status === 'queued').slice(0, 20).map((x) => ({ id: x.id, title: x.title || x.episode, episode: [x.series, x.episode].filter(Boolean).join(' · ') })) : [];
     return {
       video: { ...base, caption: v.caption, hashtags: v.hashtags, state: st, slot: postSlot(v, { day, time }), ...(viewer ? { file_name: v.file_name, found_at: v.found_at, decided_at: v.decided_at, seen: ch ? viewSig(v, ch) : '' } : {}) },
       // "Video 3 of 12": where it sits in the channel's list
       position: { n: i + 1, of: list.length },
-      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, forKids: !!ch.isForKids, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      channel: ch ? { id: ch.id, name: ch.name, color: ch.color, logo: logoPath(ch), hold: !!ch.isHeld, removed: !!ch.isRemoved, practice: !!ch.isPractice, forKids: !!ch.isForKids, auto: !!ch.isAuto, time: ch.time, platforms: ch.platformList, connected: viewer ? Object.fromEntries(PLATFORMS.map((p) => [p, ch[p] || ''])) : {} } : null,
+      plan, pickable: canPick, maxDay: addDays(day, FAR),
       uploads: ups,
       media: links ? { thumb: links.url(`/media/thumb/${v.id}`, DAY), file: links.url(`/media/file/${v.id}`, DAY) } : { thumb: '', file: '' },
       prev: viewer ? brief(list[i - 1]) : null, next: viewer ? brief(list[i + 1]) : null,
@@ -248,6 +288,31 @@ export function boardRouter({
     const out = await videoDetail(req.params.id, null);
     if (!out) return res.status(404).json({ error: 'This video is no longer in the list.' });
     res.set('Cache-Control', 'no-store').json(out);
+  }));
+
+  // The calendar: each live channel's plan from `from` (today when left out or past) for
+  // `days` days, its folders and the videos that can be picked for a day. Days that have
+  // passed are not here: the page shows those from the videos' own plan dates.
+  api.get('/plan', signedIn, safe('read the plan', async (req, res) => {
+    const { day } = library.clock();
+    const want = String(req.query.from || '');
+    const from = isDayKey(want) && want > day ? want : day;
+    const days = Math.max(1, Math.min(62, Number(req.query.days) || 42));
+    const [channels, videos, pins] = await Promise.all([library.liveChannels(), library.videos(), library.pins().catch(() => [])]);
+    const out = [];
+    for (const c of channels) {
+      const mine = videos.filter((v) => v.channel_id === c.id);
+      const pickable = mine.filter((v) => library.pickable(v, c));
+      // nothing is worked out further ahead than a day can be decided
+      const rows = diffDays(day, from) > FAR ? [] : await library.plan(c, { from, days: Math.min(days, FAR - diffDays(day, from) + 1), videos, pins });
+      out.push({
+        id: c.id, auto: !!c.isAuto, order: c.folderOrder, orderWord: ORDER_WORD[c.folderOrder], time: c.time, active: c.isActive, blocked: blockedWord(c),
+        folders: library.folders(c, mine).map((f) => ({ name: f.name, label: folderName(f.name), waiting: f.waiting, next: briefOf(f.next) })),
+        pickable: pickable.slice(0, 300).map(briefOf), more: Math.max(0, pickable.length - 300),
+        days: rows.map(dayOut),
+      });
+    }
+    res.set('Cache-Control', 'no-store').json({ today: day, from, days, maxDay: addDays(day, FAR), channels: out });
   }));
 
   api.get('/activity', signedIn, safe('read the activity log', async (req, res) => {
@@ -323,17 +388,34 @@ export function boardRouter({
   }));
 
   api.post('/channel', signedIn, safe('save the channel', async (req, res) => {
-    const { id, platforms, time, active, color, hold, practice, forKids } = req.body || {};
+    const { id, platforms, time, active, color, hold, practice, forKids, auto, folderOrder } = req.body || {};
     const patch = { platforms, time, active, color };
     if (typeof hold === 'boolean') patch.hold = hold;
     if (typeof practice === 'boolean') patch.practice = practice;
     if (typeof forKids === 'boolean') patch.forKids = forKids;
+    if (typeof auto === 'boolean') patch.auto = auto;
+    if (typeof folderOrder === 'string') patch.folderOrder = folderOrder;
     const r = await A.updateChannel(String(id || ''), patch, req.member.name, 'web');
     if (!r.ok) return res.status(r.status || 400).json({ error: r.text });
     if (r.changed.length) {
       await notice(`🛠 ${req.member.name} changed ${r.text} (on the web)`);
       if (onChange) await Promise.resolve(onChange({ channel: r.channel, before: r.before, by: req.member.name })).catch(() => {});
     }
+    res.json({ ok: true, text: r.text });
+  }));
+
+  // Decide a day by hand: that video, the next one of a folder, nothing ("skip"), or back
+  // to the folder order ("auto"). Through src/actions.js, like the LINE buttons.
+  api.post('/plan', signedIn, safe('change the plan', async (req, res) => {
+    const b = req.body || {};
+    const by = req.member.name;
+    const kind = String(b.kind || '');
+    const ch = String(b.channel || '');
+    const date = String(b.date || '');
+    const r = kind === 'auto' ? await A.unpin(ch, date, by, 'web')
+      : await A.pin(ch, date, { kind, video: String(b.video || ''), folder: String(b.folder ?? '') }, by, 'web');
+    if (!r.ok) return res.status(r.status || 409).json({ error: r.text });
+    // no notice in the group: the log row, the calendar and "picked by ..." on the cards say it
     res.json({ ok: true, text: r.text });
   }));
 

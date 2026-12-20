@@ -53,7 +53,32 @@ export function samples(base = 'https://example.com', name = process.env.BOT_NAM
     { key: 'draft:v4:tiktok', level: 'warning', kind: 'draft', channel: 'Night Tales', channelId: 'c1', videoId: 'v4', text: `Night Tales: "The key" is a TikTok draft. Publish it in TikTok, then tap "It's public now".` },
     { key: 'check:v5', level: 'error', kind: 'checking', channel: 'Night Tales', channelId: 'c1', videoId: 'v5', text: 'Night Tales: "The stairs" may already be on TikTok. Check the account first.' },
   ];
+  // auto-post: the plan cards. Three folders in one channel; Thai names to see the real size.
+  const auto = { ...ch, time: '08:00', isAuto: true, folderOrder: 'turns' };
+  const q = (id, series, title) => ({ ...v, id, series, episode: `Episode ${id.slice(-1)}`, title, status: 'queued', plan_date: '', plan_time: '' });
+  const b1 = q('b1', 'เรื่องเล่าธุรกิจ', `${para}`.slice(0, 90));
+  const c1 = q('c1v', 'Story C', 'The lift');
+  const a2 = q('a2', 'Story A', 'The key');
+  const dayRow = (date, video, more = {}) => ({ date, skip: false, stale: false, pin: null, open: true, taken: [], picks: video ? [{ video, source: 'auto' }] : [], ...more });
+  const week = [
+    dayRow('2026-12-01', null, { open: false, taken: [{ ...v, status: 'posted' }] }),
+    dayRow('2026-12-02', b1),
+    dayRow('2026-12-03', c1, { pin: { kind: 'video', by: 'Jai' }, picks: [{ video: c1, source: 'pin' }] }),
+    dayRow('2026-12-04', null, { skip: true, pin: { kind: 'skip', by: 'Kiak' } }),
+    dayRow('2026-12-05', a2, { pin: { kind: 'folder', folder: 'Story A', by: 'Best' }, picks: [{ video: a2, source: 'folder' }] }),
+    dayRow('2026-12-06', b1, { stale: true, pin: { kind: 'video', by: 'Jai' } }),
+    dayRow('2026-12-07', null),
+  ];
+  const folders = [{ name: 'Story A', key: 'kA', waiting: 3, next: a2 }, { name: 'เรื่องเล่าธุรกิจ', key: 'kB', waiting: 12, next: b1 }, { name: 'Story C', key: 'kC', waiting: 1, next: c1 }];
   return [
+    { title: 'next up (rides with the upload report)', message: F.nextUpMessage([{ channel: auto, date: '2026-12-02', row: week[1], blocked: '', left: 2 }, { channel: { ...cats, isAuto: true }, date: '2026-12-02', row: week[3], blocked: '', left: 5 }, { channel: { ...cats, id: 'c3', name: 'Lo-fi Loops', isAuto: true }, date: '2026-12-02', row: week[6], blocked: 'All uploads are on hold', left: 0 }], { today }) },
+    { title: 'one day (automatic pick)', message: F.dayMessage({ channel: auto, date: '2026-12-02', row: week[1], today, links, logo: '/assets/logos/abc.png?v=1' }) },
+    { title: 'one day (picked by hand)', message: F.dayMessage({ channel: auto, date: '2026-12-03', row: week[2], today, links }) },
+    { title: 'one day (no post)', message: F.dayMessage({ channel: auto, date: '2026-12-04', row: week[3], today }) },
+    { title: 'one day (nothing left)', message: F.dayMessage({ channel: auto, date: '2026-12-07', row: week[6], today }) },
+    { title: 'pick for a day', message: F.chooseMessage({ channel: auto, date: '2026-12-02', today, folders, videos: [a2, b1, c1, q('a3', 'Story A', 'The stairs')] }) },
+    { title: 'plan (7 days)', message: F.planMessage([{ channel: auto, rows: week, logo: '/assets/logos/abc.png?v=1' }, { channel: { ...cats, isAuto: false, folderOrder: 'order' }, rows: week.map((r) => ({ ...r, pin: null, skip: false, stale: false })) }], { today }) },
+    { title: 'queue (folders take turns)', message: F.queueMessage([{ channel: auto, queued: [a2, b1, c1], planned: [], folders, next: { date: '2026-12-02', time: '08:00', video: b1 } }], today) },
     {
       title: 'today card (08:00)',
       message: F.reviewMessage([
